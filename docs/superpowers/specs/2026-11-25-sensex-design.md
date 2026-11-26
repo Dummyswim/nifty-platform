@@ -98,7 +98,19 @@ SENSEX 1m (same window as NIFTY: 2026-05-25 → today).
   underlying missing, API `/underlyings`. `make check` + `make e2e` green; NIFTY e2e unchanged.
 - Manual on 8081 by the user: SENSEX chart + indicators, SENSEX option pane, Options page, live session.
 
-## Open (the user's)
-- SENSEX index tick size (Kite lists 0).
-- Research engine point params for SENSEX (see Facts).
-- BSE holidays: assumed identical to the shared NSE calendar.
+## User decisions (2026-11-25)
+- **Tick size:** derive it from the data: after the SENSEX backfill, the smallest price increment in the
+  Kite candles decides 0.01 vs 0.05 (user allowed either); set with `cli set-tick-size`.
+- **Research points for SENSEX: 30 and above; separate settings per underlying.** Registry carries
+  per-underlying defaults: NIFTY research experiments `[10, 20]`, stop 12 (today's values); SENSEX
+  experiments `[30, 60]`, stop 36 (NIFTY's 10:12 target:stop ratio; Claude's call, editable).
+- **Indicator settings become per underlying** (needed for the research engine; consistent for all):
+  effective settings = engine defaults ⊕ registry overrides for that underlying ⊕ the user's saved
+  settings for that underlying. NIFTY keeps today's pref key `indicators` and has no overrides, so it is
+  unchanged; SENSEX uses `indicators.SENSEX`. The Indicators panel edits the active pane's underlying.
+  The collector applies the same rule per index feed (Python mirror of the same three-layer merge).
+- Research runs: optional `stop_pts` in the payload; default from the run's underlying; included in the
+  run's identity only when it differs from the engine default 12, so existing NIFTY research ids are
+  unchanged. Research form target checkboxes and stop default follow the selected underlying.
+- **Calendar:** BSE trading days/hours = the shared NSE calendar (user confirmed).
+- `kite-smoke` stays NIFTY-only (Claude's call: the backfill itself proves BSE historical access).
