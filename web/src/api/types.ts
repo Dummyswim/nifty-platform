@@ -1383,6 +1383,11 @@ export interface components {
              */
             experiments?: number[] | null;
             /**
+             * Stop Pts
+             * @description stop distance; default per underlying
+             */
+            stop_pts?: number | null;
+            /**
              * Cost Pts
              * @default 0
              */

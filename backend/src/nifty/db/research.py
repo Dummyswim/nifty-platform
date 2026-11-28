@@ -18,6 +18,7 @@ from nifty.db.runs import persist_run
 from nifty.engines.base import get_engine, load_builtin_engines
 from nifty.engines.runner import run_batch
 from nifty.timeutil import Calendar
+from nifty.underlyings import of_instrument
 
 ENGINE_ID = "research.distance_entry_v1"
 BASELINES = (
@@ -26,7 +27,7 @@ BASELINES = (
     "ema_aligned_gap_reexpansion",
     "armed_resumption",
 )
-DEFAULT_EXPERIMENTS = (10.0, 20.0)
+ENGINE_STOP_PTS = 12.0  # research.distance_entry_v1 default stop
 
 
 def label_text(side: str) -> str:
@@ -48,19 +49,23 @@ def run_research(conn: Connection, p: dict[str, Any]) -> str:
     """Returns research_id. Same snapshot/variants/experiments/cost/seed/thresholds/code => same id."""
     load_builtin_engines()
     variants = list(p.get("variants") or BASELINES)
-    experiments = [float(x) for x in (p.get("experiments") or DEFAULT_EXPERIMENTS)]
     bad = [v for v in variants if v not in BASELINES]
-    if bad or not variants or not experiments:
+    if bad or not variants or p.get("experiments") == []:
         raise BacktestError(f"variants must be among {list(BASELINES)} and experiments non-empty")
     cost, seed = float(p.get("cost_pts", 0.0)), int(p.get("seed", 1))
     if cost < 0:
         raise BacktestError("cost_pts must be >= 0")
     cal = Calendar.load()
     ins, bars, snapshot_id = resolve_input(conn, p, cal)
+    u = of_instrument(ins)
+    experiments = [float(x) for x in (p.get("experiments") or u.research_experiments)]
+    stop = float(p.get("stop_pts") or u.research_stop_pts)
     spec = get_engine(ENGINE_ID)
     code = f"{ENGINE_ID}@{spec.cls.version}"
     cfg = {"snap": snapshot_id, "v": variants, "x": experiments, "cost": cost, "seed": seed,
            "th": rs.THRESHOLDS, "code": code}  # fmt: skip
+    if stop != ENGINE_STOP_PTS:  # only then, so existing NIFTY research ids stay unchanged
+        cfg["stop"] = stop
     chash = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()
     rid = "rr_" + chash[:16]
     sessions = sorted({cal.session_date(b.bar_start_utc) for b in bars})
@@ -91,6 +96,8 @@ def run_research(conn: Connection, p: dict[str, Any]) -> str:
             for x in experiments:
                 key = f"{v}|{x:g}"
                 params = {"baseline": v, "target_pts": x, "cost_pts": cost}
+                if stop != ENGINE_STOP_PTS:
+                    params["stop_pts"] = stop
                 r = run_batch(ENGINE_ID, params, bars, "1m", instrument=ins, calendar=cal,
                               source_id=snapshot_id)  # fmt: skip
                 max_hold = timedelta(minutes=int(r.params["max_hold_bars"]))

@@ -25,6 +25,9 @@ class ResearchIn(BaseModel):
     experiments: list[float] | None = Field(
         default=None, description="target_pts, one experiment each"
     )
+    stop_pts: float | None = Field(
+        default=None, gt=0, description="stop distance; default per underlying"
+    )
     cost_pts: float = Field(0.0, ge=0)
     seed: int = 1
 
