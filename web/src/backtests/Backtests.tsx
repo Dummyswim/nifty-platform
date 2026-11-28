@@ -33,6 +33,10 @@ function NewRun({ engines, symbol, onDone }: { engines: EngineOut[]; symbol: str
   const [lots, setLots] = useState("1");
   const [costInr, setCostInr] = useState("0");
 
+  // tv mode charges the engine's Pine commission; cost_pts is only for conservative mode
+  const commField = fields.find((f) => f.key === "commission_pct");
+  const commission = commField ? (vals.commission_pct ?? commField.def) : null;
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!engine) return;
@@ -42,7 +46,7 @@ function NewRun({ engines, symbol, onDone }: { engines: EngineOut[]; symbol: str
       const params = paramsForRun(fields, { ...defaultsOf(fields).params, ...vals });
       const body = {
         engine_id: engine.id, symbol, timeframe: tf || engine.default_timeframe, params, mode,
-        qty: Number(qty), cost_pts: Number(cost), ...(from ? { from_date: from } : {}), ...(to ? { to_date: to } : {}),
+        qty: Number(qty), cost_pts: mode === "tv" ? 0 : Number(cost), ...(from ? { from_date: from } : {}), ...(to ? { to_date: to } : {}),
         ...(opt ? { option_policy: { strike_type: strikeType, expiry_kind: expiryKind, lots: Number(lots), cost_inr: Number(costInr) } } : {}),
       };
       const sub = await api<SubmitOut>("/backtests", { body });
@@ -81,7 +85,9 @@ function NewRun({ engines, symbol, onDone }: { engines: EngineOut[]; symbol: str
         </select>
       </label>
       <label>Qty <input type="number" min="0" step="any" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
-      <label>cost_pts <input type="number" min="0" step="any" value={cost} onChange={(e) => setCost(e.target.value)} /></label>
+      {mode === "tv"
+        ? <label>cost <span className="muted small" data-testid="bt-commission">{commission === null ? "engine commission (Pine)" : `${String(commission)}%/side (Pine)`}</span></label>
+        : <label>cost_pts <input type="number" min="0" step="any" value={cost} onChange={(e) => setCost(e.target.value)} /></label>}
       <label className="chk"><input type="checkbox" checked={opt} onChange={(e) => setOpt(e.target.checked)} aria-label="Map to options" /> Map to options (CE/PE paper)</label>
       {opt && (
         <>

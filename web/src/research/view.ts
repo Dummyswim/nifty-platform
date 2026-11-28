@@ -13,6 +13,18 @@ export interface Cell {
 const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 export const fmt = (x: number | null | undefined, d = 2) => (x === null || x === undefined ? "n/a" : x.toFixed(d));
 
+/** Cell the detail opens on: the first candidate, else the highest eval CI lower bound. */
+export function bestCell(cells: Cell[]): number {
+  const cand = cells.findIndex((c) => c.verdict.verdict === "candidate");
+  if (cand >= 0) return cand;
+  let best = 0;
+  cells.forEach((c, i) => {
+    const lo = c.stats.splits.eval.ci_lo, cur = cells[best].stats.splits.eval.ci_lo;
+    if (lo !== null && (cur === null || lo > cur)) best = i;
+  });
+  return best;
+}
+
 /** Label text for the side; never claims independent confirmations. */
 export const labelText = (side: string) => (side === "short" ? "BEARISH INDEX / PUT CANDIDATE" : "BULLISH INDEX / CALL CANDIDATE");
 
