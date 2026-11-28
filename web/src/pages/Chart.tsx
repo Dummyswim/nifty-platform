@@ -11,6 +11,7 @@ import { OptionPicker } from "../chart/OptionPicker";
 import { ReplayBar } from "../replay/ReplayBar";
 import { useReplay } from "../replay/store";
 import { activePane, useUi } from "../store";
+import { underlyingOf, useUnderlyings } from "../underlyings";
 
 const OPTION = "__option__"; // symbol-select entry that opens the option picker
 
@@ -34,6 +35,7 @@ export function Chart() {
   const [tool, setTool] = useState<Tool>("select");
   const [picking, setPicking] = useState(false);
   const pane = activePane({ chart });
+  const underlyings = useUnderlyings();
   // portal targets for the active pane's sidebar, engine cards and live banner
   const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null);
   const [cardsSlot, setCardsSlot] = useState<HTMLElement | null>(null);
@@ -147,10 +149,11 @@ export function Chart() {
       <div className="cards" ref={setCardsSlot} />
       {picking && (
         <OptionPicker
+          underlying={underlyingOf(pane, underlyings).name}
           onClose={() => setPicking(false)}
-          onPick={(id, label) => {
+          onPick={(id, label, underlying) => {
             setPicking(false);
-            const l = updatePane(chart, chart.active, { symbol: id, kind: "option", label });
+            const l = updatePane(chart, chart.active, { symbol: id, kind: "option", label, underlying });
             setChart(l);
             savePrefs(l);
           }}

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { JobOut, KiteStatusOut, LoginUrlOut, SubmitOut } from "../api/schemas";
+import { useUnderlyings } from "../underlyings";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ist = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Asia/Kolkata" }) : "never");
@@ -25,6 +26,8 @@ function KiteSection() {
   const [busy, setBusy] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const underlyings = useUnderlyings();
+  const [bfSymbol, setBfSymbol] = useState("NIFTY 50");
   const result = new URLSearchParams(window.location.search).get("kite");
   const s = status.data;
 
@@ -68,8 +71,9 @@ function KiteSection() {
       <div className="row gap">
         <label>Backfill from <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label>to <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-        <button onClick={() => void run("/kite/backfill", { symbol: "NIFTY 50", from_date: from, to_date: to })} disabled={busy || !s?.connected || !from || !to}>
-          Backfill NIFTY 50 (1m)
+        <label>Symbol <select value={bfSymbol} onChange={(e) => setBfSymbol(e.target.value)} aria-label="Backfill symbol">{underlyings.map((x) => <option key={x.name} value={x.index_symbol}>{x.index_symbol}</option>)}</select></label>
+        <button onClick={() => void run("/kite/backfill", { symbol: bfSymbol, from_date: from, to_date: to })} disabled={busy || !s?.connected || !from || !to}>
+          Backfill {bfSymbol} (1m)
         </button>
       </div>
       {msg && <p role="status" className={msg.startsWith("failed") ? "error small" : "muted small"} data-testid="kite-msg">{msg}</p>}

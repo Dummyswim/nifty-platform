@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { ChainOut, ChainSide, ContractBarsOut, ExpiriesOut } from "../api/schemas";
 import { ChartView } from "../chart/ChartView";
+import { useUnderlyings } from "../underlyings";
 import { OiChart } from "./OiChart";
 import { EXPIRY_KINDS, type OptionType, STRIKE_TYPES, type StrikeType, ageText, fmt, greeksText, pickedStrike, sideState } from "./oi";
 
@@ -54,11 +55,13 @@ export default function Options() {
   const [ot, setOt] = useState<OptionType>("CE");
   const [kind, setKind] = useState<(typeof EXPIRY_KINDS)[number]>("current weekly");
   const [open, setOpen] = useState<string | null>(null);
-  const exps = useQuery({ queryKey: ["opt-expiries"], queryFn: () => api<ExpiriesOut>("/options/expiries"), refetchInterval: 15_000 });
+  const underlyings = useUnderlyings();
+  const [u, setU] = useState("NIFTY");
+  const exps = useQuery({ queryKey: ["opt-expiries", u], queryFn: () => api<ExpiriesOut>(`/options/expiries?underlying=${encodeURIComponent(u)}`), refetchInterval: 15_000 });
   const expiry = exps.data?.kinds[kind] ?? null;
   const chain = useQuery({
-    queryKey: ["opt-chain", expiry],
-    queryFn: () => api<ChainOut>(`/options/chain?expiry=${expiry}&width=6`),
+    queryKey: ["opt-chain", u, expiry],
+    queryFn: () => api<ChainOut>(`/options/chain?expiry=${expiry}&width=6&underlying=${encodeURIComponent(u)}`),
     enabled: !!expiry,
     refetchInterval: 5_000,
   });
@@ -66,13 +69,14 @@ export default function Options() {
   const strike = pickedStrike(c, st, ot);
   const row = c?.rows.find((r) => r.strike === strike);
   const picked = row ? (ot === "CE" ? row.ce : row.pe) : null;
-  useEffect(() => setOpen(null), [expiry, st, ot]);
+  useEffect(() => setOpen(null), [u, expiry, st, ot]);
   const openSide = open ? c?.rows.flatMap((r) => [r.ce, r.pe]).find((s) => s?.contract_id === open) ?? null : null;
 
   return (
     <div className="page options" data-testid="options-page">
       <h2>Options</h2>
       <div className="row gap wrap">
+        <label>Underlying <select value={u} onChange={(e) => setU(e.target.value)} aria-label="Underlying">{underlyings.map((x) => <option key={x.name}>{x.name}</option>)}</select></label>
         <label>Strike type <select value={st} onChange={(e) => setSt(e.target.value as StrikeType)} aria-label="Strike type">{STRIKE_TYPES.map((x) => <option key={x}>{x}</option>)}</select></label>
         <label>Option type <select value={ot} onChange={(e) => setOt(e.target.value as OptionType)} aria-label="Option type"><option value="CE">CALL</option><option value="PE">PUT</option></select></label>
         <label>Expiry <select value={kind} onChange={(e) => setKind(e.target.value as (typeof EXPIRY_KINDS)[number])} aria-label="Expiry kind">{EXPIRY_KINDS.map((x) => <option key={x}>{x}</option>)}</select></label>

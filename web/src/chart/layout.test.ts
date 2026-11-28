@@ -53,3 +53,10 @@ test("toPrefs writes the layout and the old chart pref from pane A", () => {
   expect(p.chart_layout.panes[1]!.symbol).toBe("OPT");
   expect(fromPrefs(p.chart_layout, p.chart, fb)).toEqual(p.chart_layout); // round trip
 });
+
+test("prefs: a pane's underlying round-trips", () => {
+  const l = updatePane(defaultLayout("SENSEX", "1m"), 0, { underlying: "SENSEX" });
+  const p = toPrefs(l);
+  expect(fromPrefs(JSON.parse(JSON.stringify(p.chart_layout)), p.chart, fb).panes[0]!.underlying).toBe("SENSEX");
+  expect(fromPrefs({ layout: 1, panes: [{ symbol: "NIFTY 50", underlying: 5 }] }, null, fb).panes[0]!.underlying).toBeUndefined();
+});
