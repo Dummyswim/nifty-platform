@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from nifty.contracts import Instrument
 from nifty.marketdata.base import ErrorCode, ProviderError
 from nifty.marketdata.kite.client import (
     ForbiddenEndpoint,
@@ -20,7 +21,7 @@ from nifty.marketdata.kite.client import (
 from nifty.marketdata.kite.master import (
     expiries,
     front_month_future,
-    nifty_index,
+    index_of,
     option_universe,
     parse_master,
     strike_step,
@@ -33,6 +34,7 @@ from nifty.marketdata.kite.tokens import (
     next_expiry,
 )  # fmt: skip
 from nifty.timeutil import IST
+from nifty.underlyings import get
 
 FX = Path(__file__).resolve().parents[4] / "fixtures" / "kite_recorded"
 SECRET, TOKEN, RTOK = "SECRET-VALUE-XYZ", "ACCESS-TOKEN-VALUE-123", "REQ-TOKEN-ABC"
@@ -292,13 +294,18 @@ def test_provider_chunks_merges_dedupes_and_converts() -> None:
     assert p.status()["provider"] == "kite"
 
 
+def _front(ins: list[Instrument], today: date) -> str | None:
+    f = front_month_future(ins, today, get("NIFTY"))
+    return f.tradingsymbol if f else None
+
+
 # ---- master -----------------------------------------------------------------------------------
 def test_master_parse_filters_and_helpers() -> None:
     ins = parse_master(fx("instruments.csv"), "v1")
     ids = {i.tradingsymbol for i in ins}
     assert "RELIANCE" not in ids and "BANKNIFTY26NOVFUT" not in ids  # other underlyings stay out
     assert len(ins) == 10 and all(i.metadata_version == "v1" for i in ins)
-    idx = nifty_index(ins)
+    idx = index_of(ins, get("NIFTY"))
     assert (
         idx
         and idx.provider_token == 256265
@@ -312,10 +319,10 @@ def test_master_parse_filters_and_helpers() -> None:
         date(2026, 11, 24),
         None,
     )
-    assert front_month_future(ins, date(2026, 11, 23)).tradingsymbol == "NIFTY26NOVFUT"  # type: ignore[union-attr]
-    assert front_month_future(ins, date(2026, 11, 24)).tradingsymbol == "NIFTY26NOVFUT"  # type: ignore[union-attr]
-    assert front_month_future(ins, date(2026, 11, 25)).tradingsymbol == "NIFTY26DECFUT"  # type: ignore[union-attr]
-    assert front_month_future(ins, date(2027, 2, 1)) is None
+    assert _front(ins, date(2026, 11, 23)) == "NIFTY26NOVFUT"
+    assert _front(ins, date(2026, 11, 24)) == "NIFTY26NOVFUT"
+    assert _front(ins, date(2026, 11, 25)) == "NIFTY26DECFUT"
+    assert front_month_future(ins, date(2027, 2, 1), get("NIFTY")) is None
     assert expiries(ins, "CE") == [date(2026, 11, 24), date(2026, 12, 29)]
     u = option_universe(ins, date(2026, 11, 24), "CE")
     assert [o.strike for o in u] == [24900.0, 24950.0, 25000.0]

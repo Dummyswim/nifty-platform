@@ -270,8 +270,9 @@ def _kite_instruments(a: argparse.Namespace) -> int:
     from nifty.db.kite import save_master
     from nifty.db.session import get_engine
     from nifty.marketdata.base import ProviderError
-    from nifty.marketdata.kite.master import expiries, front_month_future, nifty_index, strike_step
+    from nifty.marketdata.kite.master import expiries, front_month_future, index_of, strike_step
     from nifty.timeutil import utcnow
+    from nifty.underlyings import get
 
     try:
         with get_engine().begin() as conn:
@@ -279,9 +280,9 @@ def _kite_instruments(a: argparse.Namespace) -> int:
     except ProviderError as e:
         print(f"FAIL {e}")
         return 2
-    fut = front_month_future(ins, utcnow().date())
+    fut = front_month_future(ins, utcnow().date(), get("NIFTY"))
     exp = expiries(ins, "CE")
-    idx = nifty_index(ins)
+    idx = index_of(ins, get("NIFTY"))
     print(f"master {version}: {len(ins)} NIFTY instruments stored")
     fut_name = fut.tradingsymbol if fut else "none"
     print(f"index {idx.tradingsymbol if idx else 'MISSING'} · front-month future {fut_name}")
@@ -338,8 +339,9 @@ def _kite_smoke(a: argparse.Namespace) -> int:
     from nifty.db.session import get_engine
     from nifty.marketdata.base import ProviderError
     from nifty.marketdata.kite.client import KiteClient
-    from nifty.marketdata.kite.master import nifty_index, parse_master
+    from nifty.marketdata.kite.master import index_of, parse_master
     from nifty.timeutil import IST, utcnow
+    from nifty.underlyings import get
 
     s = get_settings()
     fails = 0
@@ -363,7 +365,7 @@ def _kite_smoke(a: argparse.Namespace) -> int:
         prof = client.profile()
         line(True, f"profile ok (user_id {prof.get('user_id')})")
         ins = parse_master(client.instruments(), "smoke")
-        idx = nifty_index(ins)
+        idx = index_of(ins, get("NIFTY"))
         line(
             idx is not None and len(ins) > 100,
             f"instrument master: {len(ins)} NIFTY rows, index {'found' if idx else 'MISSING'}",

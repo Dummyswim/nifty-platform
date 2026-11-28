@@ -20,13 +20,14 @@ from nifty.db.kite import kite_instruments, load_token
 from nifty.db.session import get_engine
 from nifty.marketdata.base import ProviderError
 from nifty.marketdata.kite.client import KiteClient
-from nifty.marketdata.kite.master import front_month_future, nifty_index
+from nifty.marketdata.kite.master import front_month_future, index_of
 from nifty.marketdata.kite.provider import KiteProvider
 from nifty.marketdata.validation import validate_bars
 from nifty.options.bs import effective_today
 from nifty.options.chain import EXPIRY_KINDS, expiry_kinds
 from nifty.options.window import WindowPlanner
 from nifty.timeutil import IST, Calendar, utcnow
+from nifty.underlyings import get
 
 log = logging.getLogger("nifty.collector")
 RECONCILE_AFTER = (15, 35)  # IST
@@ -119,7 +120,8 @@ async def run(settings: Settings | None = None) -> int:
     if not (s.kite_api_key and token):
         print("Kite is not connected: Settings -> Connect Kite, then start the collector again.")
         return 2
-    idx, fut = nifty_index(ins), front_month_future(ins, utcnow().date())
+    nifty = get("NIFTY")
+    idx, fut = index_of(ins, nifty), front_month_future(ins, utcnow().date(), nifty)
     vix = vix_index(ins)
     if vix is None:
         log.warning("INDIA VIX not in master; recording without it")

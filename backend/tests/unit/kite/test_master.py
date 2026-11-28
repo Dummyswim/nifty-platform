@@ -1,0 +1,50 @@
+from datetime import date
+
+from nifty.contracts import Instrument
+from nifty.marketdata.kite.master import (
+    COLUMNS,
+    front_month_future,
+    index_of,
+    option_universe,
+    parse_master,
+)
+from nifty.underlyings import get
+
+ROWS = [
+    # token, exch_token, symbol, name, ltp, expiry, strike, tick, lot, type, segment, exchange
+    (256265, 1001, "NIFTY 50", "NIFTY 50", 0, "", 0, 0, 0, "EQ", "INDICES", "NSE"),
+    (265, 1, "SENSEX", "SENSEX", 0, "", 0, 0, 0, "EQ", "INDICES", "BSE"),
+    (266, 2, "SENSEX NEXT 30", "SENSEX NEXT 30", 0, "", 0, 0, 0, "EQ", "INDICES", "BSE"),
+    (1, 11, "NIFTY26NOVFUT", "NIFTY", 0, "2026-11-24", 0, 0.1, 75, "FUT", "NFO-FUT", "NFO"),
+    (2, 12, "NIFTY26NOV25000CE", "NIFTY", 0, "2026-11-24", 25000, 0.05, 75, "CE", "NFO-OPT", "NFO"),
+    (3, 13, "SENSEX26NOVFUT", "SENSEX", 0, "2026-11-19", 0, 0.2, 20, "FUT", "BFO-FUT", "BFO"),
+    (4, 14, "SENSEX26NOV80000PE", "SENSEX", 0, "2026-11-19", 80000, 0.05, 20, "PE", "BFO-OPT", "BFO"),
+    (5, 15, "BANKNIFTY26NOV50000CE", "BANKNIFTY", 0, "2026-11-24", 50000, 0.05, 30, "CE", "NFO-OPT", "NFO"),
+]  # fmt: skip
+
+
+def master() -> list[Instrument]:
+    lines = [",".join(COLUMNS)] + [",".join(str(c) for c in r) for r in ROWS]
+    return parse_master("\n".join(lines) + "\n", "v1")
+
+
+def test_keeps_registry_rows_only() -> None:
+    ins = master()
+    syms = {i.tradingsymbol for i in ins}
+    assert len(ins) == 7 and "BANKNIFTY26NOV50000CE" not in syms
+    pe = next(i for i in ins if i.tradingsymbol == "SENSEX26NOV80000PE")
+    assert pe.underlying == "SENSEX" and pe.strike == 80000.0
+    assert option_universe(ins, underlying="SENSEX") == [pe]
+    assert len(option_universe(ins)) == 2
+
+
+def test_index_of_and_front_month_per_underlying() -> None:
+    ins = master()
+    sx = index_of(ins, get("SENSEX"))
+    assert sx and sx.instrument_id == "kite:BSE:SENSEX" and sx.tick_size is None
+    nf = index_of(ins, get("NIFTY"))
+    assert nf and nf.instrument_id == "kite:NSE:NIFTY 50"
+    fut = front_month_future(ins, date(2026, 11, 1), get("NIFTY"))
+    assert fut and fut.tradingsymbol == "NIFTY26NOVFUT"
+    fut = front_month_future(ins, date(2026, 11, 1), get("SENSEX"))
+    assert fut and fut.tradingsymbol == "SENSEX26NOVFUT"
