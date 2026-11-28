@@ -16,10 +16,18 @@ export function useUnderlyings(): UnderlyingOut[] {
   return q.data?.length ? q.data : FALLBACK;
 }
 
-/** False while `/underlyings` loads (or failed): the FALLBACK is NIFTY, so per-underlying writes must wait. */
-export function useUnderlyingsLoaded(): boolean {
+/** `loaded` stays false while `/underlyings` loads or after it failed (`failed`): the FALLBACK is NIFTY, so
+ *  per-underlying writes must wait. */
+export function useUnderlyingsState(): { loaded: boolean; failed: boolean } {
   const q = useUnderlyingsQuery();
-  return q.isSuccess && !!q.data?.length;
+  return { loaded: q.isSuccess && !!q.data?.length, failed: q.isError };
+}
+
+/** Indicator prefs may be written only once the pane's underlying is known for sure: the registry has loaded, and
+ *  the pane is an option (its underlying is stored on the pane) or its instrument resolved from `/instruments`
+ *  (until then a SENSEX future would fall back to NIFTY). */
+export function canWriteIndicators(underlyingsLoaded: boolean, isOption: boolean, instResolved: boolean): boolean {
+  return underlyingsLoaded && (isOption || instResolved);
 }
 
 /** Shared with ChartPane's instrument: a derivative's `underlying` name (null for indices) and its tradingsymbol. */

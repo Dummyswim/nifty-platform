@@ -7,7 +7,7 @@ import type { Tf } from "../chart/geometry";
 import { type PlotLayer, plotLayers } from "../overlay/layers";
 import { overlayFor, plotVisible } from "./visibility";
 import { type El, toEl } from "../overlay/pick";
-import { type UnderlyingOut, useUnderlyingsLoaded } from "../underlyings";
+import type { UnderlyingOut } from "../underlyings";
 import { type Field, type Schema, defaultsOf, fieldsFromSchema, paramsForRun } from "./schemaForm";
 
 export interface IndState {
@@ -59,8 +59,9 @@ export function indicatorState(engines: EngineOut[], saved: IndPrefs | undefined
   return out;
 }
 
-/** `refresh`: bump to re-submit the History-path runs (an option pane in Live mode, on each finalized bar). */
-export function useIndicators(symbol: string, chartTf: string, live: { source: string; version: number } | null, refresh: number, u: UnderlyingOut) {
+/** `refresh`: bump to re-submit the History-path runs (an option pane in Live mode, on each finalized bar).
+ *  `writable`: false makes `update` a no-op (see `canWriteIndicators`). */
+export function useIndicators(symbol: string, chartTf: string, live: { source: string; version: number } | null, refresh: number, u: UnderlyingOut, writable: boolean) {
   const qc = useQueryClient();
   const engines = useQuery({ queryKey: ["engines"], queryFn: () => api<EngineOut[]>("/engines") });
   const prefs = useQuery({ queryKey: ["prefs"], queryFn: () => api<Record<string, unknown>>("/prefs") });
@@ -74,8 +75,7 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
     mutationFn: (next: IndPrefs) => api(`/prefs/${u.prefs_key}`, { method: "PUT", body: { value: next } }),
     onMutate: (next) => qc.setQueryData(["prefs"], (old: Record<string, unknown> | undefined) => ({ ...(old ?? {}), [u.prefs_key]: next })),
   });
-  // until `/underlyings` loads, `u` is the NIFTY fallback: a SENSEX pane must not write NIFTY's prefs key
-  const writable = useUnderlyingsLoaded();
+  // until `u` is certain it may be the NIFTY fallback: a SENSEX pane must not write NIFTY's prefs key
   const update = (id: string, patch: Partial<IndState>) => {
     if (writable) save.mutate({ ...state, [id]: { ...state[id]!, ...patch } });
   };
@@ -137,5 +137,5 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
   }, [active, state]);
 
   const enabledIds = active.map((e) => e.id);
-  return { engines: engines.data ?? [], state, update, writable, status, layers, overlays, panels, colors, enabledIds };
+  return { engines: engines.data ?? [], state, update, status, layers, overlays, panels, colors, enabledIds };
 }

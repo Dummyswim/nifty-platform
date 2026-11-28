@@ -42,11 +42,14 @@ export function IndicatorPanel(props: {
   update: (id: string, patch: Partial<IndState>) => void;
   /** false while the underlyings load: inputs are disabled so no prefs are written */
   writable: boolean;
+  /** `/underlyings` failed: say so instead of a silently disabled panel */
+  failed?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   return (
     <aside className="indicators" aria-label="Indicators">
       <h3>Indicators</h3>
+      {props.failed && <p className="muted">Indicator settings unavailable: underlyings failed to load</p>}
       <fieldset className="ind-set" disabled={!props.writable}>
         {props.engines.map((e) => {
           const st = props.state[e.id]!;

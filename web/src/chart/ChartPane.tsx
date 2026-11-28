@@ -9,7 +9,7 @@ import { useMarketContext } from "../context/useMarketContext";
 import { EnginePanel } from "../indicators/EnginePanel";
 import { IndicatorPanel } from "../indicators/IndicatorPanel";
 import { useIndicators } from "../indicators/useIndicators";
-import { underlyingOf, useUnderlyings } from "../underlyings";
+import { canWriteIndicators, underlyingOf, useUnderlyings, useUnderlyingsState } from "../underlyings";
 import { banner } from "../live/messages";
 import { useLiveStream } from "../live/useLiveStream";
 import { useReplay } from "../replay/store";
@@ -56,7 +56,9 @@ export function ChartPane(p: ChartPaneProps) {
   const [finalized, setFinalized] = useState(0);
   const isOption = p.pane.kind === "option";
   const underlyings = useUnderlyings();
-  const ind = useIndicators(symbol, tf, p.live && iid && !isOption ? { source: `live:${iid}`, version: ver } : null, isOption ? finalized : 0, underlyingOf(p.pane, underlyings, inst));
+  const uState = useUnderlyingsState();
+  const writable = canWriteIndicators(uState.loaded, isOption, !!inst);
+  const ind = useIndicators(symbol, tf, p.live && iid && !isOption ? { source: `live:${iid}`, version: ver } : null, isOption ? finalized : 0, underlyingOf(p.pane, underlyings, inst), writable);
   const [nBars, setNBars] = useState(-1);
   const myFocus = focus && focus.pane === p.index ? focus : null;
   const overlays = useMemo(() => [...ind.overlays, ...(myFocus?.extra ?? [])], [ind.overlays, myFocus]);
@@ -133,7 +135,7 @@ export function ChartPane(p: ChartPaneProps) {
       {p.active && p.sidebarSlot && createPortal(
         <div className="side">
           {niftyIndex && <><ContextToggle writing="iv" /><ContextToggle writing="oi" /></>}
-          <IndicatorPanel engines={ind.engines} state={ind.state} status={ind.status} update={ind.update} writable={ind.writable} />
+          <IndicatorPanel engines={ind.engines} state={ind.state} status={ind.status} update={ind.update} writable={writable} failed={uState.failed} />
         </div>,
         p.sidebarSlot,
       )}

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type UnderlyingOut, underlyingOf } from "./underlyings";
+import { type UnderlyingOut, canWriteIndicators, underlyingOf } from "./underlyings";
 
 const nifty: UnderlyingOut = { name: "NIFTY", index_symbol: "NIFTY 50", prefs_key: "indicators", research_experiments: [10, 20], research_stop_pts: 12, engine_overrides: {} };
 const sensex: UnderlyingOut = { name: "SENSEX", index_symbol: "SENSEX", prefs_key: "indicators.SENSEX", research_experiments: [30, 60], research_stop_pts: 36, engine_overrides: {} };
@@ -36,4 +36,12 @@ test("underlyingOf: instrument-id and source-prefixed symbols", () => {
   expect(of("NIFTY 50")).toBe(nifty);
   expect(of("csv:NIFTY 50")).toBe(nifty);
   expect(of("NIFTY 50", "SENSEX")).toBe(sensex);
+});
+
+test("canWriteIndicators: only once underlyings loaded and the pane's underlying is certain", () => {
+  expect(canWriteIndicators(false, false, true)).toBe(false); // registry still loading: u is the NIFTY fallback
+  expect(canWriteIndicators(false, true, false)).toBe(false);
+  expect(canWriteIndicators(true, false, false)).toBe(false); // /instruments loading: a SENSEX future would read as NIFTY
+  expect(canWriteIndicators(true, false, true)).toBe(true);
+  expect(canWriteIndicators(true, true, false)).toBe(true); // option panes carry their own underlying
 });
