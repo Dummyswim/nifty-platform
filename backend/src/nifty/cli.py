@@ -281,12 +281,14 @@ def _kite_instruments(a: argparse.Namespace) -> int:
         print(f"FAIL {e}")
         return 2
     fut = front_month_future(ins, utcnow().date(), get("NIFTY"))
-    exp = expiries(ins, "CE")
-    idx = index_of(ins, get("NIFTY"))
-    print(f"master {version}: {len(ins)} NIFTY instruments stored")
+    nifty = get("NIFTY")
+    exp = expiries(ins, "CE", nifty.name)
+    idx = index_of(ins, nifty)
+    print(f"master {version}: {len(ins)} instruments stored (all underlyings)")
     fut_name = fut.tradingsymbol if fut else "none"
     print(f"index {idx.tradingsymbol if idx else 'MISSING'} · front-month future {fut_name}")
-    print(f"option expiries {len(exp)} · strike step {strike_step(ins, exp[0]) if exp else 'n/a'}")
+    step = strike_step(ins, exp[0], nifty.name) if exp else "n/a"
+    print(f"option expiries {len(exp)} · strike step {step}")
     return 0
 
 
@@ -368,7 +370,7 @@ def _kite_smoke(a: argparse.Namespace) -> int:
         idx = index_of(ins, get("NIFTY"))
         line(
             idx is not None and len(ins) > 100,
-            f"instrument master: {len(ins)} NIFTY rows, index {'found' if idx else 'MISSING'}",
+            f"instrument master: {len(ins)} master rows, index {'found' if idx else 'MISSING'}",
         )
         if idx is None or idx.provider_token is None:
             return 2

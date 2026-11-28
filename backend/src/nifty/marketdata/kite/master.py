@@ -81,8 +81,16 @@ def index_of(ins: list[Instrument], u: Underlying) -> Instrument | None:
     )
 
 
-def expiries(ins: list[Instrument], kind: str) -> list[date]:
-    return sorted({i.expiry for i in ins if i.instrument_type == kind and i.expiry})
+def expiries(ins: list[Instrument], kind: str, underlying: str | None = None) -> list[date]:
+    return sorted(
+        {
+            i.expiry
+            for i in ins
+            if i.instrument_type == kind
+            and i.expiry
+            and (underlying is None or i.underlying == underlying)
+        }
+    )
 
 
 def front_month_future(ins: list[Instrument], today: date, u: Underlying) -> Instrument | None:
@@ -113,8 +121,9 @@ def option_universe(
     )
 
 
-def strike_step(ins: list[Instrument], expiry: date) -> float | None:
+def strike_step(ins: list[Instrument], expiry: date, underlying: str | None = None) -> float | None:
     """Smallest gap between listed strikes of an expiry (derived, D10)."""
-    ks = sorted({i.strike for i in option_universe(ins, expiry) if i.strike is not None})
+    opts = option_universe(ins, expiry, underlying=underlying)
+    ks = sorted({i.strike for i in opts if i.strike is not None})
     gaps = [b - a for a, b in zip(ks, ks[1:], strict=False)]
     return min(gaps) if gaps else None

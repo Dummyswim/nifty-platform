@@ -48,3 +48,19 @@ def test_index_of_and_front_month_per_underlying() -> None:
     assert fut and fut.tradingsymbol == "NIFTY26NOVFUT"
     fut = front_month_future(ins, date(2026, 11, 1), get("SENSEX"))
     assert fut and fut.tradingsymbol == "SENSEX26NOVFUT"
+
+
+def test_expiries_and_step_per_underlying() -> None:
+    from nifty.marketdata.kite.master import expiries, strike_step
+
+    extra = [
+        (6, 16, "NIFTY26NOV25050CE", "NIFTY", 0, "2026-11-24", 25050, 0.05, 75, "CE", "NFO-OPT", "NFO"),
+        (7, 17, "SENSEX26NOV80500PE", "SENSEX", 0, "2026-11-19", 80500, 0.05, 20, "PE", "BFO-OPT", "BFO"),
+        (8, 18, "SENSEX26DEC80000PE", "SENSEX", 0, "2026-12-03", 80000, 0.05, 20, "PE", "BFO-OPT", "BFO"),
+    ]  # fmt: skip
+    lines = [",".join(COLUMNS)] + [",".join(str(c) for c in r) for r in [*ROWS, *extra]]
+    ins = parse_master("\n".join(lines) + "\n")
+    assert expiries(ins, "CE", "NIFTY") == [date(2026, 11, 24)]
+    assert expiries(ins, "PE", "SENSEX") == [date(2026, 11, 19), date(2026, 12, 3)]
+    assert strike_step(ins, date(2026, 11, 24), "NIFTY") == 50.0
+    assert strike_step(ins, date(2026, 11, 19), "SENSEX") == 500.0
