@@ -30,6 +30,7 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   const nOverlays = Number(await chart.getAttribute("data-overlays"));
   expect(nOverlays).toBeGreaterThan(15);
   await expect(page.getByTestId("legend-c")).toHaveText(/^\d+\.\d\d$/);
+  await expect(page.getByTestId("quote")).toHaveText(/\d[\d,]*\.\d{2}/);
   const bars1m = Number(await chart.getAttribute("data-bars"));
 
   await page.locator('button[data-tf="5m"]').click();

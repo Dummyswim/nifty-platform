@@ -6,6 +6,7 @@ import { ChartPane } from "../chart/ChartPane";
 import type { Tool } from "../chart/ChartView";
 import { TFS, TF_LABEL, type Tf } from "../chart/geometry";
 import { type ChartLayout, type LayoutN, type PaneState, type Sizes, fromPrefs, setLayoutN, toPrefs, updatePane } from "../chart/layout";
+import type { Quote } from "../chart/quote";
 import { SplitLayout } from "../chart/SplitLayout";
 import { OptionPicker } from "../chart/OptionPicker";
 import { ReplayBar } from "../replay/ReplayBar";
@@ -31,6 +32,7 @@ export function Chart() {
   const toggleInd = () => setShowInd((v) => { try { localStorage.setItem("nifty.indicators.open", v ? "0" : "1"); } catch { /* private mode */ } return !v; });
   const instruments = useQuery({ queryKey: ["instruments"], queryFn: () => api<InstrumentOut[]>("/instruments") });
   const [times, setTimes] = useState<number[]>([]);
+  const [quote, setQuote] = useState<Quote | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [picking, setPicking] = useState(false);
   const pane = activePane({ chart });
@@ -104,6 +106,16 @@ export function Chart() {
           })}
           <option value={OPTION}>Option…</option>
         </select>
+        {quote && (
+          <span className="quote" data-testid="quote">
+            {quote.last.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {quote.change !== null && quote.pct !== null && (
+              <span className={quote.change >= 0 ? "up" : "down"} data-testid="quote-change">
+                {" "}{quote.change >= 0 ? "+" : "-"}{Math.abs(quote.change).toFixed(2)} ({quote.pct >= 0 ? "+" : "-"}{Math.abs(quote.pct).toFixed(2)}%)
+              </span>
+            )}
+          </span>
+        )}
         <div className="seg" role="group" aria-label="Timeframe">
           {TFS.map((t) => (
             <button key={t} className={t === tf ? "on" : ""} aria-pressed={t === tf} data-tf={t} onClick={() => pick({ tf: t })}>
@@ -134,7 +146,7 @@ export function Chart() {
             tool={tool}
             onActivate={() => { if (i !== chart.active) setChart({ ...chart, active: i }); }}
             onToolDone={() => setTool("select")}
-            {...(i === chart.active ? { onTimes: setTimes } : {})}
+            {...(i === chart.active ? { onTimes: setTimes, onQuote: setQuote } : {})}
             sidebarSlot={showInd ? sidebarSlot : null}
             cardsSlot={cardsSlot}
             bannerSlot={bannerSlot}

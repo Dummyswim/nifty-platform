@@ -18,6 +18,9 @@ nav { display: flex; gap: 6px; flex: 1; }
 .chart-page { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .seg { display: flex; gap: 2px; }
+.toolbar .quote { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.toolbar .up { color: #26a69a; }
+.toolbar .down { color: #ef5350; }
 .chart-wrap { position: relative; flex: 1; min-height: 0; }
 .chart { position: absolute; inset: 0; }
 .chart.drawing { cursor: crosshair; }

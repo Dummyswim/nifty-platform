@@ -68,6 +68,28 @@ test("layouts 1/2/3, resizable dividers, layout survives reload", async ({ page 
   await expect(panes.nth(2).getByTestId("legend")).toContainText(/ CE/);
   await expect(panes.nth(0).getByTestId("chart")).toHaveAttribute("data-symbol", "NIFTY 50");
 
+  // the toolbar price tag follows the active pane's last bar: sweep the mouse in from the right edge
+  // until the legend shows a bar; the first one hit is the last bar
+  const legendCloseAtLastBar = async (i: number) => {
+    const box = (await panes.nth(i).getByTestId("chart").boundingBox())!;
+    const y = box.y + box.height * 0.4;
+    for (let x = box.x + box.width - 70; x > box.x + box.width * 0.5; x -= 3) {
+      await page.mouse.move(x, y);
+      const m = (await panes.nth(i).getByTestId("legend").innerText()).match(/C (\d+\.\d+)/);
+      if (m) return Number(m[1]);
+    }
+    return NaN;
+  };
+  const expectQuoteMatchesLegend = async (i: number) => {
+    await expect.poll(async () => {
+      const q = Number(((await page.getByTestId("quote").innerText()).replace(/,/g, "").match(/\d+\.\d+/) ?? ["NaN"])[0]);
+      return Math.abs(q - (await legendCloseAtLastBar(i))) < 0.005;
+    }).toBe(true);
+  };
+  await expectQuoteMatchesLegend(2);
+  await panes.nth(0).click({ position: { x: 40, y: 40 } });
+  await expectQuoteMatchesLegend(0);
+
   // crosshair sync: hovering pane A puts pane B's crosshair (and legend) on the same 1m bar
   const legendTime = async (i: number) => ((await panes.nth(i).getByTestId("legend").innerText()).split(" O ")[0] ?? "").replace(/^.*· \w+\s*/, "");
   const pa = (await panes.nth(0).boundingBox())!;
