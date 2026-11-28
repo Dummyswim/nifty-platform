@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { EventsOut, JobOut, LabelOut, ResearchOut, ResearchRow, SubmitOut } from "../api/schemas";
 import { indexSymbol, useUi } from "../store";
-import { type Cell, type Cond, ciOption, eventsNear, fmt, labelOverlays, labelText } from "./view";
+import { type Cell, type Cond, bestCell, ciOption, eventsNear, fmt, labelOverlays, labelText } from "./view";
 
 use([BarChart, CustomChart, ScatterChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
@@ -74,9 +74,10 @@ function NewRun({ symbol, onDone }: { symbol: string; onDone: (id: string) => vo
   );
 }
 
-function Conditions({ conds }: { conds: Cond[] }) {
+function Conditions({ cell, conds }: { cell: Cell; conds: Cond[] }) {
   return (
-    <ul className="conds">
+    <ul className="conds" data-testid="rs-conds">
+      <li className="muted">Checks for {cell.variant} · target {cell.experiment} (click a row to switch)</li>
       {conds.map((c) => <li key={c.name} className={c.passed ? "ok" : "bad"}>{c.passed ? "✔" : "✘"} {c.name} <span className="muted">({c.detail})</span></li>)}
     </ul>
   );
@@ -130,11 +131,12 @@ function Drill({ run, cell }: { run: ResearchOut; cell: Cell }) {
 
 function Detail({ id }: { id: string }) {
   const q = useQuery({ queryKey: ["research", id], queryFn: () => api<ResearchOut>(`/research/runs/${id}`) });
-  const [pick, setPick] = useState(0);
+  const [picked, setPick] = useState<number | null>(null);
   const run = q.data;
   if (!run) return <p className="muted">Loading…</p>;
   const cells = (run.result?.cells ?? []) as Cell[];
   const v = run.result?.verdict as { verdict: string; reason: string } | undefined;
+  const pick = picked ?? bestCell(cells);
   const cell = cells[pick];
   return (
     <section data-testid="rs-detail">
@@ -142,9 +144,10 @@ function Detail({ id }: { id: string }) {
       {v && (
         <div className={`rs-banner ${v.verdict}`} data-testid="rs-verdict" data-verdict={v.verdict} role="status">
           <strong>{v.verdict.replace(/_/g, " ").toUpperCase()}</strong> — {v.reason}. <span className="muted">status: experimental · {run.splits.dev.length}/{run.splits.val.length}/{run.splits.eval.length} sessions (dev/val/eval) · seed {run.seed} · cost {run.cost_pts} pts</span>
+          {run.cost_pts === 0 && <span className="warn" data-testid="rs-gross"> · gross: no costs applied, not tradeable as shown</span>}
         </div>
       )}
-      {cell && <Conditions conds={cell.verdict.conditions} />}
+      {cell && <Conditions cell={cell} conds={cell.verdict.conditions} />}
       {cells.length > 0 && <CiChart cells={cells} />}
       <table className="trades" data-testid="rs-table">
         <thead><tr><th>Variant</th><th>Target</th><th>Trades</th><th>Target</th><th>Stop</th><th>Time</th><th>Ambig.</th><th>Interr.</th><th>Eval exp.</th><th>95% CI</th><th>Verdict</th></tr></thead>

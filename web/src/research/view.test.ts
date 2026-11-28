@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LabelOut } from "../api/schemas";
-import { type Ev, ciOption, eventsNear, labelOverlays, labelText } from "./view";
+import { type Cell, type Ev, bestCell, ciOption, eventsNear, labelOverlays, labelText } from "./view";
 
 const T = (m: number) => new Date(Date.UTC(2026, 10, 2, 4, m)).toISOString();
 const label = { signal_bar_start: T(10), side: "short", trade: { side: "short", entry_time: T(11), exit_time: T(15), entry_px: 100 } } as unknown as LabelOut;
@@ -27,5 +27,11 @@ describe("research view", () => {
     const s = { ci_lo: -1, ci_hi: 2, expectancy_pts: 0.5 };
     const cell = { variant: "a_b", experiment: 10, stats: { splits: { eval: s } } } as never;
     expect((ciOption([cell, cell]).yAxis as { data: string[] }).data).toHaveLength(2);
+  });
+  it("opens on the candidate cell, else the highest eval CI lower bound", () => {
+    const c = (verdict: string, ci_lo: number | null) => ({ verdict: { verdict }, stats: { splits: { eval: { ci_lo } } } }) as unknown as Cell;
+    expect(bestCell([c("edge_not_established", -0.37), c("edge_not_established", 0.1), c("candidate", 0.29)])).toBe(2);
+    expect(bestCell([c("edge_not_established", -6.37), c("edge_not_established", null), c("edge_not_established", -2.9)])).toBe(2);
+    expect(bestCell([])).toBe(0);
   });
 });

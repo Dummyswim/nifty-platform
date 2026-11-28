@@ -76,6 +76,7 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   const overlays5m = Number(await chart.getAttribute("data-overlays")); // NVS on the 5m chart
   // backtest -> trades -> audit -> open on chart
   await page.getByRole("button", { name: "Backtests", exact: true }).click();
+  await expect(page.getByTestId("bt-commission")).toContainText("%/side (Pine)"); // tv mode: Pine commission, no cost_pts box
   await page.getByTestId("run-backtest").click();
   await expect(page.getByTestId("trade-row")).toHaveCount(15, { timeout: 45_000 });
   await expect(page.getByTestId("metrics")).toContainText("LOW N");
@@ -135,6 +136,8 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await expect(page.getByTestId("rs-verdict")).toHaveAttribute("data-verdict", "inconclusive", { timeout: 120_000 });
   await expect(page.getByTestId("rs-verdict")).toContainText("insufficient sessions");
   await expect(page.getByTestId("rs-detail")).toContainText("at least 60 sessions");
+  await expect(page.getByTestId("rs-gross")).toBeVisible(); // run at cost 0 is flagged gross
+  await expect(page.getByTestId("rs-conds")).toContainText(/Checks for \w+ · target (10|20)/);
   await expect(page.getByTestId("rs-table").locator("tbody tr")).toHaveCount(8);
   await expect(page.getByTestId("ci-chart").locator("canvas")).toHaveCount(1);
   await page.getByTestId("label-row").first().click();
