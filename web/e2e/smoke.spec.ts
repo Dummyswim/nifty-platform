@@ -20,6 +20,7 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
 
   const chart = page.getByTestId("chart");
   await expect(chart).toHaveAttribute("data-symbol", "NIFTY 50");
+  await expect(page.getByTestId("ist-clock")).toHaveText(/^\w{3} \d{2} \w{3} \d{4} · \d{2}:\d{2}:\d{2} IST$/);
   await expect(chart).toHaveAttribute("data-tf", "1m"); // default landing view
   await expect.poll(async () => Number(await chart.getAttribute("data-bars"))).toBeGreaterThan(1000);
   // NVS is on by default and runs on the chart's own timeframe: 18 entries on 1m (15 on 5m, checked below)
@@ -141,6 +142,42 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await expect(page.getByTestId("rs-detail")).not.toContainText(/independent confirmations/i);
   await page.getByTestId("rs-open-chart").click();
   await expect(chart).toBeVisible();
+
+  // market context: one box with a line per writing rule; the oracle has no option data, so it shows n/a;
+  // each sidebar switch removes only its own rule line, both off hide the box; the header collapses it
+  const ctx = page.getByTestId("context-box");
+  const ruleIv = page.getByTestId("ctx-rule-iv");
+  const ruleOi = page.getByTestId("ctx-rule-oi");
+  await expect(ctx).toBeVisible();
+  await expect(ctx).toHaveAttribute("data-na", "1");
+  await expect(ctx).toContainText(/n\/a|no /);
+  await expect(ctx).toContainText("Market context");
+  await expect(ctx).toHaveAttribute("data-bias-iv", "NONE");
+  await expect(ctx).toHaveAttribute("data-bias-oi", "NONE");
+  await expect(ruleIv).toContainText("OI+IV");
+  await expect(ruleOi).toContainText("Raw OI");
+  const ivToggle = page.getByLabel("Toggle market context OI+IV");
+  const oiToggle = page.getByLabel("Toggle market context raw OI");
+  await ivToggle.click();
+  await expect(ruleIv).toHaveCount(0);
+  await expect(ctx).not.toHaveAttribute("data-bias-iv", /.*/);
+  await expect(ruleOi).toBeVisible();
+  await oiToggle.click();
+  await expect(ctx).toHaveCount(0);
+  await ivToggle.click();
+  await expect(ruleIv).toBeVisible();
+  await expect(ruleOi).toHaveCount(0);
+  await expect(ctx).not.toHaveAttribute("data-bias-oi", /.*/);
+  await oiToggle.click();
+  await expect(ruleOi).toBeVisible();
+  const head = page.getByTestId("ctx-head");
+  await head.click();
+  await expect(ctx).toHaveAttribute("data-collapsed", "1");
+  await expect(head).toHaveText("– NONE (IV) · – NONE (OI) · room n/a");
+  await expect(ruleIv).toHaveCount(0);
+  await head.click();
+  await expect(ctx).not.toHaveAttribute("data-collapsed", /.*/);
+  await expect(ruleIv).toBeVisible();
 
   // analytics page renders its charts
   await page.getByRole("button", { name: "Analytics", exact: true }).click();
