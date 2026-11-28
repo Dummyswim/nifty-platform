@@ -9,6 +9,7 @@ import { useMarketContext } from "../context/useMarketContext";
 import { EnginePanel } from "../indicators/EnginePanel";
 import { IndicatorPanel } from "../indicators/IndicatorPanel";
 import { useIndicators } from "../indicators/useIndicators";
+import { underlyingOf, useUnderlyings } from "../underlyings";
 import { banner } from "../live/messages";
 import { useLiveStream } from "../live/useLiveStream";
 import { useReplay } from "../replay/store";
@@ -54,7 +55,8 @@ export function ChartPane(p: ChartPaneProps) {
   // option contracts: the collector runs no engines for them, so Live re-runs the History path per finalized bar
   const [finalized, setFinalized] = useState(0);
   const isOption = p.pane.kind === "option";
-  const ind = useIndicators(symbol, tf, p.live && iid && !isOption ? { source: `live:${iid}`, version: ver } : null, isOption ? finalized : 0);
+  const underlyings = useUnderlyings();
+  const ind = useIndicators(symbol, tf, p.live && iid && !isOption ? { source: `live:${iid}`, version: ver } : null, isOption ? finalized : 0, underlyingOf(p.pane, underlyings));
   const [nBars, setNBars] = useState(-1);
   const myFocus = focus && focus.pane === p.index ? focus : null;
   const overlays = useMemo(() => [...ind.overlays, ...(myFocus?.extra ?? [])], [ind.overlays, myFocus]);
