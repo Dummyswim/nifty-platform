@@ -14,7 +14,12 @@ export function useUnderlyings(): UnderlyingOut[] {
   return q.data?.length ? q.data : FALLBACK;
 }
 
-/** The pane's explicit underlying, else the one whose index it shows, else the first (NIFTY). */
-export function underlyingOf(pane: PaneState, list: UnderlyingOut[]): UnderlyingOut {
-  return list.find((u) => u.name === pane.underlying) ?? list.find((u) => u.index_symbol === pane.symbol) ?? list[0]!;
+/** The pane's explicit underlying, else the one whose index the instrument (resolved tradingsymbol, or the pane symbol
+ *  as a bare name or `<source>:<EXCHANGE>:<name>` id) is, else the first (NIFTY). */
+export function underlyingOf(pane: PaneState, list: UnderlyingOut[], tradingsymbol?: string): UnderlyingOut {
+  const byName = list.find((u) => u.name === pane.underlying);
+  if (byName) return byName;
+  const bySymbol = tradingsymbol ? list.find((u) => u.index_symbol === tradingsymbol) : undefined;
+  if (bySymbol) return bySymbol;
+  return list.find((u) => pane.symbol === u.index_symbol || pane.symbol.endsWith(`:${u.index_symbol}`)) ?? list[0]!;
 }

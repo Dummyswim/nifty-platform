@@ -13,3 +13,13 @@ test("underlyingOf: index symbol match, else first", () => {
   expect(underlyingOf({ symbol: "SENSEX", tf: "5m", kind: "index" }, list)).toBe(sensex);
   expect(underlyingOf({ symbol: "NIFTY2511825000CE", tf: "5m", kind: "option" }, list)).toBe(nifty);
 });
+
+test("underlyingOf: instrument-id and source-prefixed symbols", () => {
+  const of = (symbol: string, ts?: string) => underlyingOf({ symbol, tf: "5m", kind: "index" }, list, ts);
+  expect(of("kite:BSE:SENSEX")).toBe(sensex);
+  expect(of("SENSEX")).toBe(sensex);
+  expect(of("kite:NSE:NIFTY 50")).toBe(nifty);
+  expect(of("NIFTY 50")).toBe(nifty);
+  expect(of("csv:NIFTY 50")).toBe(nifty);
+  expect(of("NIFTY 50", "SENSEX")).toBe(sensex);
+});

@@ -56,7 +56,7 @@ export function ChartPane(p: ChartPaneProps) {
   const [finalized, setFinalized] = useState(0);
   const isOption = p.pane.kind === "option";
   const underlyings = useUnderlyings();
-  const ind = useIndicators(symbol, tf, p.live && iid && !isOption ? { source: `live:${iid}`, version: ver } : null, isOption ? finalized : 0, underlyingOf(p.pane, underlyings));
+  const ind = useIndicators(symbol, tf, p.live && iid && !isOption ? { source: `live:${iid}`, version: ver } : null, isOption ? finalized : 0, underlyingOf(p.pane, underlyings, inst?.tradingsymbol));
   const [nBars, setNBars] = useState(-1);
   const myFocus = focus && focus.pane === p.index ? focus : null;
   const overlays = useMemo(() => [...ind.overlays, ...(myFocus?.extra ?? [])], [ind.overlays, myFocus]);
