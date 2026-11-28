@@ -34,6 +34,11 @@ export function updatePane(l: ChartLayout, i: number, p: Partial<PaneState>): Ch
   return { ...l, panes: l.panes.map((x, j) => (j === i ? { ...x, ...p } : x)) };
 }
 
+/** Patch for the instrument picker: a new symbol makes the pane an index/future pane, dropping an option's label and underlying. */
+export function pickPatch(next: Partial<{ symbol: string; tf: Tf }>): Partial<PaneState> {
+  return next.symbol ? { ...next, kind: "index", label: undefined, underlying: undefined } : next;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const asTf = (v: unknown, fb: Tf): Tf => (TFS as readonly unknown[]).includes(v) ? (v as Tf) : fb;
 

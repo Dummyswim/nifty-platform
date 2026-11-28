@@ -7,7 +7,7 @@ import type { Tf } from "../chart/geometry";
 import { type PlotLayer, plotLayers } from "../overlay/layers";
 import { overlayFor, plotVisible } from "./visibility";
 import { type El, toEl } from "../overlay/pick";
-import type { UnderlyingOut } from "../underlyings";
+import { type UnderlyingOut, useUnderlyingsLoaded } from "../underlyings";
 import { type Field, type Schema, defaultsOf, fieldsFromSchema, paramsForRun } from "./schemaForm";
 
 export interface IndState {
@@ -74,7 +74,11 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
     mutationFn: (next: IndPrefs) => api(`/prefs/${u.prefs_key}`, { method: "PUT", body: { value: next } }),
     onMutate: (next) => qc.setQueryData(["prefs"], (old: Record<string, unknown> | undefined) => ({ ...(old ?? {}), [u.prefs_key]: next })),
   });
-  const update = (id: string, patch: Partial<IndState>) => save.mutate({ ...state, [id]: { ...state[id]!, ...patch } });
+  // until `/underlyings` loads, `u` is the NIFTY fallback: a SENSEX pane must not write NIFTY's prefs key
+  const writable = useUnderlyingsLoaded();
+  const update = (id: string, patch: Partial<IndState>) => {
+    if (writable) save.mutate({ ...state, [id]: { ...state[id]!, ...patch } });
+  };
 
   const active = (engines.data ?? []).filter((e) => state[e.id]?.enabled);
   const runKey = (e: EngineOut) => paramsForRun(fieldsOf(e), state[e.id]!.params);
@@ -133,5 +137,5 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
   }, [active, state]);
 
   const enabledIds = active.map((e) => e.id);
-  return { engines: engines.data ?? [], state, update, status, layers, overlays, panels, colors, enabledIds };
+  return { engines: engines.data ?? [], state, update, writable, status, layers, overlays, panels, colors, enabledIds };
 }

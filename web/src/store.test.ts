@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import { defaultLayout, setLayoutN, updatePane } from "./chart/layout";
 import { activePane, indexSymbol, useUi } from "./store";
+import { type UnderlyingOut, underlyingOf } from "./underlyings";
 
 const focus = { from: 1, to: 2, nonce: 3, tf: "5m" as const, extra: [] };
 
@@ -41,4 +42,14 @@ test("open-on-chart without a symbol never draws index markers on an option pane
   useUi.setState({ chart: { ...two, active: 1 } });
   useUi.getState().openOnChart({ tf: "1m", focus });
   expect(activePane(useUi.getState())).toEqual({ symbol: "NIFTY 50", tf: "1m", kind: "index" });
+});
+
+test("open-on-chart from a NIFTY option pane onto SENSEX drops the option's underlying", () => {
+  const two = updatePane(setLayoutN(defaultLayout("NIFTY 50", "1m"), 2), 1, { symbol: "kite:NFO:NIFTY2611825000CE", kind: "option", label: "NIFTY CE", underlying: "NIFTY" });
+  useUi.setState({ chart: { ...two, active: 1 } });
+  useUi.getState().openOnChart({ symbol: "SENSEX", tf: "5m", focus });
+  const p = activePane(useUi.getState());
+  expect(p).toEqual({ symbol: "SENSEX", tf: "5m", kind: "index" });
+  const list = [{ name: "NIFTY", index_symbol: "NIFTY 50" }, { name: "SENSEX", index_symbol: "SENSEX" }] as UnderlyingOut[];
+  expect(underlyingOf(p, list).name).toBe("SENSEX");
 });

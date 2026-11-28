@@ -52,7 +52,10 @@ export const useUi = create<Ui>((set) => ({
       const sym = symbol ?? (activePane(s).kind === "option" ? indexSymbol(s) : undefined);
       const patch: Partial<PaneState> = sym ? { symbol: sym, tf, kind: "index" } : { tf };
       const chart = updatePane(s.chart, s.chart.active, patch);
-      if (sym) delete chart.panes[s.chart.active]!.label;
+      if (sym) {
+        delete chart.panes[s.chart.active]!.label;
+        delete chart.panes[s.chart.active]!.underlying;
+      }
       return { page: "chart", focus: { ...focus, pane: s.chart.active }, chart };
     }),
 }));

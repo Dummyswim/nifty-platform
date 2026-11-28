@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { clampFrac, defaultLayout, dragFrac, fromPrefs, setLayoutN, toPrefs, updatePane } from "./layout";
+import { clampFrac, defaultLayout, dragFrac, fromPrefs, setLayoutN, pickPatch, toPrefs, updatePane } from "./layout";
+import { type UnderlyingOut, underlyingOf } from "../underlyings";
 
 const fb = { symbol: "NIFTY 50", tf: "1m" as const };
 
@@ -59,4 +60,13 @@ test("prefs: a pane's underlying round-trips", () => {
   const p = toPrefs(l);
   expect(fromPrefs(JSON.parse(JSON.stringify(p.chart_layout)), p.chart, fb).panes[0]!.underlying).toBe("SENSEX");
   expect(fromPrefs({ layout: 1, panes: [{ symbol: "NIFTY 50", underlying: 5 }] }, null, fb).panes[0]!.underlying).toBeUndefined();
+});
+
+test("pickPatch: a NIFTY option pane switched to the SENSEX index resolves SENSEX", () => {
+  const opt = updatePane(defaultLayout("NIFTY 50", "1m"), 0, { symbol: "kite:NFO:NIFTY2611825000CE", kind: "option", label: "NIFTY CE", underlying: "NIFTY" });
+  const p = updatePane(opt, 0, pickPatch({ symbol: "SENSEX" })).panes[0]!;
+  expect([p.kind, p.label, p.underlying]).toEqual(["index", undefined, undefined]);
+  const list = [{ name: "NIFTY", index_symbol: "NIFTY 50" }, { name: "SENSEX", index_symbol: "SENSEX" }] as UnderlyingOut[];
+  expect(underlyingOf(p, list).name).toBe("SENSEX");
+  expect(pickPatch({ tf: "5m" })).toEqual({ tf: "5m" });
 });

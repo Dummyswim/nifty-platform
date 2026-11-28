@@ -5,7 +5,7 @@ import type { InstrumentOut } from "../api/schemas";
 import { ChartPane } from "../chart/ChartPane";
 import type { Tool } from "../chart/ChartView";
 import { TFS, TF_LABEL, type Tf } from "../chart/geometry";
-import { type ChartLayout, type LayoutN, type PaneState, type Sizes, fromPrefs, setLayoutN, toPrefs, updatePane } from "../chart/layout";
+import { type ChartLayout, type LayoutN, type Sizes, fromPrefs, pickPatch, setLayoutN, toPrefs, updatePane } from "../chart/layout";
 import { SplitLayout } from "../chart/SplitLayout";
 import { OptionPicker } from "../chart/OptionPicker";
 import { ReplayBar } from "../replay/ReplayBar";
@@ -55,8 +55,7 @@ export function Chart() {
     void api(`/prefs/chart`, { method: "PUT", body: { value: p.chart } });
   };
   const pick = (next: Partial<{ symbol: string; tf: Tf }>) => {
-    const patch: Partial<PaneState> = next.symbol ? { ...next, kind: "index", label: undefined } : next;
-    const l = updatePane(chart, chart.active, patch);
+    const l = updatePane(chart, chart.active, pickPatch(next));
     setChart(l);
     savePrefs(l);
   };
@@ -149,7 +148,7 @@ export function Chart() {
       <div className="cards" ref={setCardsSlot} />
       {picking && (
         <OptionPicker
-          underlying={underlyingOf(pane, underlyings).name}
+          underlying={underlyingOf(pane, underlyings, instruments.data?.find((i) => i.tradingsymbol === symbol || i.instrument_id === symbol)).name}
           onClose={() => setPicking(false)}
           onPick={(id, label, underlying) => {
             setPicking(false);
