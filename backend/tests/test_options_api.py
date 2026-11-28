@@ -1,7 +1,7 @@
 """Options API on a seeded nifty_test with the SYNTHETIC fixture, and the paper backtest."""
 
 import importlib.util
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
+from nifty.contracts import Bar, Instrument
+from nifty.db.bars import upsert_bars
+from nifty.db.instruments import upsert_instrument
 from tests.conftest import ORIGIN
 from tests.helpers import ORACLE
 
@@ -43,9 +46,8 @@ def test_expiries_kinds_come_from_the_listed_contracts(seeded: Any) -> None:
         and r["kinds"]["next weekly"] == exps[1].isoformat()
     )
     assert r["kinds"]["monthly"] is not None
-    assert c.get("/api/v1/options/expiries", params={"underlying": "BANKNIFTY"}).json()[
-        "kinds"
-    ] == {
+    assert c.get("/api/v1/options/expiries", params={"underlying": "BANKNIFTY"}).status_code == 404
+    assert c.get("/api/v1/options/expiries", params={"underlying": "SENSEX"}).json()["kinds"] == {
         "current weekly": None,
         "next weekly": None,
         "monthly": None,
@@ -175,3 +177,41 @@ def test_backtest_option_policy_maps_recorded_quotes_and_counts_no_quote(seeded:
     )
     assert o["policy"]["strike_type"] == "ATM"
     _ = (UTC, datetime)
+
+
+def test_chain_is_isolated_per_underlying(seeded: Any) -> None:
+    c, eng, info = seeded
+    exp = info["expiries"][0]
+    now = datetime.now(UTC)
+    minute = now.replace(second=0, microsecond=0) - timedelta(minutes=1)
+    idx = "kite:BSE:SENSEX"
+    ids = [f"kite:BFO:SENSEX{k}{t}" for k in (82000, 82100) for t in ("CE", "PE")]
+    with eng.begin() as conn:
+        upsert_instrument(conn, Instrument(
+            instrument_id=idx, provider="kite", provider_token=999001, exchange="BSE",
+            segment="INDICES", instrument_type="INDEX", tradingsymbol="SENSEX", tick_size=0.05,
+            metadata_version="test",
+        ))  # fmt: skip
+        upsert_bars(conn, [Bar(
+            instrument_id=idx, provider="kite", timeframe="1m", bar_start_utc=minute,
+            bar_end_utc=minute + timedelta(minutes=1), open=82000, high=82000, low=82000,
+            close=82000, volume=0.0, volume_kind="absent", received_at_utc=now,
+        )])  # fmt: skip
+        for n, cid in enumerate(ids):
+            upsert_instrument(conn, Instrument(
+                instrument_id=cid, provider="kite", provider_token=999100 + n, exchange="BFO",
+                segment="BFO-OPT", instrument_type=cid[-2:], tradingsymbol=cid.split(":")[2],  # type: ignore[arg-type]
+                underlying="SENSEX", expiry=exp, strike=float(cid[len("kite:BFO:SENSEX") :][:5]),
+                option_type=cid[-2:], tick_size=0.05, lot_size=20, metadata_version="test",  # type: ignore[arg-type]
+            ))  # fmt: skip
+    s = c.get(
+        "/api/v1/options/chain", params={"underlying": "SENSEX", "expiry": exp.isoformat()}
+    ).json()
+    assert s["spot"] == 82_000.0
+    got = {x["contract_id"] for r in s["rows"] for x in (r["ce"], r["pe"]) if x}
+    assert got == set(ids)
+    n = c.get("/api/v1/options/chain", params={"expiry": exp.isoformat(), "width": 3}).json()
+    assert n["spot"] == 25_020.0 and all(
+        "NFO" in x["contract_id"] for r in n["rows"] for x in (r["ce"], r["pe"]) if x
+    )
+    assert c.get("/api/v1/options/expiries", params={"underlying": "NOPE"}).status_code == 404

@@ -24,6 +24,7 @@ from nifty.options.chain import (
     strike_step,
 )
 from nifty.timeutil import Calendar
+from nifty.underlyings import UNDERLYINGS
 
 router = APIRouter(prefix="/options", dependencies=[Depends(require_user)])
 
@@ -90,8 +91,14 @@ def _prefs(c: Connection) -> dict[str, Any]:
     return chart.get_prefs(c)
 
 
+def _known(underlying: str) -> None:
+    if underlying not in UNDERLYINGS:
+        raise HTTPException(404, f"unknown underlying {underlying}")
+
+
 @router.get("/expiries", response_model=ExpiriesOut)
 def expiries(underlying: str = "NIFTY") -> dict[str, Any]:
+    _known(underlying)
     now = datetime.now(UTC)
     with get_engine().connect() as c:
         ins = option_instruments(c, underlying)
@@ -138,13 +145,14 @@ def _side(c: Instrument | None, tick: dict[str, Any] | None, cov: bool, spot_px:
 
 @router.get("/chain", response_model=ChainOut)
 def chain(expiry: date, underlying: str = "NIFTY", width: int = Query(10, ge=1, le=40)) -> ChainOut:
+    _known(underlying)
     now = datetime.now(UTC)
     with get_engine().connect() as c:
         ins = [o for o in option_instruments(c, underlying) if o.expiry == expiry]
         if not ins:
             raise HTTPException(404, f"{expiry} is not a listed expiry for {underlying}")
         prefs = _prefs(c)
-        sp = dbo.spot(c)
+        sp = dbo.spot(c, underlying)
         ticks = dbo.latest_ticks(c, [o.instrument_id for o in ins])
         recorded = {
             o.instrument_id
@@ -193,7 +201,7 @@ def chain(expiry: date, underlying: str = "NIFTY", width: int = Query(10, ge=1, 
             t: {ot: strike_for(t, ot, a, step, strikes, offsets) for ot in ("CE", "PE")}
             for t in STRIKE_TYPES
         }
-    note = None if sp else "no spot: no NIFTY 50 bars stored yet"
+    note = None if sp else f"no spot: no {UNDERLYINGS[underlying].index_symbol} bars stored yet"
     return ChainOut(
         underlying=underlying, expiry=expiry, spot=spot_px,
         spot_age_s=None if sp is None else round((now - sp[1]).total_seconds(), 1),
