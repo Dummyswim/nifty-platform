@@ -108,6 +108,8 @@ def test_nifty_default_experiments_keep_the_research_id(api: tuple[TestClient, E
     implicit = _run(eng, {k: v for k, v in BODY.items() if k != "experiments"})
     assert implicit["research_id"] == explicit["research_id"]
     assert implicit["config_hash"] == explicit["config_hash"]
+    empty = _run(eng, {**BODY, "experiments": []})  # [] falls back to the defaults, as before
+    assert empty["research_id"] == explicit["research_id"]
 
 
 def test_sensex_defaults_30_60_and_stop_36(api: tuple[TestClient, Engine]) -> None:

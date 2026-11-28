@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime
+from itertools import count
 
 from nifty.collector.kite_run import enabled_engines, plan_feeds
 from nifty.contracts import Instrument
@@ -12,6 +13,7 @@ NIFTY_PREFS = {
         "balu.v1": {"enabled": False},
     }
 }
+_TOKENS = count(1000)  # deterministic, unique option tokens
 
 
 def _idx(sym: str, exchange: str, token: int | None = 1) -> Instrument:
@@ -48,7 +50,7 @@ def _opts(u: str, exchange: str, base: float, step: float, expiry: date) -> list
                 Instrument(
                     instrument_id=f"kite:{exchange}:{u}{strike:g}{t}",
                     provider="kite",
-                    provider_token=hash((u, strike, t)) & 0xFFFFFF,
+                    provider_token=next(_TOKENS),
                     exchange=exchange,
                     instrument_type=t,
                     tradingsymbol=f"{u}{strike:g}{t}",

@@ -215,3 +215,41 @@ def test_chain_is_isolated_per_underlying(seeded: Any) -> None:
         "NFO" in x["contract_id"] for r in n["rows"] for x in (r["ce"], r["pe"]) if x
     )
     assert c.get("/api/v1/options/expiries", params={"underlying": "NOPE"}).status_code == 404
+
+
+def test_sensex_backtest_option_policy_never_maps_to_nifty_contracts(
+    seeded: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A SENSEX run looks up SENSEX contracts only: with none listed every trade is no_contract,
+    never a NIFTY (NFO) contract from the seeded fixture."""
+    import nifty.db.instruments as instruments_mod
+    from nifty.db.backtests import run_backtest
+    from nifty.marketdata.importer import parse_csv
+    from nifty.marketdata.validation import validate_bars
+    from tests.helpers import CAL
+
+    asked: list[str] = []
+    real = instruments_mod.option_instruments
+
+    def spy(conn: Any, underlying: str = "NIFTY") -> list[Instrument]:
+        asked.append(underlying)
+        return real(conn, underlying)
+
+    monkeypatch.setattr(instruments_mod, "option_instruments", spy)
+    _, eng, _ = seeded
+    ins = Instrument(
+        instrument_id="csv:SENSEX", provider="csv", tradingsymbol="SENSEX", tick_size=0.05
+    )
+    with eng.begin() as conn:
+        upsert_instrument(conn, ins)
+        upsert_bars(conn, validate_bars(parse_csv(ORACLE, instrument_id=ins.instrument_id), CAL)[0])
+        bid = run_backtest(conn, {
+            "engine_id": "pine.nvs_scalper", "symbol": "csv:SENSEX", "timeframe": "5m", "mode": "tv",
+            "option_policy": {"strike_type": "ATM", "expiry_kind": "current weekly", "lots": 1},
+        })  # fmt: skip
+        summ = conn.execute(
+            text("select summary from backtests where backtest_id = :b"), {"b": bid}
+        ).scalar_one()
+    assert asked == ["SENSEX"]
+    o = summ["option"]
+    assert o["n_mapped"] == 0 and o["no_contract"] == summ["n_trades"] == 15

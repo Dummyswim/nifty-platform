@@ -50,7 +50,7 @@ def run_research(conn: Connection, p: dict[str, Any]) -> str:
     load_builtin_engines()
     variants = list(p.get("variants") or BASELINES)
     bad = [v for v in variants if v not in BASELINES]
-    if bad or not variants or p.get("experiments") == []:
+    if bad or not variants:
         raise BacktestError(f"variants must be among {list(BASELINES)} and experiments non-empty")
     cost, seed = float(p.get("cost_pts", 0.0)), int(p.get("seed", 1))
     if cost < 0:

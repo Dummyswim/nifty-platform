@@ -1089,6 +1089,8 @@ export interface components {
             tick_size?: number | null;
             /** Lot Size */
             lot_size?: number | null;
+            /** Underlying */
+            underlying?: string | null;
         };
         /** JobOut */
         JobOut: {

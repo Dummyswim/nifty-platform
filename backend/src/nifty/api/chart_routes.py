@@ -22,6 +22,7 @@ class InstrumentOut(BaseModel):
     instrument_type: str | None = None
     tick_size: float | None = None
     lot_size: int | None = None
+    underlying: str | None = None  # derivatives' underlying name; null for indices
 
 
 class BarsOut(BaseModel):
