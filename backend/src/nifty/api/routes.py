@@ -20,6 +20,7 @@ from nifty.db.runs import load_events, load_overlays, load_plots
 from nifty.db.session import get_engine
 from nifty.engines.base import EngineNotFound, EngineNotReady, list_engines
 from nifty.engines.base import get_engine as get_engine_spec
+from nifty.underlyings import UNDERLYINGS
 
 router = APIRouter(dependencies=[Depends(require_user)])
 
@@ -197,6 +198,26 @@ def _job_out(conn: Connection, job_id: int, created: bool) -> dict[str, Any]:
         "status": j.get("status"),
         "result_ref": j.get("result_ref"),
     }
+
+
+class UnderlyingOut(BaseModel):
+    name: str
+    index_symbol: str
+    prefs_key: str
+    research_experiments: list[float]
+    research_stop_pts: float
+    engine_overrides: dict[str, dict[str, Any]]
+
+
+@router.get("/underlyings", response_model=list[UnderlyingOut])
+def underlyings_list() -> list[dict[str, Any]]:
+    return [
+        {
+            **{k: getattr(u, k) for k in UnderlyingOut.model_fields if k != "research_experiments"},
+            "research_experiments": list(u.research_experiments),
+        }
+        for u in UNDERLYINGS.values()
+    ]
 
 
 @router.get("/engines", response_model=list[EngineOut])

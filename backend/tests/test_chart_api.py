@@ -109,6 +109,15 @@ def test_drawings_crud_and_origin(loaded: TestClient) -> None:
     assert loaded.get("/api/v1/drawings", params={"symbol": SYM}).json() == []
 
 
+def test_underlyings_listing(loaded: TestClient) -> None:
+    r = loaded.get("/api/v1/underlyings").json()
+    assert [u["name"] for u in r] == ["NIFTY", "SENSEX"]
+    assert r[1]["index_symbol"] == "SENSEX" and r[1]["prefs_key"] == "indicators.SENSEX"
+    assert r[1]["engine_overrides"] == {
+        "research.distance_entry_v1": {"target_pts": 30, "stop_pts": 36}
+    }
+
+
 def test_chart_routes_need_login(client: TestClient) -> None:
-    for p in ("/instruments", "/bars?symbol=X", "/prefs", "/drawings?symbol=X"):
+    for p in ("/underlyings", "/instruments", "/bars?symbol=X", "/prefs", "/drawings?symbol=X"):
         assert client.get("/api/v1" + p).status_code == 401
