@@ -60,6 +60,8 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await expect(chart).toHaveAttribute("data-drawings", "0");
 
   // replay: jump into the data, entry markers are revealed only up to the cursor
+  await page.getByTestId("replay-open").click();
+  await expect(page.getByTestId("replay-bar")).toBeVisible();
   await page.getByLabel("Jump to (IST)").fill("2026-10-27T12:30");
   await page.getByRole("button", { name: "Go" }).click();
   await expect(page.getByTestId("replay-badge")).toBeVisible();
@@ -73,6 +75,7 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await page.getByRole("button", { name: "Exit replay" }).click();
   await expect(chart).toHaveAttribute("data-entry-markers", "15");
   await expect(page.getByTestId("replay-badge")).toHaveCount(0);
+  await expect(page.getByTestId("replay-bar")).toHaveCount(0);
 
   const overlays5m = Number(await chart.getAttribute("data-overlays")); // NVS on the 5m chart
   // backtest -> trades -> audit -> open on chart

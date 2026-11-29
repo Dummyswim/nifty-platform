@@ -156,6 +156,7 @@ test("replay steps the active pane's bars; Delete only acts in the active pane",
   await expect(b).toHaveAttribute("data-tf", "5m");
   await expect.poll(async () => Number(await b.getAttribute("data-bars"))).toBeGreaterThan(100);
   await panes.nth(0).click({ position: { x: 40, y: 40 } });
+  await page.getByTestId("replay-open").click();
   await page.getByLabel("Jump to (IST)").fill("2026-10-27T12:30");
   await page.getByRole("button", { name: "Go" }).click();
   await expect(page.getByTestId("replay-badge")).toBeVisible();

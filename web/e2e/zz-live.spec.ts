@@ -53,6 +53,12 @@ test("live demo: bars arrive, NVS markers appear, stale after the feed stops, re
     await expect(banner).toHaveAttribute("data-state", "stale", { timeout: 90_000 });
     const total = await n();
 
+    // starting replay while Live switches to History first
+    await page.getByTestId("replay-open").click();
+    await expect(page.getByTestId("mode-history")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("replay-badge")).toBeVisible();
+    await page.getByRole("button", { name: "Exit replay" }).click();
+
     // reload resumes from the DB + a fresh snapshot, without duplicate candles
     await page.reload();
     await page.getByTestId("mode-live").click();

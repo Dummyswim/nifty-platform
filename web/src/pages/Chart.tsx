@@ -9,6 +9,8 @@ import { type ChartLayout, type LayoutN, type PaneState, type Sizes, fromPrefs, 
 import type { Quote } from "../chart/quote";
 import { SplitLayout } from "../chart/SplitLayout";
 import { OptionPicker } from "../chart/OptionPicker";
+import { IconReplay } from "../chart/icons";
+import { stepStart } from "../replay/logic";
 import { ReplayBar } from "../replay/ReplayBar";
 import { useReplay } from "../replay/store";
 import { activePane, useUi } from "../store";
@@ -54,6 +56,11 @@ export function Chart() {
     void api(`/prefs/chart_layout`, { method: "PUT", body: { value: p.chart_layout } });
     void api(`/prefs/chart`, { method: "PUT", body: { value: p.chart } });
   };
+  const startReplay = () => {
+    if (useReplay.getState().open) return;
+    if (live) setLive(false);
+    useReplay.getState().set({ open: true, playing: false, cursor: stepStart(times, tf) });
+  };
   const pick = (next: Partial<{ symbol: string; tf: Tf }>) => {
     const patch: Partial<PaneState> = next.symbol ? { ...next, kind: "index", label: undefined } : next;
     const l = updatePane(chart, chart.active, patch);
@@ -80,7 +87,6 @@ export function Chart() {
   return (
     <div className="chart-page">
       <div className="toolbar" role="toolbar" aria-label="Chart controls">
-        <ReplayBar times={times} tf={tf} />
         <div className="seg" role="group" aria-label="Layout">
           {([1, 2, 3] as const).map((n) => (
             <button key={n} className={chart.layout === n ? "on" : ""} aria-pressed={chart.layout === n} data-testid={`layout-${n}`}
@@ -89,9 +95,12 @@ export function Chart() {
             </button>
           ))}
         </div>
+        <button data-testid="replay-open" aria-label="Start replay" title="Replay" disabled={times.length === 0} onClick={startReplay}>
+          <IconReplay /> Replay
+        </button>
         <div className="seg" role="group" aria-label="Mode">
-          <button className={!live ? "on" : ""} onClick={() => setLive(false)} data-testid="mode-history">History</button>
-          <button className={live ? "on" : ""} onClick={() => { useReplay.getState().exit(); setLive(true); }} data-testid="mode-live">Live</button>
+          <button className={!live ? "on" : ""} aria-pressed={!live} onClick={() => setLive(false)} data-testid="mode-history">History</button>
+          <button className={live ? "on" : ""} aria-pressed={live} onClick={() => { useReplay.getState().exit(); setLive(true); }} data-testid="mode-live">Live</button>
         </div>
         <select value={pane.kind === "option" ? pane.symbol : selectValue} aria-label="Symbol"
           onChange={(e) => (e.target.value === OPTION ? setPicking(true) : pick({ symbol: e.target.value }))}>
@@ -156,6 +165,7 @@ export function Chart() {
         )}
         <div className="slot" ref={setSidebarSlot} />
       </div>
+      <ReplayBar times={times} tf={tf} />
       <div className="cards" ref={setCardsSlot} />
       {picking && (
         <OptionPicker
