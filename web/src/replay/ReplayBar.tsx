@@ -48,7 +48,7 @@ export function ReplayBar({ times, tf }: { times: number[]; tf: Tf }) {
         type="range" aria-label="Replay position" min={0} max={Math.max(times.length - 1, 0)} value={Math.max(idx, 0)}
         onChange={(e) => set({ cursor: cursorAtIndex(times, tf, Number(e.target.value)), playing: false })}
       />
-      <span className="muted" data-testid="replay-time">{t === undefined ? "" : IST_FMT.format(new Date(t * 1000))}</span>
+      <span className="muted" data-testid="replay-time">{t === undefined ? "" : IST_FMT.format(new Date(t * 1000)) + " IST"}</span>
       <input type="datetime-local" value={jump} onChange={(e) => setJump(e.target.value)} aria-label="Jump to (IST)" />
       <button onClick={() => jump && set({ cursor: jumpCursor(times, tf, istToEpoch(jump)), playing: false })} disabled={!jump}>Go</button>
       <button className="ghost" onClick={exit}>Exit replay</button>

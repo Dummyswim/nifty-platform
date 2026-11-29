@@ -87,6 +87,19 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   expect(shown).toBeGreaterThan(0);
   expect(shown).toBeLessThan(Number(await chart.getAttribute("data-bars")));
   await expect(chart).toHaveAttribute("data-entry-markers", "1"); // only the 10-23 entry is known yet
+  // engine cards must not sit on the replay bar or the rail's hide button
+  if (await page.getByTestId("rail-open").count()) await page.getByTestId("rail-open").click();
+  const cards = page.locator(".cards > *").first();
+  if (await cards.count()) {
+    const cb = (await cards.boundingBox())!;
+    const bar = (await page.getByTestId("replay-bar").boundingBox())!;
+    expect(cb.y + cb.height).toBeLessThanOrEqual(bar.y + 1);
+    const close = page.getByTestId("rail-close");
+    if (await close.count()) {
+      const rc = (await close.boundingBox())!;
+      expect(cb.x >= rc.x + rc.width || cb.y >= rc.y + rc.height || cb.y + cb.height <= rc.y).toBe(true);
+    }
+  }
   await page.getByRole("button", { name: "Step forward" }).click();
   await expect(chart).toHaveAttribute("data-shown", String(shown + 1)); // one bar at a time
   await expect(chart).toHaveAttribute("data-entry-markers", "1");

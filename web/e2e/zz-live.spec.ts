@@ -22,6 +22,7 @@ test("live demo: bars arrive, NVS markers appear, stale after the feed stops, re
     await page.goto("/");
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByTestId("split")).toBeVisible(); // prefs restored
     await page.getByTestId("layout-1").click(); // a layout persisted by an earlier spec must not leave two charts
     const chart = page.getByTestId("chart");
     await expect(chart).toHaveAttribute("data-symbol", "NIFTY 50");

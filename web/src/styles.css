@@ -24,10 +24,11 @@ nav { display: flex; gap: 6px; flex: 1; }
 .toolbar > button.on { background: #24304a; color: var(--text); border-color: transparent; }
 .toolbar .sep { width: 1px; height: 20px; background: var(--line); }
 .toolbar .spacer { flex: 1; }
-.toolbar .live-dot { width: 6px; height: 6px; border-radius: 50%; background: #26a69a; }
+.toolbar .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.toolbar .live-dot.on { background: #26a69a; }
 .toolbar .more { position: relative; display: flex; }
 .toolbar .more-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; }
-.toolbar .quote { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.toolbar .quote { display: inline-block; min-width: 20ch; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .toolbar select { padding: 3px 8px; }
 .toolbar .up { color: #26a69a; }
 .toolbar .down { color: #ef5350; }
@@ -47,7 +48,7 @@ nav { display: flex; gap: 6px; flex: 1; }
 .replay-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 12px; background: var(--panel); border-top: 1px solid var(--line); }
 .replay-bar input[type="range"] { flex: 1; min-width: 120px; }
 .badge { background: #f5a623; color: #000; font-weight: 700; padding: 2px 8px; border-radius: 4px; font-size: 12px; letter-spacing: .06em; }
-.chart-row { display: flex; flex: 1; min-height: 0; }
+.chart-row { position: relative; display: flex; flex: 1; min-height: 0; }
 .chart-row .chart-wrap { flex: 1; min-width: 0; }
 .indicators { width: 280px; flex: none; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 8px 10px; }
 .indicators h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
@@ -57,6 +58,8 @@ nav { display: flex; gap: 6px; flex: 1; }
 .form input[type=text], .form input[type=number], .form select { width: 100%; padding: 3px 5px; } .form .bad { border-color: #ff6b6b; }
 .form.wide { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); grid-column: 1 / -1; }
 .cards { position: absolute; left: 12px; bottom: 36px; z-index: 5; display: flex; gap: 8px; }
+.tool-rail ~ .cards { left: 50px; }
+.rail-strip ~ .cards { left: 24px; }
 .panelcard { background: #121724e6; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 210px; font-size: 12px; }
 .panelcard h4 { margin: 0 0 4px; } .prow { display: flex; justify-content: space-between; gap: 12px; } .prow.buy b, .prow.bull b, .prow.demand b { color: #26a69a; } .prow.sell b, .prow.bear b, .prow.supply b { color: #ef5350; }
 .small { font-size: 12px; } .warn { color: #f5a623; } .error { color: #ff8a8a; } .row { display: flex; align-items: center; } .gap { gap: 8px; margin: 8px 0; } .spacer { flex: 1; }

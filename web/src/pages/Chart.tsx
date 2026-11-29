@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import type { InstrumentOut } from "../api/schemas";
 import { ChartPane } from "../chart/ChartPane";
 import type { Tool } from "../chart/ChartView";
-import { TFS, TF_LABEL, type Tf } from "../chart/geometry";
+import { TF_LABEL, type Tf } from "../chart/geometry";
 import { type ChartLayout, type LayoutN, type PaneState, type Sizes, fromPrefs, setLayoutN, toPrefs, updatePane } from "../chart/layout";
 import type { Quote } from "../chart/quote";
 import { SplitLayout } from "../chart/SplitLayout";
@@ -24,6 +24,7 @@ const OPTION = "__option__"; // symbol-select entry that opens the option picker
 
 export function Chart() {
   const { chart, restored, set, setChart } = useUi();
+  const replayOpen = useReplay((s) => s.open);
   const { symbol, tf } = activePane({ chart });
   const [live, setLive] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -109,16 +110,14 @@ export function Chart() {
           })}
           <option value={OPTION}>Option…</option>
         </select>
-        {quote && (
-          <span className="quote" data-testid="quote">
-            {quote.last.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            {quote.change !== null && quote.pct !== null && (
+        <span className="quote" data-testid="quote">
+          {quote ? quote.last.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : <span className="muted">—</span>}
+          {quote && quote.change !== null && quote.pct !== null && (
               <span className={quote.change >= 0 ? "up" : "down"} data-testid="quote-change">
                 {" "}{quote.change >= 0 ? "+" : "-"}{Math.abs(quote.change).toFixed(2)} ({quote.pct >= 0 ? "+" : "-"}{Math.abs(quote.pct).toFixed(2)}%)
               </span>
-            )}
-          </span>
-        )}
+          )}
+        </span>
         <span className="sep" aria-hidden="true" />
         <div className="seg" role="group" aria-label="Timeframe">
           {MAIN_TFS.map((t) => (
@@ -145,12 +144,12 @@ export function Chart() {
         <span className="sep" aria-hidden="true" />
         <button className={showInd ? "on" : ""} aria-pressed={showInd} onClick={toggleInd} data-testid="toggle-indicators"><IconIndicators /> Indicators</button>
         <span className="spacer" />
-        <button data-testid="replay-open" aria-label="Start replay" title="Replay" disabled={times.length === 0} onClick={startReplay}>
+        <button className={replayOpen ? "on" : ""} aria-pressed={replayOpen} data-testid="replay-open" aria-label="Start replay" title="Replay" disabled={times.length === 0} onClick={startReplay}>
           <IconReplay /> Replay
         </button>
         <div className="seg" role="group" aria-label="Mode">
           <button className={!live ? "on" : ""} aria-pressed={!live} onClick={() => setLive(false)} data-testid="mode-history">History</button>
-          <button className={live ? "on" : ""} aria-pressed={live} onClick={() => { useReplay.getState().exit(); setLive(true); }} data-testid="mode-live"><span className="live-dot" aria-hidden="true" />Live</button>
+          <button className={live ? "on" : ""} aria-pressed={live} onClick={() => { useReplay.getState().exit(); setLive(true); }} data-testid="mode-live"><span className={`live-dot${live ? " on" : ""}`} aria-hidden="true" />Live</button>
         </div>
         <div className="seg" role="group" aria-label="Layout">
           {([1, 2, 3] as const).map((n) => {
@@ -168,6 +167,7 @@ export function Chart() {
       <div className="slot" ref={setBannerSlot} />
       <div className="chart-row">
         <ToolRail tool={tool} onTool={setTool} open={railOpen} onOpen={openRail} />
+        <div className="cards" ref={setCardsSlot} />
         {ready && (
           <SplitLayout layout={chart.layout} sizes={chart.sizes} onSizes={onSizes}>
             {chart.panes.map((pane, i) => (
@@ -191,7 +191,6 @@ export function Chart() {
         <div className="slot" ref={setSidebarSlot} />
       </div>
       <ReplayBar times={times} tf={tf} />
-      <div className="cards" ref={setCardsSlot} />
       {picking && (
         <OptionPicker
           onClose={() => setPicking(false)}
