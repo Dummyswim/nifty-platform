@@ -42,6 +42,22 @@ export function jumpCursor(times: number[], tf: Tf, t: number): number | null {
   return idx >= times.length - 1 ? null : barEnd(times[idx]!, tf);
 }
 
+/** Index of the last shown bar (-1 when none). */
+export const indexOfCursor = (times: number[], tf: Tf, cursor: number | null): number =>
+  visibleCount(times, tf, cursor) - 1;
+
+/** Cursor that shows bars 0..i; the last bar or beyond means the live end (null). */
+export function cursorAtIndex(times: number[], tf: Tf, i: number): number | null {
+  if (i >= times.length - 1) return null;
+  return barEnd(times[Math.max(0, i)]!, tf);
+}
+
+/** Replay from the last 200 bars when started from the live end. */
+export function stepStart(times: number[], tf: Tf): number | null {
+  const i = Math.max(0, times.length - 200);
+  return times.length ? jumpCursor(times, tf, times[i]!) : null;
+}
+
 export const tickMs = (speed: Speed): number => 1000 / speed;
 
 export function availableBy<T>(items: T[], avail: (x: T) => number, cursor: number | null): T[] {

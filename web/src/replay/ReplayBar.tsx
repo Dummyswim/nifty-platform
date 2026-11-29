@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Tf } from "../chart/geometry";
-import { SPEEDS, type Speed, istToEpoch, jumpCursor, stepCursor, tickMs } from "./logic";
+import { SPEEDS, type Speed, istToEpoch, jumpCursor, stepCursor, stepStart, tickMs } from "./logic";
 import { useReplay } from "./store";
 
 export function ReplayBar({ times, tf }: { times: number[]; tf: Tf }) {
@@ -40,10 +40,4 @@ export function ReplayBar({ times, tf }: { times: number[]; tf: Tf }) {
       {replaying && <button className="ghost" onClick={exit}>Exit replay</button>}
     </div>
   );
-}
-
-/** Replay from the last 200 bars when started from the live end. */
-function stepStart(times: number[], tf: Tf): number | null {
-  const i = Math.max(0, times.length - 200);
-  return times.length ? jumpCursor(times, tf, times[i]!) : null;
 }
