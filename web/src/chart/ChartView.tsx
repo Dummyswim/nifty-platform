@@ -170,6 +170,7 @@ export function ChartView({
     let kind = "absent";
     cols.current = { t: [], o: [], h: [], l: [], c: [], v: [] };
     setNBars(0);
+    onQuoteRef.current?.(null);
     setError("");
 
     const apply = (c: Cols) => {

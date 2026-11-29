@@ -68,8 +68,8 @@ test("layouts 1/2/3, resizable dividers, layout survives reload", async ({ page 
   await expect(panes.nth(2).getByTestId("legend")).toContainText(/ CE/);
   await expect(panes.nth(0).getByTestId("chart")).toHaveAttribute("data-symbol", "NIFTY 50");
 
-  // the toolbar price tag follows the active pane's last bar: sweep the mouse in from the right edge
-  // until the legend shows a bar; the first one hit is the last bar
+  // the toolbar price tag follows the active pane's last bar: sweep the mouse in from the right edge;
+  // the first bar the crosshair hits is the last bar (the legend is pre-seeded with it on load)
   const legendCloseAtLastBar = async (i: number) => {
     const box = (await panes.nth(i).getByTestId("chart").boundingBox())!;
     const y = box.y + box.height * 0.4;
