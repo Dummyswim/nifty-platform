@@ -50,6 +50,10 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
     expect(ctx.x).toBeGreaterThanOrEqual(rail.x + rail.width);
   }
   await page.locator('button[data-tool="hline"]').click();
+  await page.getByTestId("rail-close").click(); // hiding the rail disarms the tool
+  await page.getByTestId("rail-open").click();
+  await expect(page.locator('button[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
+  await page.locator('button[data-tool="hline"]').click();
   const box = (await chart.boundingBox())!;
   const at = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.4 };
   await page.mouse.click(at.x, at.y);

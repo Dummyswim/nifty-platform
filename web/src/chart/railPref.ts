@@ -1,4 +1,4 @@
-const KEY = "nifty.rail.open";
+const KEY = "nifty.draw.open";
 
 export function readRailOpen(storage: Pick<Storage, "getItem"> = localStorage): boolean {
   try { return storage.getItem(KEY) === "1"; } catch { return false; }

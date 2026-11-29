@@ -12,7 +12,7 @@ const TOOLS: { id: Tool; label: string; icon: ReactNode }[] = [
 
 export function ToolRail({ tool, onTool, open, onOpen }: { tool: Tool; onTool: (t: Tool) => void; open: boolean; onOpen: (o: boolean) => void }) {
   if (!open) {
-    return <button className="rail-strip" data-testid="rail-open" aria-label="Show drawing tools" onClick={() => onOpen(true)}>›</button>;
+    return <button className="rail-strip" data-testid="rail-open" aria-label="Show drawing tools" title="Show drawing tools" onClick={() => onOpen(true)}>›</button>;
   }
   return (
     <nav className="tool-rail" data-testid="tool-rail" aria-label="Drawing tools">

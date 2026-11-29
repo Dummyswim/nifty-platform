@@ -111,3 +111,4 @@ table.chain { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8
 .tool-rail .rail-close { margin-top: auto; }
 .rail-strip { width: 12px; flex: none; padding: 0; background: var(--panel); border: 0; border-right: 1px solid var(--line); color: var(--muted, inherit); font-size: 12px; cursor: pointer; }
 .rail-strip:hover { color: var(--accent); }
+.tool-rail button:focus-visible, .rail-strip:focus-visible { outline: 1px solid var(--accent); }

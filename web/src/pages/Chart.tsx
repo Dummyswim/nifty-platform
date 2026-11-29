@@ -31,7 +31,7 @@ export function Chart() {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [railOpen, setRailOpen] = useState(() => readRailOpen());
-  const openRail = (o: boolean) => { setRailOpen(o); writeRailOpen(o); };
+  const openRail = (o: boolean) => { setRailOpen(o); writeRailOpen(o); if (!o) setTool("select"); }; // hiding the rail must not leave a tool armed
   const [picking, setPicking] = useState(false);
   const pane = activePane({ chart });
   // portal targets for the active pane's sidebar, engine cards and live banner
