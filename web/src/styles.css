@@ -16,9 +16,19 @@ select, input { background: #0f1420; border: 1px solid var(--line); border-radiu
 nav { display: flex; gap: 6px; flex: 1; }
 .clock { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chart-page { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.seg { display: flex; gap: 2px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 4px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.toolbar .seg { display: flex; gap: 2px; padding: 2px; background: #171d2c; border: 1px solid var(--line); border-radius: 7px; }
+.toolbar .seg button { border-color: transparent; background: transparent; padding: 2px 8px; display: inline-flex; align-items: center; gap: 5px; }
+.toolbar .seg button.on { background: #24304a; color: var(--text); border-color: transparent; }
+.toolbar > button { padding: 3px 9px; display: inline-flex; align-items: center; gap: 5px; }
+.toolbar > button.on { background: #24304a; color: var(--text); border-color: transparent; }
+.toolbar .sep { width: 1px; height: 20px; background: var(--line); }
+.toolbar .spacer { flex: 1; }
+.toolbar .live-dot { width: 6px; height: 6px; border-radius: 50%; background: #26a69a; }
+.toolbar .more { position: relative; display: flex; }
+.toolbar .more-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; }
 .toolbar .quote { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.toolbar select { padding: 3px 8px; }
 .toolbar .up { color: #26a69a; }
 .toolbar .down { color: #ef5350; }
 .chart-wrap { position: relative; flex: 1; min-height: 0; }

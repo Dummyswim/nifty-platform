@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { InstrumentOut } from "../api/schemas";
 import { ChartPane } from "../chart/ChartPane";
@@ -11,18 +11,23 @@ import { SplitLayout } from "../chart/SplitLayout";
 import { OptionPicker } from "../chart/OptionPicker";
 import { readRailOpen, writeRailOpen } from "../chart/railPref";
 import { ToolRail } from "../chart/ToolRail";
-import { IconReplay } from "../chart/icons";
+import { IconIndicators, IconLayout1, IconLayout2, IconLayout3, IconReplay } from "../chart/icons";
 import { stepStart } from "../replay/logic";
 import { ReplayBar } from "../replay/ReplayBar";
 import { useReplay } from "../replay/store";
 import { activePane, useUi } from "../store";
 
+const MAIN_TFS: Tf[] = ["1m", "3m", "5m", "15m", "1h", "1d"];
+const MORE_TFS: Tf[] = ["10m", "30m"];
+const LAYOUT_ICON = { 1: IconLayout1, 2: IconLayout2, 3: IconLayout3 } as const;
 const OPTION = "__option__"; // symbol-select entry that opens the option picker
 
 export function Chart() {
   const { chart, restored, set, setChart } = useUi();
   const { symbol, tf } = activePane({ chart });
   const [live, setLive] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   // indicator settings live in a sidebar next to the chart (never over the candles); remembered per browser
   const [showInd, setShowInd] = useState(() => { try { return localStorage.getItem("nifty.indicators.open") !== "0"; } catch { return true; } });
   const toggleInd = () => setShowInd((v) => { try { localStorage.setItem("nifty.indicators.open", v ? "0" : "1"); } catch { /* private mode */ } return !v; });
@@ -79,25 +84,18 @@ export function Chart() {
   // when a trading symbol is ambiguous (csv and kite NIFTY 50) the options carry instrument ids
   const ambiguous = (instruments.data ?? []).filter((x) => x.tradingsymbol === symbol);
   const selectValue = ambiguous.length > 1 ? ambiguous[0]!.instrument_id : symbol;
+  useEffect(() => {
+    if (!moreOpen) return;
+    const down = (e: MouseEvent) => { if (!moreRef.current?.contains(e.target as Node)) setMoreOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setMoreOpen(false); };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
+  }, [moreOpen]);
   const ready = restored || prefs.isError;
   return (
     <div className="chart-page">
       <div className="toolbar" role="toolbar" aria-label="Chart controls">
-        <div className="seg" role="group" aria-label="Layout">
-          {([1, 2, 3] as const).map((n) => (
-            <button key={n} className={chart.layout === n ? "on" : ""} aria-pressed={chart.layout === n} data-testid={`layout-${n}`}
-              title={n === 1 ? "One chart" : n === 2 ? "Two charts side by side" : "Three charts: one large, two stacked"} onClick={() => setLayout(n)}>
-              {n === 1 ? "▣" : n === 2 ? "◫" : "⊞"} {n}
-            </button>
-          ))}
-        </div>
-        <button data-testid="replay-open" aria-label="Start replay" title="Replay" disabled={times.length === 0} onClick={startReplay}>
-          <IconReplay /> Replay
-        </button>
-        <div className="seg" role="group" aria-label="Mode">
-          <button className={!live ? "on" : ""} aria-pressed={!live} onClick={() => setLive(false)} data-testid="mode-history">History</button>
-          <button className={live ? "on" : ""} aria-pressed={live} onClick={() => { useReplay.getState().exit(); setLive(true); }} data-testid="mode-live">Live</button>
-        </div>
         <select value={pane.kind === "option" ? pane.symbol : selectValue} aria-label="Symbol"
           onChange={(e) => (e.target.value === OPTION ? setPicking(true) : pick({ symbol: e.target.value }))}>
           {pane.kind === "option" && <option value={pane.symbol}>{pane.label ?? pane.symbol}</option>}
@@ -121,14 +119,51 @@ export function Chart() {
             )}
           </span>
         )}
+        <span className="sep" aria-hidden="true" />
         <div className="seg" role="group" aria-label="Timeframe">
-          {TFS.map((t) => (
+          {MAIN_TFS.map((t) => (
             <button key={t} className={t === tf ? "on" : ""} aria-pressed={t === tf} data-tf={t} onClick={() => pick({ tf: t })}>
               {TF_LABEL[t]}
             </button>
           ))}
+          <div className="more" ref={moreRef}>
+            <button className={MORE_TFS.includes(tf) ? "on" : ""} data-testid="tf-more" aria-label="More timeframes" aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((o) => !o)}>
+              {MORE_TFS.includes(tf) ? TF_LABEL[tf] : "⋯"}
+            </button>
+            {moreOpen && (
+              <div className="more-pop">
+                {MORE_TFS.map((t) => (
+                  <button key={t} className={t === tf ? "on" : ""} aria-pressed={t === tf} data-tf={t} onClick={() => { pick({ tf: t }); setMoreOpen(false); }}>
+                    {TF_LABEL[t]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-        <button className={showInd ? "on" : ""} aria-pressed={showInd} onClick={toggleInd} data-testid="toggle-indicators">Indicators</button>
+        <span className="sep" aria-hidden="true" />
+        <button className={showInd ? "on" : ""} aria-pressed={showInd} onClick={toggleInd} data-testid="toggle-indicators"><IconIndicators /> Indicators</button>
+        <span className="spacer" />
+        <button data-testid="replay-open" aria-label="Start replay" title="Replay" disabled={times.length === 0} onClick={startReplay}>
+          <IconReplay /> Replay
+        </button>
+        <div className="seg" role="group" aria-label="Mode">
+          <button className={!live ? "on" : ""} aria-pressed={!live} onClick={() => setLive(false)} data-testid="mode-history">History</button>
+          <button className={live ? "on" : ""} aria-pressed={live} onClick={() => { useReplay.getState().exit(); setLive(true); }} data-testid="mode-live"><span className="live-dot" aria-hidden="true" />Live</button>
+        </div>
+        <div className="seg" role="group" aria-label="Layout">
+          {([1, 2, 3] as const).map((n) => {
+            const Icon = LAYOUT_ICON[n];
+            const title = n === 1 ? "One chart" : n === 2 ? "Two charts side by side" : "Three charts: one large, two stacked";
+            return (
+              <button key={n} className={chart.layout === n ? "on" : ""} aria-pressed={chart.layout === n} data-testid={`layout-${n}`}
+                title={title} aria-label={title} onClick={() => setLayout(n)}>
+                <Icon />
+              </button>
+            );
+          })}
+        </div>
       </div>
       <div className="slot" ref={setBannerSlot} />
       <div className="chart-row">

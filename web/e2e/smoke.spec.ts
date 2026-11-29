@@ -33,6 +33,12 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await expect(page.getByTestId("quote")).toHaveText(/\d[\d,]*\.\d{2}/);
   const bars1m = Number(await chart.getAttribute("data-bars"));
 
+  expect((await page.locator(".toolbar").boundingBox())!.height).toBeLessThan(48); // one row
+  await page.getByTestId("tf-more").click();
+  await page.locator('button[data-tf="10m"]').click();
+  await expect(chart).toHaveAttribute("data-tf", "10m");
+  await expect(page.getByTestId("tf-more")).toContainText("10m");
+
   await page.locator('button[data-tf="5m"]').click();
   await expect(chart).toHaveAttribute("data-tf", "5m");
   await expect(chart).toHaveAttribute("data-entry-markers", "15", { timeout: 45_000 });
