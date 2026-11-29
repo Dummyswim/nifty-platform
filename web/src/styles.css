@@ -104,3 +104,10 @@ table.chain { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8
 .ctx-head { color: var(--muted); cursor: pointer; user-select: none; }
 .ctx-head::before { content: "▾ "; } [data-collapsed="1"] > .ctx-head::before { content: "▸ "; } .ctx-head:hover { color: inherit; } .ctx-na { color: var(--muted); font-style: italic; }
 .ctx-flags { color: var(--muted); font-size: 10px; }
+
+.tool-rail { width: 38px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; background: var(--panel); border-right: 1px solid var(--line); }
+.tool-rail button { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; background: transparent; border: 0; color: var(--muted, inherit); }
+.tool-rail button.on { color: var(--accent); background: rgba(76,141,255,.12); }
+.tool-rail .rail-close { margin-top: auto; }
+.rail-strip { width: 12px; flex: none; padding: 0; background: var(--panel); border: 0; border-right: 1px solid var(--line); color: var(--muted, inherit); font-size: 12px; cursor: pointer; }
+.rail-strip:hover { color: var(--accent); }

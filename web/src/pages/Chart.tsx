@@ -9,6 +9,8 @@ import { type ChartLayout, type LayoutN, type PaneState, type Sizes, fromPrefs, 
 import type { Quote } from "../chart/quote";
 import { SplitLayout } from "../chart/SplitLayout";
 import { OptionPicker } from "../chart/OptionPicker";
+import { readRailOpen, writeRailOpen } from "../chart/railPref";
+import { ToolRail } from "../chart/ToolRail";
 import { IconReplay } from "../chart/icons";
 import { stepStart } from "../replay/logic";
 import { ReplayBar } from "../replay/ReplayBar";
@@ -16,14 +18,6 @@ import { useReplay } from "../replay/store";
 import { activePane, useUi } from "../store";
 
 const OPTION = "__option__"; // symbol-select entry that opens the option picker
-
-const TOOLS: { id: Tool; label: string }[] = [
-  { id: "select", label: "Select" },
-  { id: "trendline", label: "Trend line" },
-  { id: "hline", label: "Horizontal line" },
-  { id: "rect", label: "Rectangle" },
-  { id: "text", label: "Text" },
-];
 
 export function Chart() {
   const { chart, restored, set, setChart } = useUi();
@@ -36,6 +30,8 @@ export function Chart() {
   const [times, setTimes] = useState<number[]>([]);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [tool, setTool] = useState<Tool>("select");
+  const [railOpen, setRailOpen] = useState(() => readRailOpen());
+  const openRail = (o: boolean) => { setRailOpen(o); writeRailOpen(o); };
   const [picking, setPicking] = useState(false);
   const pane = activePane({ chart });
   // portal targets for the active pane's sidebar, engine cards and live banner
@@ -133,16 +129,10 @@ export function Chart() {
           ))}
         </div>
         <button className={showInd ? "on" : ""} aria-pressed={showInd} onClick={toggleInd} data-testid="toggle-indicators">Indicators</button>
-        <div className="seg" role="group" aria-label="Drawing tools">
-          {TOOLS.map((t) => (
-            <button key={t.id} className={t.id === tool ? "on" : ""} aria-pressed={t.id === tool} data-tool={t.id} onClick={() => setTool(t.id)}>
-              {t.label}
-            </button>
-          ))}
-        </div>
       </div>
       <div className="slot" ref={setBannerSlot} />
       <div className="chart-row">
+        <ToolRail tool={tool} onTool={setTool} open={railOpen} onOpen={openRail} />
         {ready && (
           <SplitLayout layout={chart.layout} sizes={chart.sizes} onSizes={onSizes}>
             {chart.panes.map((pane, i) => (

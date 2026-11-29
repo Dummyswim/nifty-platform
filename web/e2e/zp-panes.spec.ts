@@ -174,6 +174,7 @@ test("replay steps the active pane's bars; Delete only acts in the active pane",
   await page.getByRole("button", { name: "Exit replay" }).click();
 
   // a selected drawing in A survives Delete pressed while B is active
+  await page.getByTestId("rail-open").click();
   await page.locator('button[data-tool="hline"]').click();
   const box = (await a.boundingBox())!;
   const at = { x: box.x + box.width * 0.3, y: box.y + box.height * 0.4 };

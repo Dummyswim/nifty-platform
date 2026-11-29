@@ -41,6 +41,14 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await expect(page.getByTestId("legend-c")).toHaveText(/^\d+\.\d\d$/);
 
   // horizontal line: pick the tool, click the chart
+  await expect(page.getByTestId("tool-rail")).toHaveCount(0); // tucked on first load
+  await page.getByTestId("rail-open").click();
+  const rail = (await page.getByTestId("tool-rail").boundingBox())!;
+  expect((await chart.boundingBox())!.x).toBeGreaterThanOrEqual(rail.x + rail.width - 1); // rail is beside the panes
+  if (await page.locator(".context-box").count()) {
+    const ctx = (await page.locator(".context-box").first().boundingBox())!;
+    expect(ctx.x).toBeGreaterThanOrEqual(rail.x + rail.width);
+  }
   await page.locator('button[data-tool="hline"]').click();
   const box = (await chart.boundingBox())!;
   const at = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.4 };
