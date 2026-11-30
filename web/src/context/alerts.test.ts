@@ -33,9 +33,16 @@ describe("alerts", () => {
   it("step fires on change after cooldown", () => expect(step({ key: "none:0", lastAt: 0 }, "borderline:1", 300).fire).toBe(true));
   it("step_cooldown_holds_flicker", () => {
     let tr: Track = { key: "borderline:1", lastAt: 0 }, fired = 0;
-    ["one:1", "borderline:1", "one:1", "borderline:1"].forEach((k, i) => { const r = step(tr, k, 60 * (i + 1)); tr = r.track; fired += +r.fire; });
+    ["one:1", "borderline:1", "one:1", "borderline:1"].forEach((k, i) => { const r = step(tr, k, 60 * (i + 1)); tr = r.track!; fired += +r.fire; });
     expect(fired).toBe(0);
     expect(step(tr, "one:1", 360).fire).toBe(true);
   });
   it("na_never_fires", () => expect(step({ key: "borderline:1", lastAt: 0 }, "na:0", 9999).fire).toBe(false));
+  it("past the cut-off with no reason is not borderline", () =>
+    expect(ruleLevel(st({ w_day: 0.7 }), 0.5).level).toBe("none"));
+  it("dir 0 never reads as UP", () => {
+    const x = alertText("iv", st({ w_day: 0.45, t: T1320 }), 0.5, { level: "borderline", dir: 0 });
+    expect(x.title + x.body).not.toMatch(/UP|PUT/);
+  });
+  it("na never becomes the baseline", () => expect(step(undefined, "na:0", 1000)).toEqual({ track: undefined, fire: false }));
 });
