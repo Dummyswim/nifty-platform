@@ -37,7 +37,7 @@ The rule lines show `PUT 0.45` or `CALL −0.60`. **This is the side being SOLD,
 | `CALL −0.xx` | call sellers | market won't rise | **▼ DOWN** |
 | `— 0.00` | balanced | nothing clear | no lean |
 
-(A planned change will show `▲ UP` / `▼ DOWN` in the box instead of PUT / CALL.)
+The box rule line shows the lean as `▲ UP` / `▼ DOWN` with the score, e.g. `OI+IV  ▲ UP 0.45 · borderline`. Plain pop-up alerts tell you when a rule's state changes (NIFTY 50 chart, Live or Replay playing only).
 
 ---
 
