@@ -169,6 +169,8 @@ export function ChartView({
     let loading = false;
     let kind = "absent";
     cols.current = { t: [], o: [], h: [], l: [], c: [], v: [] };
+    // dragging the price axis turns autoscale off; a new instrument's prices may lie outside that range
+    chart.priceScale("right").applyOptions({ autoScale: true });
     setNBars(0);
     onQuoteRef.current?.(null);
     setError("");
