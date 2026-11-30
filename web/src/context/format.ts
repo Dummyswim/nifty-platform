@@ -1,4 +1,5 @@
 import type { ContextSide, ContextState } from "../api/schemas";
+import { dirLabel, ruleLevel, shortState } from "./alerts";
 import type { ContextWriting } from "./useMarketContext";
 
 type Wall = NonNullable<ContextState["call_wall"]>;
@@ -43,14 +44,22 @@ export function vixLine(s: ContextState): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
-/** `OI+IV  CALL −0.88 ▼ BEARISH · buy PE  10:25`; `NO BIAS (CE rich)` when none. */
-export function ruleLine(writing: ContextWriting, s: ContextState): string {
+/** `OI+IV  ▼ DOWN 0.88 ▼ BEARISH · buy PE  10:25`; `OI+IV  ▲ UP 0.45 · borderline` when no signal. */
+export function ruleLine(writing: ContextWriting, s: ContextState, wMin: number): string {
   const parts = [RULE_LABEL[writing]];
-  if (s.w_day != null) parts.push(`${s.w_day < 0 ? "CALL" : s.w_day > 0 ? "PUT" : "—"} ${signed(s.w_day, 2)}`);
   const since = s.bias_since != null ? `  ${hhmm(s.bias_since)}` : "";
-  if (s.bias === "BEARISH") parts.push(`▼ BEARISH · buy PE${since}`);
-  else if (s.bias === "BULLISH") parts.push(`▲ BULLISH · buy CE${since}`);
-  else parts.push(s.no_bias_reason ? `NO BIAS (${s.no_bias_reason})` : "NO BIAS");
+  const signal = s.bias === "BEARISH" ? `▼ BEARISH · buy PE${since}` : s.bias === "BULLISH" ? `▲ BULLISH · buy CE${since}` : null;
+  if (s.w_day == null) {
+    parts.push(signal ?? "NO BIAS");
+    return parts.join(" ");
+  }
+  const lv = ruleLevel(s, wMin);
+  parts.push(dirLabel(lv.dir), signed(Math.abs(s.w_day), 2));
+  if (signal) parts.push(signal);
+  else {
+    const st = shortState(lv.level, s);
+    if (st) parts.push(`· ${st}`);
+  }
   return parts.join(" ");
 }
 

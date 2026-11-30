@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api/client";
-import type { ContextOut } from "../api/schemas";
+import type { ContextOut, ContextState } from "../api/schemas";
 import { collapsedLine, hhmm, moveLine, ruleLine, RULE_LABEL, vixLine, wallsLine } from "./format";
+import { ruleLevel } from "./alerts";
 import { boxView } from "./pick";
 import type { ContextWriting } from "./useMarketContext";
 
@@ -22,10 +23,12 @@ function writeCollapsed(pane: number, on: boolean) {
   try { if (on) localStorage.setItem(storeKey(pane), "1"); else localStorage.removeItem(storeKey(pane)); } catch { /* convenience only */ }
 }
 
+const dirAttr = (s: ContextState, wMin: number) => { const d = ruleLevel(s, wMin).dir; return d > 0 ? "up" : d < 0 ? "down" : "flat"; };
+
 /** One box for the enabled writing rules: shared lines from the iv state if present, else oi; one line per rule. */
 export function ContextBox({ paneIndex, rules, cursor }: { paneIndex: number; rules: ContextRule[]; cursor: number | null }) {
   const [collapsed, setCollapsed] = useState(() => readCollapsed(paneIndex));
-  const views = rules.map((r) => ({ writing: r.writing, ...boxView(r.data, cursor, r.error) }));
+  const views = rules.map((r) => ({ writing: r.writing, ...boxView(r.data, cursor, r.error), wMin: (r.data?.params.w_min as number | undefined) ?? (r.writing === "iv" ? 0.5 : 0.25) }));
   const shared = views.find((v) => v.state) ?? views[0];
   const s = shared?.state ?? null;
   const na = !s || !!s.na_reason;
@@ -57,8 +60,8 @@ export function ContextBox({ paneIndex, rules, cursor }: { paneIndex: number; ru
           {shared?.note && <div className="ctx-na">{shared.note}</div>}
           {rows.map((r) => <div key={r}>{r}</div>)}
           {views.map((v) => (
-            <div key={v.writing} className="ctx-rule" data-testid={`ctx-rule-${v.writing}`} data-bias={bias(v)}>
-              {v.state && !v.note ? ruleLine(v.writing, v.state) : `${RULE_LABEL[v.writing]} ${v.note === shared.note ? "n/a" : v.note}`}
+            <div key={v.writing} className="ctx-rule" data-testid={`ctx-rule-${v.writing}`} data-bias={bias(v)} data-dir={v.state && !v.note ? dirAttr(v.state, v.wMin) : undefined}>
+              {v.state && !v.note ? ruleLine(v.writing, v.state, v.wMin) : `${RULE_LABEL[v.writing]} ${v.note === shared.note ? "n/a" : v.note}`}
             </div>
           ))}
           {flags.length > 0 && <div className="ctx-flags">{flags.join(" · ")}</div>}
