@@ -140,7 +140,9 @@ def test_context_bias_on_seeded_day(seeded: Any) -> None:
     # equal OI on every strike: the walls are the strike nearest spot 25970.5
     assert last["call_wall"] == {"strike": 25950.0, "oi": 159_000.0, "edge": False}
     assert last["put_wall"] == {"strike": 25950.0, "oi": 129_500.0, "edge": False}
-    exp, move = last["exp_move_pts"], last["day_move_pts"]
+    exp, move = last["exp_move_pts"], last["intraday_move_pts"]
+    assert move is not None and last["gap_pts"] is not None
+    assert last["day_move_pts"] == pytest.approx(last["gap_pts"] + move)
     assert last["room_left_pts"] == pytest.approx(exp - abs(move))
     assert last["late"] is False and last["used_pct"] == pytest.approx(abs(move) / exp * 100)
     assert _get(c) == body  # served again (cached) unchanged

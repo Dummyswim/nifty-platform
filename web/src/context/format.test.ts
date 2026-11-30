@@ -29,10 +29,12 @@ describe("wallsLine", () => {
 });
 
 describe("moveLine", () => {
-  it("move, expected, used and room", () =>
-    expect(moveLine(st({ day_move_pts: -160.4, exp_move_pts: 275.2, used_pct: 58.3, room_left_pts: 114.8, late: false }))).toBe("Move −160 / ±275 · 58 % · room 115"));
+  it("gap, intraday, expected, used and room", () =>
+    expect(moveLine(st({ gap_pts: 190.2, intraday_move_pts: 68, exp_move_pts: 255, used_pct: 26.7, room_left_pts: 187, late: false }))).toBe("Gap +190 · Intraday +68 / ±255 · 27 % · room 187"));
   it("late and negative room", () =>
-    expect(moveLine(st({ day_move_pts: 300, exp_move_pts: 275, used_pct: 109.1, room_left_pts: -25, late: true }))).toBe("Move 300 / ±275 · 109 % · room −25 · LATE"));
+    expect(moveLine(st({ gap_pts: -20, intraday_move_pts: -280, exp_move_pts: 275, used_pct: 101.8, room_left_pts: -5, late: true }))).toBe("Gap −20 · Intraday −280 / ±275 · 102 % · room −5 · LATE"));
+  it("flat gap", () =>
+    expect(moveLine(st({ gap_pts: 0.2, intraday_move_pts: 10, exp_move_pts: 275, used_pct: 3.6, room_left_pts: 265, late: false }))).toBe("Gap 0 · Intraday +10 / ±275 · 4 % · room 265"));
   it("missing inputs -> null", () => expect(moveLine(st({ day_move_pts: -160 }))).toBeNull());
 });
 
@@ -49,6 +51,8 @@ describe("ruleLine", () => {
   it("put writing, bullish", () =>
     expect(ruleLine("oi", st({ w_day: 0.5, bias: "BULLISH", bias_since: Date.UTC(2026, 10, 27, 5, 36) / 1000 }))).toBe("Raw OI PUT 0.50 ▲ BULLISH · buy CE  11:06"));
   it("no writing, no bias", () => expect(ruleLine("oi", st({ w_day: 0 }))).toBe("Raw OI — 0.00 NO BIAS"));
+  it("no bias with a reason", () =>
+    expect(ruleLine("iv", st({ w_day: 1, no_bias_reason: "CE rich" }))).toBe("OI+IV  PUT 1.00 NO BIAS (CE rich)"));
   it("no score", () => expect(ruleLine("iv", st({}))).toBe("OI+IV  NO BIAS"));
 });
 
