@@ -52,6 +52,7 @@ describe("ruleLine", () => {
   it("signal", () =>
     expect(ruleLine("iv", st({ w_day: -0.883, bias: "BEARISH", bias_since: Date.UTC(2026, 10, 27, 4, 55) / 1000 }), 0.5)).toBe("OI+IV  ▼ DOWN 0.88 ▼ BEARISH · buy PE  10:25"));
   it("no side", () => expect(ruleLine("oi", st({ w_day: 0 }), 0.25)).toBe("Raw OI — 0.00 · no clear side"));
+  it("IV n/a", () => expect(ruleLine("iv", st({ w_day: 0.8, no_bias_reason: "CE IV n/a" }), 0.5)).toBe("OI+IV  ▲ UP 0.80 · CE IV n/a"));
   it("no score", () => expect(ruleLine("iv", st({}), 0.5)).toBe("OI+IV  NO BIAS"));
 });
 

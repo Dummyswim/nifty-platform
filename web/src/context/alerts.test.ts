@@ -14,6 +14,20 @@ describe("alerts", () => {
     expect(ruleLevel(st({ w_day: -0.9, bias: "BEARISH" }), 0.5)).toEqual({ level: "signal", dir: -1 });
     expect(ruleLevel(st({ na_reason: "no option data" }), 0.5).level).toBe("na");
   });
+  it("fading VIX-low text is not past the cut-off", () => {
+    const x = alertText("iv", st({ w_day: 0.35, t: T1320, no_bias_reason: "VIX not high" }), 0.5, { level: "vix_low", dir: 1 });
+    expect(x.body).not.toContain("past");
+    expect(x.body).not.toContain("xpected");
+    expect(x.body).toContain("0.5");
+  });
+  it("IV n/a is not no clear side", () => {
+    const s = st({ w_day: 0.8, t: T1320, no_bias_reason: "CE IV n/a" });
+    const lv = ruleLevel(s, 0.5);
+    expect(lv).toEqual({ level: "iv_na", dir: 1 });
+    expect(shortState(lv.level, s)).toBe("CE IV n/a");
+    expect(alertText("iv", s, 0.5, lv).body).toContain("price (IV) is missing");
+    expect(ruleLevel(st({ w_day: 0.8, no_bias_reason: "weird" }), 0.5).level).toBe("other");
+  });
   it("short states", () => {
     expect(shortState("overpriced", st({ no_bias_reason: "PE rich" }))).toBe("PE overpriced");
     expect(shortState("confirming", st({ no_bias_reason: "confirming 2/3" }))).toBe("confirming 2/3");

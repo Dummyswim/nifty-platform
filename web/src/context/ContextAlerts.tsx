@@ -65,10 +65,14 @@ export function ContextAlerts({ live, nifty }: { live: boolean; nifty: boolean }
     }
     if (!fresh.length) return;
     for (const a of fresh) timers.current.set(a.id, setTimeout(() => close(a.id), LIFE_MS));
-    const next = [...fresh, ...alerts];
-    for (const x of next.slice(MAX)) { clearTimeout(timers.current.get(x.id)); timers.current.delete(x.id); }
-    setAlerts(next.slice(0, MAX));
+    setAlerts((prev) => [...fresh, ...prev].slice(0, MAX));
   }, [states.iv, states.oi]); // eslint-disable-line react-hooks/exhaustive-deps -- only when a shown state changes
+
+  // clear timers of alerts trimmed off the stack (the updater above stays pure)
+  useEffect(() => {
+    const live = new Set(alerts.map((a) => a.id));
+    for (const [id, h] of timers.current) if (!live.has(id)) { clearTimeout(h); timers.current.delete(id); }
+  }, [alerts]);
 
   useEffect(() => {
     const t = timers.current;
