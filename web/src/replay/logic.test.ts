@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { availableBy, istToEpoch, jumpCursor, stepCursor, tickMs, visibleCount } from "./logic";
+import { availableBy, cursorAtIndex, indexOfCursor, istToEpoch, jumpCursor, stepCursor, stepStart, tickMs, visibleCount } from "./logic";
 
 const T = [0, 60, 120, 180, 240]; // 1m bars; bar i ends at 60*(i+1)
 
@@ -42,4 +42,22 @@ test("availability filter and speeds", () => {
 
 test("IST input -> epoch", () => {
   expect(istToEpoch("2026-11-02T09:30")).toBe(Date.UTC(2026, 10, 2, 4, 0) / 1000);
+});
+
+test("scrubber index helpers round-trip", () => {
+  const t = [0, 60, 120, 180];
+  expect(cursorAtIndex(t, "1m", 1)).toBe(120);
+  expect(indexOfCursor(t, "1m", 120)).toBe(1);
+  for (let i = 0; i <= 2; i++) expect(indexOfCursor(t, "1m", cursorAtIndex(t, "1m", i))).toBe(i);
+  expect(cursorAtIndex(t, "1m", 3)).toBeNull();
+  expect(cursorAtIndex(t, "1m", -5)).toBe(60);
+  expect(indexOfCursor(t, "1m", null)).toBe(3);
+  expect(indexOfCursor([], "1m", null)).toBe(-1);
+});
+
+test("stepStart replays from the last 200 bars", () => {
+  const t = Array.from({ length: 250 }, (_, i) => i * 60);
+  expect(stepStart(t, "1m")).toBe(jumpCursor(t, "1m", t[50]!));
+  expect(indexOfCursor(t, "1m", stepStart(t, "1m"))).toBe(50);
+  expect(stepStart([], "1m")).toBeNull();
 });

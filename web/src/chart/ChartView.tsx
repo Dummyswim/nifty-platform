@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { BarsOut, DrawingData, DrawingKind, DrawingOut } from "../api/schemas";
+import { type Quote, lastQuote } from "./quote";
 import { nextHover, useHover } from "./hover";
 import {
   type Cols, type Hit, type Pt, type Tf, type TP,
@@ -50,6 +51,8 @@ export interface ChartViewProps {
   focus?: { from: number; to: number; nonce: number } | null;
   /** called with the loaded bar start times (ascending) whenever they change */
   onTimes?: (times: number[]) => void;
+  /** last visible bar's price and change vs the previous session close (toolbar price tag) */
+  onQuote?: (q: Quote | null) => void;
   /** live bars from the WebSocket (replace-by-time); provisional candles are drawn hollow */
   liveBars?: { seq: number; data: LiveBars; provisional: boolean } | null;
   /** this chart's pane index: its crosshair is shared with the other panes (undefined = no sync) */
@@ -74,7 +77,7 @@ const FUTURE_BARS = 30;
 
 export function ChartView({
   symbol, tf, tool, drawings, onCreate, onUpdate, onDelete, onToolDone,
-  plots = [], overlays = [], overlayColors, cursor = null, focus = null, onTimes, liveBars = null,
+  plots = [], overlays = [], overlayColors, cursor = null, focus = null, onTimes, onQuote, liveBars = null,
   syncIndex, keysEnabled = true, title,
 }: ChartViewProps) {
   const box = useRef<HTMLDivElement>(null);
@@ -87,6 +90,8 @@ export function ChartView({
   const plotSeries = useRef(new Map<string, ISeriesApi<"Line" | "Area" | "Histogram">>());
   const onTimesRef = useRef(onTimes);
   onTimesRef.current = onTimes;
+  const onQuoteRef = useRef(onQuote);
+  onQuoteRef.current = onQuote;
   const syncRef = useRef(syncIndex);
   syncRef.current = syncIndex;
   const keysRef = useRef(keysEnabled);
@@ -164,7 +169,10 @@ export function ChartView({
     let loading = false;
     let kind = "absent";
     cols.current = { t: [], o: [], h: [], l: [], c: [], v: [] };
+    // dragging the price axis turns autoscale off; a new instrument's prices may lie outside that range
+    chart.priceScale("right").applyOptions({ autoScale: true });
     setNBars(0);
+    onQuoteRef.current?.(null);
     setError("");
 
     const apply = (c: Cols) => {
@@ -172,6 +180,7 @@ export function ChartView({
       onTimesRef.current?.(c.t);
       const n = visibleCount(c.t, tf, cursorRef.current);
       series.setData(candles(c).slice(0, n));
+      onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n)));
       if (kind !== "absent") {
         volRef.current ??= chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol" }, 1);
         volRef.current.setData(c.t.slice(0, n).map((t, i) => ({ time: t as UTCTimestamp, value: c.v[i]!, color: c.c[i]! >= c.o[i]! ? "#26a69a66" : "#ef535066" })));
@@ -232,6 +241,7 @@ export function ChartView({
     if (cursor !== null) chartRef.current?.timeScale().scrollToRealTime();
     const last = n - 1;
     if (last >= 0) setLegend({ t: c.t[last]!, o: c.o[last]!, h: c.h[last]!, l: c.l[last]!, c: c.c[last]!, v: c.v[last]! });
+    onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n)));
   }, [cursor, tf]);
 
   // live: merge WS bars into the data (replace by time), update the chart incrementally
@@ -256,6 +266,7 @@ export function ChartView({
       });
     }
     onTimesRef.current?.(merged.t);
+    onQuoteRef.current?.(lastQuote(merged.t, merged.c));
     setNBars(merged.t.length);
     const i = merged.t.length - 1;
     if (i >= 0) setLegend({ t: merged.t[i]!, o: merged.o[i]!, h: merged.h[i]!, l: merged.l[i]!, c: merged.c[i]!, v: merged.v[i]! });

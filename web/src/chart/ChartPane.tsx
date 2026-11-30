@@ -14,6 +14,7 @@ import { useLiveStream } from "../live/useLiveStream";
 import { useReplay } from "../replay/store";
 import { useUi } from "../store";
 import { ChartView, type Tool } from "./ChartView";
+import type { Quote } from "./quote";
 import type { PaneState } from "./layout";
 import { paneNote } from "./optionPane";
 
@@ -27,6 +28,8 @@ export interface ChartPaneProps {
   onToolDone: () => void;
   /** only the active pane reports its bar times (replay bar) */
   onTimes?: (t: number[]) => void;
+  /** only the active pane reports its quote (toolbar price tag) */
+  onQuote?: (q: Quote | null) => void;
   /** where the active pane renders its Indicators sidebar / engine cards / live banner (null = hidden) */
   sidebarSlot: HTMLElement | null;
   cardsSlot: HTMLElement | null;
@@ -68,6 +71,10 @@ export function ChartPane(p: ChartPaneProps) {
   const lastTimes = useRef<number[]>([]);
   const reportTimes = (t: number[]) => { lastTimes.current = t; setNBars(t.length); setLastBarT(t.length ? t[t.length - 1] : null); onTimes?.(t); };
   useEffect(() => { if (p.active) onTimes?.(lastTimes.current); }, [p.active, onTimes]);
+  const onQuote = p.onQuote;
+  const lastQuoteRef = useRef<Quote | null>(null);
+  const reportQuote = (q: Quote | null) => { lastQuoteRef.current = q; onQuote?.(q); };
+  useEffect(() => { if (p.active) onQuote?.(lastQuoteRef.current); }, [p.active, onQuote]);
   const note = nBars < 0 ? null : paneNote(p.pane.kind, nBars);
   const bn = banner(sub.state, sub.socket);
 
@@ -104,6 +111,7 @@ export function ChartPane(p: ChartPaneProps) {
         cursor={cursor}
         focus={myFocus}
         onTimes={reportTimes}
+        onQuote={reportQuote}
         title={p.pane.label}
         liveBars={p.live ? sub.bars : null}
         syncIndex={p.index}

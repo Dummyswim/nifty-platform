@@ -68,6 +68,65 @@ test("layouts 1/2/3, resizable dividers, layout survives reload", async ({ page 
   await expect(panes.nth(2).getByTestId("legend")).toContainText(/ CE/);
   await expect(panes.nth(0).getByTestId("chart")).toHaveAttribute("data-symbol", "NIFTY 50");
 
+  // a hand-scaled price axis must not survive a symbol change (else the new contract's candles sit
+  // off-screen until reload): drag the axis on this contract, switch to one priced far lower
+  const candlePixels = () => optChart.evaluate((el) => {
+    const top = el.getBoundingClientRect();
+    let n = 0;
+    for (const cv of el.querySelectorAll("canvas")) {
+      const r = cv.getBoundingClientRect();
+      // the candle pane only: wide (not the price axis) and starting at the chart top (not volume)
+      if (r.width < top.width * 0.5 || r.top - top.top > 5 || cv.width === 0) continue;
+      const d = cv.getContext("2d")!.getImageData(0, 0, cv.width, cv.height).data;
+      for (let i = 0; i < d.length; i += 4) {
+        const [rr, g, b, a] = [d[i]!, d[i + 1]!, d[i + 2]!, d[i + 3]!];
+        if (a > 200 && ((rr === 38 && g === 166 && b === 154) || (rr === 239 && g === 83 && b === 80))) n++;
+      }
+    }
+    return n;
+  });
+  await expect.poll(candlePixels).toBeGreaterThan(0);
+  const ob = (await optChart.boundingBox())!;
+  await page.mouse.move(ob.x + ob.width - 25, ob.y + ob.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(ob.x + ob.width - 25, ob.y + ob.height * 0.45, { steps: 6 });
+  await page.mouse.up();
+  const pickContract = async (strike: number) => {
+    await symbolSel.selectOption("__option__");
+    const r = page.locator(`.picker-row[data-strike="${strike}"] [data-testid="pick-CE"]`);
+    const name = (await r.getAttribute("title"))!;
+    await r.click();
+    await expect(optChart).toHaveAttribute("data-symbol", name);
+  };
+  const quote = () => page.getByTestId("quote").innerText();
+  const before = await quote();
+  await pickContract(25050);
+  await expect.poll(quote).not.toBe(before); // the new contract's bars are drawn
+  await expect.poll(candlePixels).toBeGreaterThan(0);
+  await pickContract(25000);
+
+  // the toolbar price tag follows the active pane's last bar: sweep the mouse in from the right edge;
+  // the first bar the crosshair hits is the last bar (the legend is pre-seeded with it on load)
+  const legendCloseAtLastBar = async (i: number) => {
+    const box = (await panes.nth(i).getByTestId("chart").boundingBox())!;
+    const y = box.y + box.height * 0.4;
+    for (let x = box.x + box.width - 70; x > box.x + box.width * 0.5; x -= 3) {
+      await page.mouse.move(x, y);
+      const m = (await panes.nth(i).getByTestId("legend").innerText()).match(/C (\d+\.\d+)/);
+      if (m) return Number(m[1]);
+    }
+    return NaN;
+  };
+  const expectQuoteMatchesLegend = async (i: number) => {
+    await expect.poll(async () => {
+      const q = Number(((await page.getByTestId("quote").innerText()).replace(/,/g, "").match(/\d+\.\d+/) ?? ["NaN"])[0]);
+      return Math.abs(q - (await legendCloseAtLastBar(i))) < 0.005;
+    }).toBe(true);
+  };
+  await expectQuoteMatchesLegend(2);
+  await panes.nth(0).click({ position: { x: 40, y: 40 } });
+  await expectQuoteMatchesLegend(0);
+
   // crosshair sync: hovering pane A puts pane B's crosshair (and legend) on the same 1m bar
   const legendTime = async (i: number) => ((await panes.nth(i).getByTestId("legend").innerText()).split(" O ")[0] ?? "").replace(/^.*· \w+\s*/, "");
   const pa = (await panes.nth(0).boundingBox())!;
@@ -134,6 +193,7 @@ test("replay steps the active pane's bars; Delete only acts in the active pane",
   await expect(b).toHaveAttribute("data-tf", "5m");
   await expect.poll(async () => Number(await b.getAttribute("data-bars"))).toBeGreaterThan(100);
   await panes.nth(0).click({ position: { x: 40, y: 40 } });
+  await page.getByTestId("replay-open").click();
   await page.getByLabel("Jump to (IST)").fill("2026-10-27T12:30");
   await page.getByRole("button", { name: "Go" }).click();
   await expect(page.getByTestId("replay-badge")).toBeVisible();
@@ -151,6 +211,7 @@ test("replay steps the active pane's bars; Delete only acts in the active pane",
   await page.getByRole("button", { name: "Exit replay" }).click();
 
   // a selected drawing in A survives Delete pressed while B is active
+  await page.getByTestId("rail-open").click();
   await page.locator('button[data-tool="hline"]').click();
   const box = (await a.boundingBox())!;
   const at = { x: box.x + box.width * 0.3, y: box.y + box.height * 0.4 };

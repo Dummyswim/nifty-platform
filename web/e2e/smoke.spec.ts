@@ -30,7 +30,14 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   const nOverlays = Number(await chart.getAttribute("data-overlays"));
   expect(nOverlays).toBeGreaterThan(15);
   await expect(page.getByTestId("legend-c")).toHaveText(/^\d+\.\d\d$/);
+  await expect(page.getByTestId("quote")).toHaveText(/\d[\d,]*\.\d{2}/);
   const bars1m = Number(await chart.getAttribute("data-bars"));
+
+  expect((await page.locator(".toolbar").boundingBox())!.height).toBeLessThan(48); // one row
+  await page.getByTestId("tf-more").click();
+  await page.locator('button[data-tf="10m"]').click();
+  await expect(chart).toHaveAttribute("data-tf", "10m");
+  await expect(page.getByTestId("tf-more")).toContainText("10m");
 
   await page.locator('button[data-tf="5m"]').click();
   await expect(chart).toHaveAttribute("data-tf", "5m");
@@ -40,6 +47,18 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await expect(page.getByTestId("legend-c")).toHaveText(/^\d+\.\d\d$/);
 
   // horizontal line: pick the tool, click the chart
+  await expect(page.getByTestId("tool-rail")).toHaveCount(0); // tucked on first load
+  await page.getByTestId("rail-open").click();
+  const rail = (await page.getByTestId("tool-rail").boundingBox())!;
+  expect((await chart.boundingBox())!.x).toBeGreaterThanOrEqual(rail.x + rail.width - 1); // rail is beside the panes
+  if (await page.locator(".context-box").count()) {
+    const ctx = (await page.locator(".context-box").first().boundingBox())!;
+    expect(ctx.x).toBeGreaterThanOrEqual(rail.x + rail.width);
+  }
+  await page.locator('button[data-tool="hline"]').click();
+  await page.getByTestId("rail-close").click(); // hiding the rail disarms the tool
+  await page.getByTestId("rail-open").click();
+  await expect(page.locator('button[data-tool="select"]')).toHaveAttribute("aria-pressed", "true");
   await page.locator('button[data-tool="hline"]').click();
   const box = (await chart.boundingBox())!;
   const at = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.4 };
@@ -59,6 +78,8 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await expect(chart).toHaveAttribute("data-drawings", "0");
 
   // replay: jump into the data, entry markers are revealed only up to the cursor
+  await page.getByTestId("replay-open").click();
+  await expect(page.getByTestId("replay-bar")).toBeVisible();
   await page.getByLabel("Jump to (IST)").fill("2026-10-27T12:30");
   await page.getByRole("button", { name: "Go" }).click();
   await expect(page.getByTestId("replay-badge")).toBeVisible();
@@ -66,12 +87,26 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   expect(shown).toBeGreaterThan(0);
   expect(shown).toBeLessThan(Number(await chart.getAttribute("data-bars")));
   await expect(chart).toHaveAttribute("data-entry-markers", "1"); // only the 10-23 entry is known yet
+  // engine cards must not sit on the replay bar or the rail's hide button
+  if (await page.getByTestId("rail-open").count()) await page.getByTestId("rail-open").click();
+  const cards = page.locator(".cards > *").first();
+  if (await cards.count()) {
+    const cb = (await cards.boundingBox())!;
+    const bar = (await page.getByTestId("replay-bar").boundingBox())!;
+    expect(cb.y + cb.height).toBeLessThanOrEqual(bar.y + 1);
+    const close = page.getByTestId("rail-close");
+    if (await close.count()) {
+      const rc = (await close.boundingBox())!;
+      expect(cb.x >= rc.x + rc.width || cb.y >= rc.y + rc.height || cb.y + cb.height <= rc.y).toBe(true);
+    }
+  }
   await page.getByRole("button", { name: "Step forward" }).click();
   await expect(chart).toHaveAttribute("data-shown", String(shown + 1)); // one bar at a time
   await expect(chart).toHaveAttribute("data-entry-markers", "1");
   await page.getByRole("button", { name: "Exit replay" }).click();
   await expect(chart).toHaveAttribute("data-entry-markers", "15");
   await expect(page.getByTestId("replay-badge")).toHaveCount(0);
+  await expect(page.getByTestId("replay-bar")).toHaveCount(0);
 
   const overlays5m = Number(await chart.getAttribute("data-overlays")); // NVS on the 5m chart
   // backtest -> trades -> audit -> open on chart

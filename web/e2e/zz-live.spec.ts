@@ -22,6 +22,8 @@ test("live demo: bars arrive, NVS markers appear, stale after the feed stops, re
     await page.goto("/");
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByTestId("split")).toBeVisible(); // prefs restored
+    await page.getByTestId("layout-1").click(); // a layout persisted by an earlier spec must not leave two charts
     const chart = page.getByTestId("chart");
     await expect(chart).toHaveAttribute("data-symbol", "NIFTY 50");
 
@@ -52,6 +54,12 @@ test("live demo: bars arrive, NVS markers appear, stale after the feed stops, re
     // the replay ends and the process idles: no ticks => the banner turns stale
     await expect(banner).toHaveAttribute("data-state", "stale", { timeout: 90_000 });
     const total = await n();
+
+    // starting replay while Live switches to History first
+    await page.getByTestId("replay-open").click();
+    await expect(page.getByTestId("mode-history")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("replay-badge")).toBeVisible();
+    await page.getByRole("button", { name: "Exit replay" }).click();
 
     // reload resumes from the DB + a fresh snapshot, without duplicate candles
     await page.reload();
