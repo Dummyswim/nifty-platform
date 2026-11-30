@@ -65,6 +65,21 @@ def _closes(
     return {r[0]: float(r[1]) for r in rows}
 
 
+def _first_open(
+    conn: Connection, iid: str, lo: datetime, hi: datetime, now: datetime
+) -> float | None:
+    """Open of the first 1m bar (latest revision) in [lo, hi) that ended by now."""
+    row = conn.execute(
+        text(
+            "SELECT open FROM bars WHERE instrument_id = :i AND timeframe = '1m' "
+            "AND bar_start_utc >= :lo AND bar_start_utc < :hi AND bar_end_utc <= :now "
+            "ORDER BY bar_start_utc, revision DESC LIMIT 1"
+        ),
+        {"i": iid, "lo": lo, "hi": hi, "now": now},
+    ).first()
+    return float(row[0]) if row else None
+
+
 def _session_closes(conn: Connection, iid: str, before: date, n: int) -> list[tuple[date, float]]:
     """Last 1m close of each of the newest n sessions before `before`, newest first. Reads a
     bounded window: n sessions span about n*7/5 calendar days, plus 30 days of holiday slack."""
@@ -277,6 +292,7 @@ def load_day(
         vix_prior_closes=[c for _, c in reversed(vix_prior)], own_iv=own, rv=rv, r=r,
         max_stale_s=max_stale_s, expiries=sorted({e for _, _, e in rec.values()}),
         options=options, window_steps=window_steps,
+        spot_open=_first_open(conn, spot_id, lo, hi, now) if spot_id else None,
     )  # fmt: skip
 
 

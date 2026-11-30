@@ -93,6 +93,7 @@ def make_day(
         expiries=list(expiries),
         options=options,
         window_steps=5,
+        spot_open=spot(0) - 10,
     )
 
 
@@ -131,6 +132,9 @@ def test_no_bias_before_0930() -> None:
     _, s, _ = build_series(make_day(), P)
     early = [x for x, m in zip(s, MINUTES, strict=True) if m.astimezone(IST).time() < P_930]
     assert len(early) == 15 and all(x["bias"] == "NONE" for x in early)
+    assert all(x["no_bias_reason"] == "before 09:30" for x in early[1:])
+    assert s[idx(9, 30)]["no_bias_reason"] == "confirming 1/3"
+    assert s[idx(9, 32)]["no_bias_reason"] is None  # bias shown
 
 
 P_930 = datetime(2026, 1, 1, 9, 30).time()
@@ -140,6 +144,7 @@ def test_rich_put_blocks_bearish() -> None:
     _, s, _ = build_series(make_day(pe_iv=lambda i: 21.0), P)
     assert all(x["pe"]["verdict"] == "RICH" for x in s)
     assert all(x["candidate"] == "NONE" and x["bias"] == "NONE" for x in s)
+    assert s[idx(9, 40)]["no_bias_reason"] == "PE rich"
 
 
 def test_release_after_two() -> None:
@@ -334,11 +339,41 @@ def test_room_left() -> None:
 def test_room_in_series() -> None:
     _, s, _ = build_series(make_day(spot=falling_spot), ContextParams(late_pct=1))
     x = s[20]
-    exp, move = x["exp_move_pts"], x["day_move_pts"]
+    exp, move = x["exp_move_pts"], x["intraday_move_pts"]
     assert exp is not None and move is not None
+    # room is measured from the session open, not the previous close
+    assert x["gap_pts"] == pytest.approx(falling_spot(0) - 10 - PREV_SPOT)
+    assert move == pytest.approx(falling_spot(20) - (falling_spot(0) - 10))
+    gap = x["gap_pts"]
+    assert gap is not None and x["day_move_pts"] == pytest.approx(gap + move)
     assert x["room_left_pts"] == pytest.approx(exp - abs(move))
     assert x["used_pct"] == pytest.approx(abs(move) / exp * 100)
     assert x["late"] is True  # 1 % used is late at late_pct 1
+
+
+def test_gap_counts_toward_day_move_not_room() -> None:
+    day = make_day(spot=lambda i: PREV_SPOT + 300)  # gap up 290, then flat
+    _, s, _ = build_series(day, P)
+    x = s[-1]
+    assert x["gap_pts"] == 290.0 and x["intraday_move_pts"] == 10.0 and x["day_move_pts"] == 300.0
+    exp = x["exp_move_pts"]
+    assert (
+        exp is not None and x["room_left_pts"] == pytest.approx(exp - 10.0) and x["late"] is False
+    )
+
+
+def test_no_open_no_room() -> None:
+    day = make_day()
+    _, s, _ = build_series(DayInputs(**{**day.__dict__, "spot_open": None}), P)
+    assert s[-1]["gap_pts"] is None and s[-1]["room_left_pts"] is None
+    assert s[-1]["day_move_pts"] == 50.0
+
+
+def test_no_bias_reasons() -> None:
+    _, s, _ = build_series(make_day(ce_oi=flat), P)  # no writing at all
+    assert s[idx(9, 40)]["no_bias_reason"] == "writing < 0.5"
+    _, s, _ = build_series(make_day(vix=lambda i: 12.0), P)  # VIX rank low
+    assert s[idx(9, 40)]["no_bias_reason"] == "VIX not high"
 
 
 def peaked(top: float) -> Callable[[int, float], float]:

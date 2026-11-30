@@ -49,6 +49,7 @@ class DayInputs:
     expiries: list[date]  # listed weekly expiries, sorted
     options: list[OptSeries]
     window_steps: int  # recorded strike window, steps either side of ATM
+    spot_open: float | None = None  # open of the session's first spot 1m bar
 
 
 class Side(TypedDict):
@@ -83,13 +84,16 @@ class State(TypedDict):
     bias: str
     bias_since: int | None
     exp_move_pts: float | None
-    day_move_pts: float | None
+    day_move_pts: float | None  # spot - previous close (gap + intraday)
+    gap_pts: float | None  # session open - previous close
+    intraday_move_pts: float | None  # spot - session open; room / used / late measure this
     room_left_pts: float | None
     used_pct: float | None
     late: bool | None
     call_wall: Wall | None
     put_wall: Wall | None
     na_reason: str | None
+    no_bias_reason: str | None  # why no bias shows on a minute with a writing score
     flags: list[str]  # facts about this minute only (FLAG_*)
     writing: str  # the writing rule behind w_day / w_roll / one_sided
 
@@ -165,13 +169,13 @@ class _Carry:
 
 
 def room_left(
-    exp_move_pts: float | None, day_move_pts: float | None, late_pct: float
+    exp_move_pts: float | None, move_pts: float | None, late_pct: float
 ) -> tuple[float | None, float | None, bool | None]:  # fmt: skip
     """(room left in points, share of the expected move used in %, late)."""
-    if exp_move_pts is None or day_move_pts is None or exp_move_pts == 0:
+    if exp_move_pts is None or move_pts is None or exp_move_pts == 0:
         return None, None, None
-    used = abs(day_move_pts) / exp_move_pts * 100
-    return exp_move_pts - abs(day_move_pts), used, used >= late_pct
+    used = abs(move_pts) / exp_move_pts * 100
+    return exp_move_pts - abs(move_pts), used, used >= late_pct
 
 
 def _walls(
@@ -368,6 +372,7 @@ def build_series(inp: DayInputs, p: ContextParams) -> tuple[date | None, list[St
         oi_ce, oi_pe = writing.raw_oi(day_legs) if day_legs else (None, None)
         os_: int | None = None
         cand = "NONE"
+        direction = 0
         if w_day is not None and w_roll is not None:
             os_ = writing.one_sided(w_day, w_roll, p.w_min, p.roll_oppose)
             # a shown bias holds while writing stays beyond the lower exit threshold
@@ -383,6 +388,19 @@ def build_series(inp: DayInputs, p: ContextParams) -> tuple[date | None, list[St
             _advance_bias(carry, cand, to_ist(m).time() < not_before, t, p)
         else:  # an n/a minute never shows a bias; a new one needs `confirm` fresh minutes
             _drop_bias(carry)
+        why = None
+        if na is None and carry.bias == "NONE" and w_day is not None:
+            if to_ist(m).time() < not_before:
+                why = f"before {p.not_before}"
+            elif direction == 0:
+                why = "15m writing opposes" if abs(w_day) >= p.w_min else f"writing < {p.w_min:g}"
+            elif not vix_high:
+                why = "VIX not high"
+            elif cand == "NONE":
+                buy = sides[direction == 1]["verdict"]
+                why = f"{'CE' if direction == 1 else 'PE'} {buy.lower() if buy else 'IV n/a'}"
+            else:
+                why = f"confirming {carry.run}/{p.confirm}"
 
         straddle = None
         if atm_k is not None and (atm_k, True) in closes and (atm_k, False) in closes:
@@ -396,7 +414,10 @@ def build_series(inp: DayInputs, p: ContextParams) -> tuple[date | None, list[St
         if prev is not None and vix_open is not None:
             exp_move = vol.expected_move_pts(prev, vix_open)
         day_move = spot_m - prev if prev is not None and spot_m is not None else None
-        room, used, late = room_left(exp_move, day_move, p.late_pct)
+        open_ = inp.spot_open if spot_tr.first(m) is not None else None
+        gap = open_ - prev if open_ is not None and prev is not None else None
+        intraday = spot_m - open_ if open_ is not None and spot_m is not None else None
+        room, used, late = room_left(exp_move, intraday, p.late_pct)
         walls = _walls(opts, m, spot_m, inp.max_stale_s)
         out.append(State(
             t=t, vix=vix_m, vix_rank=rank, vix_high=vix_high, ce=sides[True], pe=sides[False],
@@ -404,10 +425,10 @@ def build_series(inp: DayInputs, p: ContextParams) -> tuple[date | None, list[St
             oi_ce=oi_ce, oi_pe=oi_pe, one_sided=os_, candidate=cand, bias=carry.bias,
             bias_since=carry.since,
             exp_move_pts=exp_move,
-            day_move_pts=day_move,
+            day_move_pts=day_move, gap_pts=gap, intraday_move_pts=intraday,
             room_left_pts=room, used_pct=used, late=late,
             call_wall=walls[True], put_wall=walls[False],
-            na_reason=na,
+            na_reason=na, no_bias_reason=why,
             flags=[f for f, on in ((FLAG_EXPIRY_DAY, expiry_day), (FLAG_FIRST_TICK, first_tick))
                    if on],
             writing=p.writing,

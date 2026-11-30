@@ -9,6 +9,7 @@ export const hhmm = (t: number) => new Date((t + 19800) * 1000).toISOString().sl
 /** Fixed decimals with a real minus sign. */
 export const signed = (v: number, d: number) => (v < 0 && Number(Math.abs(v).toFixed(d)) !== 0 ? "−" : "") + Math.abs(v).toFixed(d);
 const int = (v: number) => signed(Math.round(v), 0);
+const plus = (v: number) => (Math.round(v) > 0 ? "+" : "") + int(v);
 
 /** OI as millions with 1 dp ("6.1M"), under 1M as integer thousands ("482K"). */
 export function fmtOi(oi: number): string {
@@ -24,10 +25,11 @@ export function wallsLine(call: Wall | null | undefined, put: Wall | null | unde
   return parts.length ? `Walls: ${parts.join(" · ")}` : null;
 }
 
-/** `Move −160 / ±275 · 58 % · room 115` (`· LATE` when late). */
+/** `Gap +190 · Intraday +68 / ±255 · 27 % · room 187` (`· LATE` when late); room, % and LATE
+ * measure the move from today's open. */
 export function moveLine(s: ContextState): string | null {
-  if (s.day_move_pts == null || s.exp_move_pts == null || s.used_pct == null || s.room_left_pts == null) return null;
-  return `Move ${int(s.day_move_pts)} / ±${Math.round(s.exp_move_pts)} · ${Math.round(s.used_pct)} % · room ${int(s.room_left_pts)}${s.late ? " · LATE" : ""}`;
+  if (s.gap_pts == null || s.intraday_move_pts == null || s.exp_move_pts == null || s.used_pct == null || s.room_left_pts == null) return null;
+  return `Gap ${plus(s.gap_pts)} · Intraday ${plus(s.intraday_move_pts)} / ±${Math.round(s.exp_move_pts)} · ${Math.round(s.used_pct)} % · room ${int(s.room_left_pts)}${s.late ? " · LATE" : ""}`;
 }
 
 const side = (name: string, s: ContextSide) => `${name} ${s.iv!.toFixed(1)}${s.verdict ? ` ${s.verdict}` : ""}`;
@@ -41,14 +43,14 @@ export function vixLine(s: ContextState): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
-/** `OI+IV  CALL −0.88 ▼ BEARISH · buy PE  10:25`; `NO BIAS` when none. */
+/** `OI+IV  CALL −0.88 ▼ BEARISH · buy PE  10:25`; `NO BIAS (CE rich)` when none. */
 export function ruleLine(writing: ContextWriting, s: ContextState): string {
   const parts = [RULE_LABEL[writing]];
   if (s.w_day != null) parts.push(`${s.w_day < 0 ? "CALL" : s.w_day > 0 ? "PUT" : "—"} ${signed(s.w_day, 2)}`);
   const since = s.bias_since != null ? `  ${hhmm(s.bias_since)}` : "";
   if (s.bias === "BEARISH") parts.push(`▼ BEARISH · buy PE${since}`);
   else if (s.bias === "BULLISH") parts.push(`▲ BULLISH · buy CE${since}`);
-  else parts.push("NO BIAS");
+  else parts.push(s.no_bias_reason ? `NO BIAS (${s.no_bias_reason})` : "NO BIAS");
   return parts.join(" ");
 }
 
