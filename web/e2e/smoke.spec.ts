@@ -7,12 +7,13 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   test.setTimeout(120_000); // the pop-up block waits for a second 15 s Live poll
   const problems: string[] = [];
   let loggedIn = false;
-  let inLive = false; // e2e runs no collector: Live asks for a live plot snapshot that does not exist (404)
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
     // the unauthenticated /auth/me probe before login is an expected 401
     const expected401 = !loggedIn && m.text().includes("401");
-    const expected404 = inLive && m.text().includes("404");
+    // e2e runs no collector: Live asks for a live plot snapshot that does not exist
+    const u = m.location().url;
+    const expected404 = m.text().includes("404") && u.includes("/api/v1/plots?") && u.includes("snapshot_id=live%3A");
     if (m.type() === "error" && !expected401 && !expected404) problems.push(`console: ${m.text()}`);
   });
 
@@ -201,7 +202,6 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
     await route.fulfill({ json: { underlying: "NIFTY", writing, date: null, expiry: null, params: { w_min: writing === "iv" ? 0.5 : 0.25 }, series: [state], notes: [] } });
   };
   await page.route("**/api/v1/context?*", mockCtx);
-  inLive = true;
   await page.getByTestId("mode-live").click();
   const alert = page.locator('[data-testid="ctx-alert"][data-rule="iv"]');
   await expect(alert).toHaveCount(1, { timeout: 40_000 });
@@ -212,7 +212,6 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await alert.getByRole("button", { name: "Close alert" }).click();
   await expect(alert).toHaveCount(0);
   await page.getByTestId("mode-history").click();
-  inLive = false;
   await page.unroute("**/api/v1/context?*", mockCtx);
 
   // analytics page renders its charts
