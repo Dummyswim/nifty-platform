@@ -1558,6 +1558,10 @@ export interface components {
             exp_move_pts?: number | null;
             /** Day Move Pts */
             day_move_pts?: number | null;
+            /** Gap Pts */
+            gap_pts?: number | null;
+            /** Intraday Move Pts */
+            intraday_move_pts?: number | null;
             /** Room Left Pts */
             room_left_pts?: number | null;
             /** Used Pct */
@@ -1568,6 +1572,8 @@ export interface components {
             put_wall?: components["schemas"]["WallOut"] | null;
             /** Na Reason */
             na_reason?: string | null;
+            /** No Bias Reason */
+            no_bias_reason?: string | null;
             /** Flags */
             flags: string[];
             /** Writing */

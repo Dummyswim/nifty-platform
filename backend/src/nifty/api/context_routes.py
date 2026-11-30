@@ -58,12 +58,15 @@ class StateOut(BaseModel):
     bias_since: int | None = None
     exp_move_pts: float | None = None
     day_move_pts: float | None = None
+    gap_pts: float | None = None
+    intraday_move_pts: float | None = None
     room_left_pts: float | None = None
     used_pct: float | None = None
     late: bool | None = None
     call_wall: WallOut | None = None
     put_wall: WallOut | None = None
     na_reason: str | None = None
+    no_bias_reason: str | None = None
     flags: list[str]
     writing: str
 
