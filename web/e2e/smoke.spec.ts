@@ -4,13 +4,16 @@ const PASSWORD = process.env.E2E_PASSWORD ?? "";
 const SHOT = process.env.E2E_SHOT;
 
 test("login, chart loads bars, TF switch, a horizontal line survives reload", async ({ page }) => {
+  test.setTimeout(120_000); // the pop-up block waits for a second 15 s Live poll
   const problems: string[] = [];
   let loggedIn = false;
+  let inLive = false; // e2e runs no collector: Live asks for a live plot snapshot that does not exist (404)
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
     // the unauthenticated /auth/me probe before login is an expected 401
     const expected401 = !loggedIn && m.text().includes("401");
-    if (m.type() === "error" && !expected401) problems.push(`console: ${m.text()}`);
+    const expected404 = inLive && m.text().includes("404");
+    if (m.type() === "error" && !expected401 && !expected404) problems.push(`console: ${m.text()}`);
   });
 
   await page.goto("/");
@@ -178,6 +181,36 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await head.click();
   await expect(ctx).not.toHaveAttribute("data-collapsed", /.*/);
   await expect(ruleIv).toBeVisible();
+
+  // pop-up alerts (context API mocked): the first Live poll sets the baseline silently, a later one moves
+  // OI+IV from "no clear side" to borderline after the cool-down and raises exactly one pop-up
+  const T0 = 1764488400; // 2025-11-30 07:40 UTC
+  const livePolls: Record<string, number> = {};
+  const mockCtx = async (route: import("@playwright/test").Route) => {
+    const url = new URL(route.request().url());
+    const writing = url.searchParams.get("writing") ?? "iv";
+    const n = url.searchParams.has("date") ? 0 : (livePolls[writing] = (livePolls[writing] ?? 0) + 1);
+    const side = { iv: null, verdict: null, own_iv: null, note: null };
+    const state = {
+      t: T0 + n * 300, ce: side, pe: side, candidate: "NONE", bias: "NONE", flags: [], writing,
+      w_day: writing === "iv" && n > 1 ? 0.45 : 0.1,
+    };
+    await route.fulfill({ json: { underlying: "NIFTY", writing, date: null, expiry: null, params: { w_min: writing === "iv" ? 0.5 : 0.25 }, series: [state], notes: [] } });
+  };
+  await page.route("**/api/v1/context?*", mockCtx);
+  inLive = true;
+  await page.getByTestId("mode-live").click();
+  const alert = page.locator('[data-testid="ctx-alert"][data-rule="iv"]');
+  await expect(alert).toHaveCount(1, { timeout: 40_000 });
+  await expect(alert).toHaveAttribute("data-level", "borderline");
+  await expect(alert).toContainText("Leaning UP");
+  await expect(page.getByTestId("ctx-rule-iv")).toContainText("▲ UP 0.45 · borderline");
+  await expect(page.locator('[data-testid="ctx-alert"]')).toHaveCount(1);
+  await alert.getByRole("button", { name: "Close alert" }).click();
+  await expect(alert).toHaveCount(0);
+  await page.getByTestId("mode-history").click();
+  inLive = false;
+  await page.unroute("**/api/v1/context?*", mockCtx);
 
   // analytics page renders its charts
   await page.getByRole("button", { name: "Analytics", exact: true }).click();

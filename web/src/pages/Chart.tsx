@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { InstrumentOut } from "../api/schemas";
 import { ChartPane } from "../chart/ChartPane";
+import { ContextAlerts } from "../context/ContextAlerts";
 import type { Tool } from "../chart/ChartView";
 import { TFS, TF_LABEL, type Tf } from "../chart/geometry";
 import { type ChartLayout, type LayoutN, type Sizes, fromPrefs, pickPatch, setLayoutN, toPrefs, updatePane } from "../chart/layout";
@@ -76,6 +77,8 @@ export function Chart() {
   const ambiguous = (instruments.data ?? []).filter((x) => x.tradingsymbol === symbol);
   const selectValue = ambiguous.length > 1 ? ambiguous[0]!.instrument_id : symbol;
   const ready = restored || prefs.isError;
+  // one pop-up stack however many panes show the NIFTY 50 index (same lookup as ChartPane)
+  const nifty = chart.panes.some((p) => p.kind === "index" && instruments.data?.find((i) => i.tradingsymbol === p.symbol || i.instrument_id === p.symbol)?.tradingsymbol === "NIFTY 50");
   return (
     <div className="chart-page">
       <div className="toolbar" role="toolbar" aria-label="Chart controls">
@@ -146,6 +149,7 @@ export function Chart() {
         <div className="slot" ref={setSidebarSlot} />
       </div>
       <div className="cards" ref={setCardsSlot} />
+      <ContextAlerts live={live} nifty={nifty} />
       {picking && (
         <OptionPicker
           underlying={underlyingOf(pane, underlyings, instruments.data?.find((i) => i.tradingsymbol === symbol || i.instrument_id === symbol)).name}
