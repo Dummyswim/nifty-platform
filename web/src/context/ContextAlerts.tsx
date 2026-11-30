@@ -44,6 +44,9 @@ export function ContextAlerts({ live, nifty }: { live: boolean; nifty: boolean }
     setAlerts((a) => a.filter((x) => x.id !== id));
   };
 
+  // paused, seeking or browsing History: the next play / Live starts from a fresh silent baseline
+  useEffect(() => { if (!active) seen.current = {}; }, [active]);
+
   useEffect(() => {
     const fresh: Alert[] = [];
     for (const rule of ["iv", "oi"] as const) {
@@ -62,11 +65,9 @@ export function ContextAlerts({ live, nifty }: { live: boolean; nifty: boolean }
     }
     if (!fresh.length) return;
     for (const a of fresh) timers.current.set(a.id, setTimeout(() => close(a.id), LIFE_MS));
-    setAlerts((old) => {
-      const next = [...fresh, ...old];
-      for (const x of next.slice(MAX)) { clearTimeout(timers.current.get(x.id)); timers.current.delete(x.id); }
-      return next.slice(0, MAX);
-    });
+    const next = [...fresh, ...alerts];
+    for (const x of next.slice(MAX)) { clearTimeout(timers.current.get(x.id)); timers.current.delete(x.id); }
+    setAlerts(next.slice(0, MAX));
   }, [states.iv, states.oi]); // eslint-disable-line react-hooks/exhaustive-deps -- only when a shown state changes
 
   useEffect(() => {
