@@ -26,7 +26,7 @@ given before **09:30** (the opening minutes are noisy).
 
 ## 2. The one thing that confuses everyone: PUT means UP
 
-The rule lines show `PUT 0.45` or `CALL −0.60`. **This is the side being SOLD, not the side to buy.**
+Older builds showed the rule lines as `PUT 0.45` or `CALL −0.60`; they now read `OI+IV  ▲ UP 0.45 · borderline` (UP = PUT selling, DOWN = CALL selling). **This is the side being SOLD, not the side to buy.**
 
 - Someone who **sells a put** gets paid as long as the market does **not fall**. They are betting **UP**.
 - Someone who **sells a call** gets paid as long as the market does **not rise**. They are betting **DOWN**.
@@ -75,8 +75,20 @@ A signal already showing **stays on** while the score is above a lower "keep" le
 ## 4. The master table — every state, in the order the box checks them
 
 The box checks these **top to bottom** and stops at the first one that blocks. That's why only one
-reason is shown in brackets. On dev (:8081) the reason appears as `NO BIAS (reason)`; older builds show
-plain `NO BIAS`.
+reason is shown in brackets. Older builds showed `NO BIAS (reason)`; the box now shows the side and score, then a short suffix:
+`OI+IV  ▲ UP 0.45 · borderline`. Reason to suffix:
+
+| Backend reason | Box suffix |
+|---|---|
+| before 09:30 | `before 09:30` |
+| writing < 0.5 | `borderline` (near the cut-off) or `no clear side` |
+| 15m writing opposes | `15m selling against` |
+| VIX not high | `VIX low` |
+| CE rich / PE rich | `CE overpriced` / `PE overpriced` |
+| CE IV n/a / PE IV n/a | `CE IV n/a` / `PE IV n/a` |
+| confirming n/3 | `confirming n/3` |
+
+The `NO BIAS (...)` wording in the table below is the old form of these suffixes.
 
 | # | Box shows | What it means | What to expect / how to act |
 |---|---|---|---|

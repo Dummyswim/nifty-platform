@@ -1,7 +1,7 @@
 import type { ContextState } from "../api/schemas";
 import { hhmm, signed } from "./format";
 
-export type Level = "na" | "early" | "none" | "borderline" | "against" | "vix_low" | "overpriced" | "confirming" | "signal";
+export type Level = "na" | "early" | "none" | "borderline" | "against" | "vix_low" | "overpriced" | "iv_na" | "other" | "confirming" | "signal";
 export type Dir = -1 | 0 | 1;
 
 /** Plain level of one rule's state. Score >0 is PUT selling (UP), <0 is CALL selling (DOWN). */
@@ -18,6 +18,8 @@ export function ruleLevel(s: ContextState, wMin: number): { level: Level; dir: D
   if (lc.includes("ce rich") || lc.includes("pe rich")) return { level: "overpriced", dir: sgn };
   if (lc.startsWith("confirming")) return { level: "confirming", dir: sgn };
   const a = Math.abs(s.w_day);
+  if (lc.includes("iv n/a") && a >= 0.8 * wMin) return { level: "iv_na", dir: sgn };
+  if (r && !lc.startsWith("writing <") && a >= 0.8 * wMin) return { level: "other", dir: sgn };
   return { level: a >= 0.8 * wMin && a < wMin ? "borderline" : "none", dir: sgn };
 }
 
@@ -33,6 +35,8 @@ export function shortState(level: Level, s: ContextState): string {
     case "against": return "15m selling against";
     case "vix_low": return "VIX low";
     case "overpriced": return /pe rich/i.test(r) ? "PE overpriced" : "CE overpriced";
+    case "iv_na": return /pe/i.test(r) ? "PE IV n/a" : "CE IV n/a";
+    case "other": return r;
     case "confirming": return r;
     default: return "";
   }
@@ -62,6 +66,8 @@ export function alertText(rule: "iv" | "oi", s: ContextState, wMin: number, lv: 
     against: `Day leans ${side} · dip`,
     vix_low: `Sellers lean ${side} · VIX low`,
     overpriced: `Sellers lean ${side} · ${lead} overpriced`,
+    iv_na: `Sellers lean ${side} · price check missing`,
+    other: `Sellers lean ${side} · not confirmed`,
     confirming: `Confirming ${side}`,
     signal: `BUY ${buy}`,
   };
@@ -71,8 +77,12 @@ export function alertText(rule: "iv" | "oi", s: ContextState, wMin: number, lv: 
     none: `Score ${score} against the ${cutoff}: no bias yet, so no clear side to lean on.`,
     borderline: `${selling} ${abs}, just under the ${cutoff}: borderline. Sellers lean ${side}; not confirmed yet.`,
     against: `The day leans ${side} (${score}), but in the last 15 minutes sellers sold ${up ? "calls" : "puts"}: a short-term dip. The day isn't ${up ? "bearish" : "bullish"}; wait for it to line up again.`,
-    vix_low: `${selling} ${abs} is past the ${cutoff}, so sellers lean ${side}, but VIX is not high. Moves tend to be small; wait for VIX to rise.`,
+    vix_low: Math.abs(w) >= wMin
+      ? `${selling} ${abs} is past the ${cutoff}, so sellers lean ${side}, but VIX is not high. Moves tend to be small; wait for VIX to rise.`
+      : `${selling} ${abs} is now under the ${cutoff}, so the ${side} lean is fading, and VIX is not high. Wait for a clearer picture.`,
     overpriced: `Sellers lean ${side} (${score}), but ${lead} are overpriced (IV ${buySide.iv != null ? buySide.iv.toFixed(1) : "n/a"} vs VIX ${s.vix != null ? s.vix.toFixed(1) : "n/a"}). Expect big swings; use smaller size.`,
+    iv_na: `Sellers lean ${side} (${score}), but the ${buy} price (IV) is missing, so the price check can't run; no buy setup yet.`,
+    other: `Sellers lean ${side} (${score}), but not every check is met${s.no_bias_reason ? ` (${s.no_bias_reason})` : ""}; no buy setup yet.`,
     confirming: `${selling} ${abs} is past the ${cutoff}: sellers lean ${side}. Waiting for the next checks to confirm${s.no_bias_reason ? ` (${s.no_bias_reason})` : ""}.`,
     signal: `All checks pass: sellers lean ${side}, VIX high, ${lead} fairly priced. Buy-${buy} setup${s.bias_since != null ? ` since ${hhmm(s.bias_since)}` : ""}.`,
   };
