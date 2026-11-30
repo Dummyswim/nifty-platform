@@ -46,14 +46,13 @@ describe("vixLine", () => {
 });
 
 describe("ruleLine", () => {
-  it("call writing, bearish since", () =>
-    expect(ruleLine("iv", st({ w_day: -0.883, bias: "BEARISH", bias_since: Date.UTC(2026, 10, 27, 4, 55) / 1000 }))).toBe("OI+IV  CALL −0.88 ▼ BEARISH · buy PE  10:25"));
-  it("put writing, bullish", () =>
-    expect(ruleLine("oi", st({ w_day: 0.5, bias: "BULLISH", bias_since: Date.UTC(2026, 10, 27, 5, 36) / 1000 }))).toBe("Raw OI PUT 0.50 ▲ BULLISH · buy CE  11:06"));
-  it("no writing, no bias", () => expect(ruleLine("oi", st({ w_day: 0 }))).toBe("Raw OI — 0.00 NO BIAS"));
-  it("no bias with a reason", () =>
-    expect(ruleLine("iv", st({ w_day: 1, no_bias_reason: "CE rich" }))).toBe("OI+IV  PUT 1.00 NO BIAS (CE rich)"));
-  it("no score", () => expect(ruleLine("iv", st({}))).toBe("OI+IV  NO BIAS"));
+  it("borderline", () => expect(ruleLine("iv", st({ w_day: 0.45 }), 0.5)).toBe("OI+IV  ▲ UP 0.45 · borderline"));
+  it("15m against", () => expect(ruleLine("oi", st({ w_day: 1, no_bias_reason: "15m writing opposes" }), 0.25)).toBe("Raw OI ▲ UP 1.00 · 15m selling against"));
+  it("overpriced", () => expect(ruleLine("iv", st({ w_day: -0.6, no_bias_reason: "PE rich" }), 0.5)).toBe("OI+IV  ▼ DOWN 0.60 · PE overpriced"));
+  it("signal", () =>
+    expect(ruleLine("iv", st({ w_day: -0.883, bias: "BEARISH", bias_since: Date.UTC(2026, 10, 27, 4, 55) / 1000 }), 0.5)).toBe("OI+IV  ▼ DOWN 0.88 ▼ BEARISH · buy PE  10:25"));
+  it("no side", () => expect(ruleLine("oi", st({ w_day: 0 }), 0.25)).toBe("Raw OI — 0.00 · no clear side"));
+  it("no score", () => expect(ruleLine("iv", st({}), 0.5)).toBe("OI+IV  NO BIAS"));
 });
 
 describe("collapsedLine", () => {
