@@ -4,7 +4,7 @@ import asyncio
 import logging
 import signal
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Engine, text
@@ -34,6 +34,7 @@ from nifty.underlyings import UNDERLYINGS, Underlying
 log = logging.getLogger("nifty.collector")
 RECONCILE_AFTER = (15, 35)  # IST
 VIX_SYMBOL = "INDIA VIX"
+MORNING_FROM = (8, 0)  # IST: from then on, re-fetch the previous session once a day
 CLOSES_BACKFILL_DAYS = 60  # calendar days of official closes fetched at start
 
 
@@ -137,8 +138,12 @@ def backfill_gap(pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Calen
     return len(ok)
 
 
-def reconcile_day(pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Calendar) -> int:
-    day = cal.session_date(utcnow())
+def reconcile_day(
+    pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Calendar, day: date | None = None
+) -> int:  # fmt: skip
+    """Re-fetch one session's 1m bars (default today) and store what Kite has corrected or the
+    collector missed. A past day's changes rebuild the engines, whose state it feeds."""
+    day = day or cal.session_date(utcnow())
     lo, hi = cal.session_bounds(day)
     fetched = list(KiteProvider(client).historical(ins, "1m", lo, hi))
     ok, _ = validate_bars(fetched, cal)
@@ -147,7 +152,16 @@ def reconcile_day(pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Cale
         changes = plan_reconcile(stored, ok)
         if changes:
             upsert_bars(c, changes)
+    if changes and day < cal.session_date(utcnow()) and pipe.feeds.get(ins.instrument_id):
+        pipe.rebuild_runs(pipe.feeds[ins.instrument_id])
     return len(changes)
+
+
+def previous_session(cal: Calendar, day: date) -> date:
+    d = day - timedelta(days=1)
+    while not cal.is_session_day(d):
+        d -= timedelta(days=1)
+    return d
 
 
 def store_session_closes(
@@ -272,13 +286,27 @@ async def run(settings: Settings | None = None) -> int:
 
     stream = KiteStream(s.kite_api_key, token, list(tokens), on_frame, on_status)
     reconciled_day = None
+    morning_day = None
 
     async def ticker() -> None:
-        nonlocal reconciled_day
+        nonlocal reconciled_day, morning_day
         while not stop.is_set():
             pipe.state["reconnects"] = stream.reconnects
             await asyncio.to_thread(pipe.write_status)
             local: datetime = utcnow().astimezone(IST)
+            today = local.date()
+            if (local.hour, local.minute) >= MORNING_FROM and morning_day != today:
+                # the previous session once more: Kite may have corrected its history overnight
+                morning_day = today
+                prev = previous_session(cal, today)
+                for i in history_feeds:
+                    try:
+                        n = await asyncio.to_thread(reconcile_day, pipe, client, i, cal, prev)
+                        log.info(
+                            "morning reconcile %s %s: %d revised bars", i.instrument_id, prev, n
+                        )
+                    except ProviderError as e:
+                        log.warning("morning reconcile failed: %s", e)
             if (local.hour, local.minute) >= RECONCILE_AFTER and reconciled_day != local.date():
                 reconciled_day = local.date()
                 for i in history_feeds:

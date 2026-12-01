@@ -9,7 +9,7 @@ from sqlalchemy import Engine
 
 from nifty.collector import kite_run
 from nifty.contracts import Instrument
-from nifty.db.bars import upsert_bars
+from nifty.db.bars import read_bars, upsert_bars
 from nifty.db.context import load_day
 from nifty.db.instruments import upsert_instrument
 from nifty.db.session_closes import official_closes, upsert_closes
@@ -91,3 +91,47 @@ def test_bars_carry_official_closes_near_the_page(api: tuple[TestClient, Engine]
         )
     b = c.get("/api/v1/bars", params={"symbol": SPOT_ID, "tf": "1m"}).json()
     assert b["closes"] == {PRIOR[0].isoformat(): 26_150.55}  # the 40-day-old close is out of range
+
+
+def test_previous_session_skips_weekends() -> None:
+    cal = Calendar.load()
+    assert kite_run.previous_session(cal, TODAY) == date(2026, 11, 27)  # Monday -> Friday
+    assert kite_run.previous_session(cal, date(2026, 11, 27)) == date(2026, 11, 26)
+
+
+class FakeMinutes:
+    """Kite minute history for Fri 2026-11-27 15:28-15:29: corrected overnight."""
+
+    def historical(
+        self, token: int, interval: str, start: datetime, end: datetime
+    ) -> list[list[Any]]:
+        assert interval == "minute"
+        return [
+            ["2026-11-27T15:28:00+0530", 25600.0, 25610.0, 25595.0, 25605.0, 0],
+            ["2026-11-27T15:29:00+0530", 25605.0, 25612.0, 25600.0, 25607.2, 0],
+        ]
+
+
+def test_reconcile_a_past_day_replaces_frozen_bars(
+    api: tuple[TestClient, Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, eng = api
+    ins = Instrument(instrument_id=SPOT_ID, provider="kite", tradingsymbol="NIFTY 50",
+                     instrument_type="INDEX", provider_token=256265)  # fmt: skip
+    frozen = [_bar(SPOT_ID, m, 25_593.85) for m in _minutes(date(2026, 11, 27), 2, time(15, 28))]
+    with eng.begin() as c:
+        upsert_instrument(c, ins)
+        upsert_bars(c, frozen)
+    monkeypatch.setattr(kite_run, "utcnow", lambda: _at(8, 30))
+
+    class Pipe:
+        db = eng
+        feeds: dict[str, Any] = {}
+
+    cal = Calendar.load()
+    n = kite_run.reconcile_day(Pipe(), FakeMinutes(), ins, cal, date(2026, 11, 27))  # type: ignore[arg-type]
+    assert n == 2
+    with eng.connect() as c:
+        got = read_bars(c, SPOT_ID, "1m", *cal.session_bounds(date(2026, 11, 27)))
+    assert [b.close for b in got] == [25605.0, 25607.2]
+    assert all("reconciled" in b.quality_flags for b in got)
