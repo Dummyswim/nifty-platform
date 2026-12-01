@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { ContextOut } from "../api/schemas";
 import { useReplay } from "../replay/store";
 import { alertText, ruleLevel, step, type Level, type Track } from "./alerts";
+import { useNotes } from "./notifications";
 import { contextDate, pickState } from "./pick";
 import { useMarketContext, type ContextWriting } from "./useMarketContext";
 
@@ -61,7 +62,12 @@ export function ContextAlerts({ live, nifty }: { live: boolean; nifty: boolean }
       const lv = ruleLevel(s, wMin);
       const { track, fire } = step(base, `${lv.level}:${lv.dir}`, s.t);
       seen.current[rule] = { track, t: s.t, day };
-      if (fire) fresh.push({ id: ++nextId.current, rule, level: lv.level, ...alertText(rule, s, wMin, lv) });
+      if (fire) {
+        const text = alertText(rule, s, wMin, lv);
+        fresh.push({ id: ++nextId.current, rule, level: lv.level, ...text });
+        // kept for the notification drawer after the pop-up closes; a replayed minute replaces its earlier copy
+        useNotes.getState().add({ id: `${live ? "live" : "replay"}:${rule}:${s.t}`, rule, level: lv.level, ...text, t: s.t, replay: !live });
+      }
     }
     if (!fresh.length) return;
     for (const a of fresh) timers.current.set(a.id, setTimeout(() => close(a.id), LIFE_MS));

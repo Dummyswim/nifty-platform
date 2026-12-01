@@ -246,6 +246,31 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await expect(page.locator('[data-testid="ctx-alert"]')).toHaveCount(1);
   await alert.getByRole("button", { name: "Close alert" }).click();
   await expect(alert).toHaveCount(0);
+
+  // notification drawer: the closed pop-up stays listed, survives a reload, newest first; remove one, clear all
+  await expect(page.getByTestId("notif-count")).toHaveText("1");
+  await page.evaluate((t) => {
+    const k = "nifty.notifications";
+    const v = JSON.parse(localStorage.getItem(k) ?? "{}");
+    v.items.push({ id: "older", rule: "oi", level: "none", title: "Older note", body: "earlier", t, replay: true });
+    localStorage.setItem(k, JSON.stringify(v));
+  }, T0 - 600);
+  await page.reload();
+  await expect(page.getByTestId("notif-count")).toHaveText("1");
+  await page.getByTestId("notif-bell").click();
+  const items = page.getByTestId("notif-item");
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toContainText("Leaning UP");
+  await expect(items.nth(1)).toContainText("Older note");
+  await expect(items.nth(1)).toContainText("Replay");
+  await expect(page.getByTestId("notif-count")).toHaveCount(0); // opening marks them seen
+  await items.nth(0).getByRole("button", { name: "Remove notification" }).click();
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toContainText("Older note");
+  await page.getByTestId("notif-clear-all").click();
+  await expect(items).toHaveCount(0);
+  await expect(page.getByTestId("notif-empty")).toBeVisible();
+  await page.getByRole("button", { name: "Close notifications" }).click();
   await page.getByTestId("mode-history").click();
   await page.unroute("**/api/v1/context?*", mockCtx);
 

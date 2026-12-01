@@ -3,6 +3,7 @@ import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "./api/client";
 import { IstClock } from "./clock";
+import { NotificationBell } from "./context/NotificationBell";
 import { Login } from "./pages/Login";
 import { Settings } from "./pages/Settings";
 import { type Page, useUi } from "./store";
@@ -38,6 +39,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {tab("settings", "Settings")}
         </nav>
         <IstClock />
+        <NotificationBell />
         <button className="ghost" onClick={onLogout}>
           Sign out
         </button>
