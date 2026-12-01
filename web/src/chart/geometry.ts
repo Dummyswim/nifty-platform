@@ -1,9 +1,9 @@
 /** Pure chart maths: time <-> logical index, hit-testing, moving, merging pages, IST formatting. */
 
-export const TFS = ["1m", "3m", "5m", "10m", "15m", "30m", "1h", "1d"] as const;
+export const TFS = ["1m", "3m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"] as const;
 export type Tf = (typeof TFS)[number];
 export const TF_LABEL: Record<Tf, string> = {
-  "1m": "1m", "3m": "3m", "5m": "5m", "10m": "10m", "15m": "15m", "30m": "30m", "1h": "1H", "1d": "1D",
+  "1m": "1m", "3m": "3m", "5m": "5m", "10m": "10m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "1d": "1D",
 };
 
 export interface Cols {
