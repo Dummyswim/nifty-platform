@@ -2,7 +2,7 @@ import { TFS, type Tf } from "./geometry";
 
 /** Chart page layout: 1 pane, 2 side by side [A|B], or 3 = A big left with B over C on the right. */
 export type LayoutN = 1 | 2 | 3;
-export interface PaneState { symbol: string; tf: Tf; kind: "index" | "option"; label?: string }
+export interface PaneState { symbol: string; tf: Tf; kind: "index" | "option"; label?: string; underlying?: string }
 /** col: left column width fraction; row: B's height fraction in the right column (layout 3) */
 export interface Sizes { col: number; row: number }
 export interface ChartLayout { layout: LayoutN; active: number; panes: PaneState[]; sizes: Sizes }
@@ -34,6 +34,11 @@ export function updatePane(l: ChartLayout, i: number, p: Partial<PaneState>): Ch
   return { ...l, panes: l.panes.map((x, j) => (j === i ? { ...x, ...p } : x)) };
 }
 
+/** Patch for the instrument picker: a new symbol makes the pane an index/future pane, dropping an option's label and underlying. */
+export function pickPatch(next: Partial<{ symbol: string; tf: Tf }>): Partial<PaneState> {
+  return next.symbol ? { ...next, kind: "index", label: undefined, underlying: undefined } : next;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const asTf = (v: unknown, fb: Tf): Tf => (TFS as readonly unknown[]).includes(v) ? (v as Tf) : fb;
 
@@ -41,6 +46,7 @@ function asPane(v: unknown, fb: { symbol: string; tf: Tf }): PaneState | null {
   if (!isObj(v) || typeof v.symbol !== "string" || !v.symbol) return null;
   const p: PaneState = { symbol: v.symbol, tf: asTf(v.tf, fb.tf), kind: v.kind === "option" ? "option" : "index" };
   if (typeof v.label === "string") p.label = v.label;
+  if (typeof v.underlying === "string") p.underlying = v.underlying;
   return p;
 }
 

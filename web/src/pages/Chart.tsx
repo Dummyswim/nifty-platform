@@ -6,7 +6,7 @@ import { ChartPane } from "../chart/ChartPane";
 import { ContextAlerts } from "../context/ContextAlerts";
 import type { Tool } from "../chart/ChartView";
 import { TF_LABEL, type Tf } from "../chart/geometry";
-import { type ChartLayout, type LayoutN, type PaneState, type Sizes, fromPrefs, setLayoutN, toPrefs, updatePane } from "../chart/layout";
+import { type ChartLayout, type LayoutN, type PaneState, type Sizes, fromPrefs, pickPatch, setLayoutN, toPrefs, updatePane } from "../chart/layout";
 import type { Quote } from "../chart/quote";
 import { SplitLayout } from "../chart/SplitLayout";
 import { OptionPicker } from "../chart/OptionPicker";
@@ -17,6 +17,7 @@ import { stepStart } from "../replay/logic";
 import { ReplayBar } from "../replay/ReplayBar";
 import { useReplay } from "../replay/store";
 import { activePane, useUi } from "../store";
+import { underlyingOf, useUnderlyings } from "../underlyings";
 
 const MAIN_TFS: Tf[] = ["1m", "3m", "5m", "15m", "1h", "1d"];
 const MORE_TFS: Tf[] = ["10m", "30m"];
@@ -41,6 +42,7 @@ export function Chart() {
   const openRail = (o: boolean) => { setRailOpen(o); writeRailOpen(o); if (!o) setTool("select"); }; // hiding the rail must not leave a tool armed
   const [picking, setPicking] = useState(false);
   const pane = activePane({ chart });
+  const underlyings = useUnderlyings();
   // portal targets for the active pane's sidebar, engine cards and live banner
   const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null);
   const [cardsSlot, setCardsSlot] = useState<HTMLElement | null>(null);
@@ -65,8 +67,7 @@ export function Chart() {
     useReplay.getState().set({ open: true, playing: false, cursor: stepStart(times, tf) });
   };
   const pick = (next: Partial<{ symbol: string; tf: Tf }>) => {
-    const patch: Partial<PaneState> = next.symbol ? { ...next, kind: "index", label: undefined } : next;
-    const l = updatePane(chart, chart.active, patch);
+    const l = updatePane(chart, chart.active, pickPatch(next));
     setChart(l);
     savePrefs(l);
   };
@@ -197,10 +198,11 @@ export function Chart() {
       <ContextAlerts live={live} nifty={nifty} />
       {picking && (
         <OptionPicker
+          underlying={underlyingOf(pane, underlyings, instruments.data?.find((i) => i.tradingsymbol === symbol || i.instrument_id === symbol)).name}
           onClose={() => setPicking(false)}
-          onPick={(id, label) => {
+          onPick={(id, label, underlying) => {
             setPicking(false);
-            const l = updatePane(chart, chart.active, { symbol: id, kind: "option", label });
+            const l = updatePane(chart, chart.active, { symbol: id, kind: "option", label, underlying });
             setChart(l);
             savePrefs(l);
           }}

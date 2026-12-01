@@ -80,15 +80,16 @@ def _apply_mode(r: RunResult, mode: str, qty: float, cost_pts: float) -> list[Tr
 
 
 def map_option_trades(
-    conn: Connection, trades: list[TradeRecord], policy: dict[str, Any]
+    conn: Connection, trades: list[TradeRecord], policy: dict[str, Any], ins: Instrument
 ) -> tuple[list[TradeRecord], dict[str, Any]]:
-    """CE/PE paper mapping on recorded quotes only (D12). Unmapped trades stay index-only and are
-    counted (`no_quote`, `no_contract`)."""
+    """CE/PE paper mapping on recorded quotes only (D12), on the contracts of the run's own
+    underlying. Unmapped trades stay index-only and are counted (`no_quote`, `no_contract`)."""
     from nifty.db.chart import get_prefs
     from nifty.db.instruments import option_instruments
     from nifty.db.options import DbQuoteBook
     from nifty.options.chain import DEFAULT_OFFSETS
     from nifty.options.paper import Policy, map_trade
+    from nifty.underlyings import of_instrument
 
     prefs = get_prefs(conn)
     saved = prefs.get("options.strike_offsets") or {}
@@ -97,7 +98,7 @@ def map_option_trades(
         pol = Policy(**policy)
     except TypeError as e:
         raise BacktestError(f"bad option_policy: {e}") from e
-    options, book = option_instruments(conn), DbQuoteBook(conn)
+    options, book = option_instruments(conn, of_instrument(ins).name), DbQuoteBook(conn)
     out: list[TradeRecord] = []
     counts = {"no_quote": 0, "no_contract": 0}
     for t in trades:
@@ -136,7 +137,7 @@ def run_backtest(conn: Connection, p: dict[str, Any]) -> str:
     policy = p.get("option_policy")
     option_summary: dict[str, Any] | None = None
     if policy:
-        trades, option_summary = map_option_trades(conn, trades, policy)
+        trades, option_summary = map_option_trades(conn, trades, policy, ins)
     run_id, _ = persist_run(conn, r)
     pol_key = json.dumps(policy, sort_keys=True) if policy else ""
     bt_id = (

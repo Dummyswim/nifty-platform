@@ -50,6 +50,10 @@ test("layouts 1/2/3, resizable dividers, layout survives reload", async ({ page 
   const symbolSel = page.getByLabel("Symbol");
   await symbolSel.selectOption("__option__");
   await expect(page.getByTestId("option-picker")).toBeVisible();
+  // the picker offers every registered underlying; NIFTY is the default and the flow below stays on it
+  const underlyingSel = page.getByTestId("option-picker").getByLabel("Underlying");
+  await expect(underlyingSel.locator("option")).toHaveText(["NIFTY", "SENSEX"]);
+  await expect(underlyingSel).toHaveValue("NIFTY");
   const unrec = page.locator('[data-testid="pick-PE"][data-recorded="false"]').first();
   if (await unrec.count()) {
     await unrec.click();

@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from nifty.options.paper import Quote
+from nifty.underlyings import get
 
 
 class DbQuoteBook:
@@ -78,14 +79,17 @@ def oi_series(
     return [int(r[0].timestamp()) for r in rows], [float(r[1]) for r in rows]
 
 
-def spot(conn: Connection) -> tuple[float, datetime, str] | None:
-    """Latest NIFTY 50 1m close: the Kite index when it has bars, else any NIFTY 50 index."""
+def spot(conn: Connection, underlying: str = "NIFTY") -> tuple[float, datetime, str] | None:
+    """Latest 1m close of the underlying's index: the Kite index when it has bars, else any."""
+    u = get(underlying)
     row = conn.execute(
         text(
             "SELECT b.close, b.bar_end_utc, b.instrument_id FROM bars b "
             "JOIN instruments i ON i.instrument_id = b.instrument_id "
-            "WHERE i.tradingsymbol = 'NIFTY 50' AND i.instrument_type = 'INDEX' AND b.timeframe = '1m' "
+            "WHERE i.tradingsymbol = :sym AND i.exchange = :exch AND i.instrument_type = 'INDEX' "
+            "AND b.timeframe = '1m' "
             "ORDER BY (i.provider = 'kite') DESC, b.bar_start_utc DESC LIMIT 1"
-        )
+        ),
+        {"sym": u.index_symbol, "exch": u.index_exchange},
     ).first()
     return None if row is None else (float(row[0]), row[1], str(row[2]))

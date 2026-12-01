@@ -18,6 +18,9 @@ Options carry data the NIFTY index does not. Each item needs its own design befo
   enough sessions are recorded; SENSEX via the underlyings registry (India VIX labelled `proxy`); a params
   UI for prefs key `context` (thresholds are editable only via the pref today).
 
+- **More underlyings** (BANKNIFTY, FINNIFTY …): one registry entry each in `nifty/underlyings.py` (+ prefs key, research defaults, tick from data).
+- **Market context for SENSEX**: via the registry, India VIX labelled `proxy`.
+
 ## Known limitations
 - Collector provisional-bar throttle (250 ms) is shared by all instruments, so option forming candles may
   refresh less smoothly than the index (`collector/service.py:166`).

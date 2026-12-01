@@ -51,6 +51,7 @@ nav { display: flex; gap: 6px; flex: 1; }
 .chart-row { position: relative; display: flex; flex: 1; min-height: 0; }
 .chart-row .chart-wrap { flex: 1; min-width: 0; }
 .indicators { width: 280px; flex: none; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 8px 10px; }
+.indicators .ind-set { border: 0; padding: 0; margin: 0; min-width: 0; }
 .indicators h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
 .ind .row { display: flex; align-items: center; gap: 8px; } .ind .name { flex: 1; font-size: 12px; }
 .chip { margin: 4px 0; font-size: 12px; padding: 2px 6px; border-radius: 4px; background: #1a2133; } .chip.failed { color: #ff8a8a; } .chip.ready { color: #6fd0b8; }

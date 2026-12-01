@@ -109,6 +109,44 @@ def test_drawings_crud_and_origin(loaded: TestClient) -> None:
     assert loaded.get("/api/v1/drawings", params={"symbol": SYM}).json() == []
 
 
+def test_underlyings_listing(loaded: TestClient) -> None:
+    r = loaded.get("/api/v1/underlyings").json()
+    assert [u["name"] for u in r] == ["NIFTY", "SENSEX"]
+    assert r[1]["index_symbol"] == "SENSEX" and r[1]["prefs_key"] == "indicators.SENSEX"
+    assert r[1]["engine_overrides"] == {
+        "research.distance_entry_v1": {"target_pts": 30, "stop_pts": 36}
+    }
+
+
 def test_chart_routes_need_login(client: TestClient) -> None:
-    for p in ("/instruments", "/bars?symbol=X", "/prefs", "/drawings?symbol=X"):
+    for p in ("/underlyings", "/instruments", "/bars?symbol=X", "/prefs", "/drawings?symbol=X"):
         assert client.get("/api/v1" + p).status_code == 401
+
+
+def test_instruments_carry_the_underlying(api: tuple[TestClient, Engine]) -> None:
+    """Derivatives carry their underlying (a SENSEX future resolves to SENSEX); indices carry none."""
+    from datetime import UTC, datetime, timedelta
+
+    from nifty.contracts import Bar, Instrument
+    from nifty.db.bars import upsert_bars
+    from nifty.db.instruments import upsert_instrument
+
+    c, eng = api
+    now = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=1)
+    rows = [
+        ("kite:BSE:SENSEX", "SENSEX", "INDEX", None),
+        ("kite:BFO:SENSEX26DECFUT", "SENSEX26DECFUT", "FUT", "SENSEX"),
+    ]
+    with eng.begin() as conn:
+        for n, (iid, ts, typ, und) in enumerate(rows):
+            upsert_instrument(conn, Instrument(
+                instrument_id=iid, provider="kite", provider_token=998000 + n, exchange=iid.split(":")[1],
+                instrument_type=typ, tradingsymbol=ts, underlying=und, tick_size=0.05, metadata_version="test",  # type: ignore[arg-type]
+            ))  # fmt: skip
+            upsert_bars(conn, [Bar(
+                instrument_id=iid, provider="kite", timeframe="1m", bar_start_utc=now,
+                bar_end_utc=now + timedelta(minutes=1), open=1, high=1, low=1, close=1,
+                volume=0.0, volume_kind="absent", received_at_utc=now,
+            )])  # fmt: skip
+    got = {i["tradingsymbol"]: i["underlying"] for i in c.get("/api/v1/instruments").json()}
+    assert got == {"SENSEX": None, "SENSEX26DECFUT": "SENSEX"}

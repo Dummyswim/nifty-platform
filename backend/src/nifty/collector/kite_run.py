@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import signal
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -20,13 +21,14 @@ from nifty.db.kite import kite_instruments, load_token
 from nifty.db.session import get_engine
 from nifty.marketdata.base import ProviderError
 from nifty.marketdata.kite.client import KiteClient
-from nifty.marketdata.kite.master import front_month_future, nifty_index
+from nifty.marketdata.kite.master import front_month_future, index_of
 from nifty.marketdata.kite.provider import KiteProvider
 from nifty.marketdata.validation import validate_bars
 from nifty.options.bs import effective_today
 from nifty.options.chain import EXPIRY_KINDS, expiry_kinds
 from nifty.options.window import WindowPlanner
 from nifty.timeutil import IST, Calendar, utcnow
+from nifty.underlyings import UNDERLYINGS, Underlying
 
 log = logging.getLogger("nifty.collector")
 RECONCILE_AFTER = (15, 35)  # IST
@@ -47,20 +49,25 @@ def vix_index(ins: list[Instrument]) -> Instrument | None:
     )
 
 
-def enabled_engines(prefs: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Engines the UI has switched on (NVS by default) with their saved params."""
-    saved = prefs.get("indicators") or {}
+def enabled_engines(prefs: dict[str, Any], u: Underlying) -> dict[str, dict[str, Any]]:
+    """Engines the UI has switched on for `u` (NVS by default) with their params: the
+    underlying's engine overrides, then its saved params on top."""
+    saved = prefs.get(u.prefs_key) or {}
     ids = {k for k, v in saved.items() if isinstance(v, dict) and v.get("enabled")}
     if "pine.nvs_scalper" not in saved:
         ids.add("pine.nvs_scalper")
-    return {i: dict((saved.get(i) or {}).get("params") or {}) for i in sorted(ids)}
+    return {
+        i: {**u.engine_overrides.get(i, {}), **((saved.get(i) or {}).get("params") or {})}
+        for i in sorted(ids)
+    }
 
 
 def make_planner(
     prefs: dict[str, Any], options: list[Instrument], now: datetime
 ) -> WindowPlanner | None:
     """ATM +- `options.window_steps` (default 5), CE and PE, for the expiry kinds in
-    `options.record_kinds` (default all three); `options.record = false` turns recording off."""
+    `options.record_kinds` (default all three); `options.record = false` turns recording off.
+    `options` must hold one underlying's contracts only."""
     if prefs.get("options.record", True) is False or not options:
         return None
     kinds = prefs.get("options.record_kinds") or list(EXPIRY_KINDS)
@@ -69,6 +76,41 @@ def make_planner(
     if not exps:
         return None
     return WindowPlanner(options, exps, int(prefs.get("options.window_steps", 5)))
+
+
+@dataclass
+class FeedPlan:
+    """What the collector records for one underlying."""
+
+    u: Underlying
+    index: Instrument
+    future: Instrument | None
+    engines: dict[str, dict[str, Any]]
+    planner: WindowPlanner | None
+
+
+def plan_feeds(
+    ins: list[Instrument], options: list[Instrument], prefs: dict[str, Any], now: datetime
+) -> list[FeedPlan]:
+    """One plan per registry underlying whose index (with a token) is in the master; a missing
+    one is logged and skipped. Each planner holds only its own underlying's options."""
+    plans = []
+    for u in UNDERLYINGS.values():
+        idx = index_of(ins, u)
+        if idx is None or idx.provider_token is None:
+            log.warning("%s index not in master; not recording it", u.index_symbol)
+            continue
+        own = [o for o in options if o.underlying == u.name]
+        plans.append(
+            FeedPlan(
+                u,
+                idx,
+                front_month_future(ins, now.date(), u),
+                enabled_engines(prefs, u),
+                make_planner(prefs, own, now),
+            )
+        )
+    return plans
 
 
 def backfill_gap(pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Calendar) -> int:
@@ -112,32 +154,39 @@ async def run(settings: Settings | None = None) -> int:
     with db.connect() as c:
         token = load_token(c, s.app_secret_key)
         ins = kite_instruments(c)
-        option_list = option_instruments(c)
+        option_list = [o for u in UNDERLYINGS for o in option_instruments(c, u)]
         prefs = {
             r[0]: r[1] for r in c.execute(text("SELECT key, value FROM prefs WHERE user_id = 1"))
         }
     if not (s.kite_api_key and token):
         print("Kite is not connected: Settings -> Connect Kite, then start the collector again.")
         return 2
-    idx, fut = nifty_index(ins), front_month_future(ins, utcnow().date())
+    plans = plan_feeds(ins, option_list, prefs, utcnow())
     vix = vix_index(ins)
     if vix is None:
         log.warning("INDIA VIX not in master; recording without it")
-    if idx is None or idx.provider_token is None:
-        print("instrument master missing NIFTY 50: Settings -> Refresh instruments.")
+    if not plans:
+        print("instrument master missing every index: Settings -> Refresh instruments.")
         return 2
     cal = Calendar.load()
     pipe = Pipeline(db, Publisher(s.redis_url), cal, provider="kite")
-    pipe.add_feed(idx, enabled_engines(prefs))
-    tokens = {idx.provider_token: idx.instrument_id}
-    if fut is not None and fut.provider_token is not None:
-        pipe.add_feed(fut)  # front-month future: proxy volume for the index (D10/D20)
-        tokens[fut.provider_token] = fut.instrument_id
+    tokens: dict[int, str] = {}
+    for p in plans:
+        pipe.add_feed(p.index, p.engines)
+        if p.index.provider_token is not None:  # always true: plan_feeds skips token-less ones
+            tokens[p.index.provider_token] = p.index.instrument_id
+        if p.future is not None and p.future.provider_token is not None:
+            pipe.add_feed(p.future)  # front-month future: proxy volume for the index (D10/D20)
+            tokens[p.future.provider_token] = p.future.instrument_id
     if vix is not None and vix.provider_token is not None:
-        pipe.add_feed(vix)  # India VIX: 1m bars only, no engines
+        pipe.add_feed(vix)  # India VIX: 1m bars only, no engines (one feed for all underlyings)
         tokens[vix.provider_token] = vix.instrument_id
+    # index, future per underlying, then VIX: the (re)connect backfill and EOD reconcile set
+    history_feeds = [i for p in plans for i in (p.index, p.future) if i is not None]
+    if vix is not None:
+        history_feeds.append(vix)
+    planners = {p.index.instrument_id: p.planner for p in plans if p.planner is not None}
     client = KiteClient(s.kite_api_key, s.kite_api_secret, token)
-    planner = make_planner(prefs, option_list, utcnow())
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
@@ -167,7 +216,8 @@ async def run(settings: Settings | None = None) -> int:
             iid = tokens.get(t.token)
             if iid is not None:
                 pipe.handle_tick(iid, t)
-                if planner is not None and iid == idx.instrument_id:
+                planner = planners.get(iid)  # each window follows its own index's spot
+                if planner is not None:
                     delta = planner.update(t.ltp)  # re-centre when the ATM strike moves
                     if delta is not None:
                         asyncio.get_running_loop().create_task(apply_window(*delta))
@@ -179,13 +229,12 @@ async def run(settings: Settings | None = None) -> int:
             stop.set()
         if state == "connected":
             # (re)connect: fill the gap from historical 1m, rebuild engines
-            for i in (idx, fut, vix):
-                if i is not None:
-                    try:
-                        n = await asyncio.to_thread(backfill_gap, pipe, client, i, cal)
-                        log.info("backfilled %d bars for %s", n, i.instrument_id)
-                    except ProviderError as e:
-                        log.warning("backfill failed: %s", e)
+            for i in history_feeds:
+                try:
+                    n = await asyncio.to_thread(backfill_gap, pipe, client, i, cal)
+                    log.info("backfilled %d bars for %s", n, i.instrument_id)
+                except ProviderError as e:
+                    log.warning("backfill failed: %s", e)
         pipe.write_status()
 
     stream = KiteStream(s.kite_api_key, token, list(tokens), on_frame, on_status)
@@ -199,13 +248,12 @@ async def run(settings: Settings | None = None) -> int:
             local: datetime = utcnow().astimezone(IST)
             if (local.hour, local.minute) >= RECONCILE_AFTER and reconciled_day != local.date():
                 reconciled_day = local.date()
-                for i in (idx, fut, vix):
-                    if i is not None:
-                        try:
-                            n = await asyncio.to_thread(reconcile_day, pipe, client, i, cal)
-                            log.info("EOD reconcile %s: %d revised bars", i.instrument_id, n)
-                        except ProviderError as e:
-                            log.warning("reconcile failed: %s", e)
+                for i in history_feeds:
+                    try:
+                        n = await asyncio.to_thread(reconcile_day, pipe, client, i, cal)
+                        log.info("EOD reconcile %s: %d revised bars", i.instrument_id, n)
+                    except ProviderError as e:
+                        log.warning("reconcile failed: %s", e)
             try:
                 await asyncio.wait_for(stop.wait(), 2.0)
             except TimeoutError:

@@ -89,6 +89,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/underlyings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Underlyings List */
+        get: operations["underlyings_list_api_v1_underlyings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/engines": {
         parameters: {
             query?: never;
@@ -1072,6 +1089,8 @@ export interface components {
             tick_size?: number | null;
             /** Lot Size */
             lot_size?: number | null;
+            /** Underlying */
+            underlying?: string | null;
         };
         /** JobOut */
         JobOut: {
@@ -1365,6 +1384,11 @@ export interface components {
              * @description target_pts, one experiment each
              */
             experiments?: number[] | null;
+            /**
+             * Stop Pts
+             * @description stop distance; default per underlying
+             */
+            stop_pts?: number | null;
             /**
              * Cost Pts
              * @default 0
@@ -1676,6 +1700,25 @@ export interface components {
              */
             synthetic: boolean;
         };
+        /** UnderlyingOut */
+        UnderlyingOut: {
+            /** Name */
+            name: string;
+            /** Index Symbol */
+            index_symbol: string;
+            /** Prefs Key */
+            prefs_key: string;
+            /** Research Experiments */
+            research_experiments: number[];
+            /** Research Stop Pts */
+            research_stop_pts: number;
+            /** Engine Overrides */
+            engine_overrides: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1840,6 +1883,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    underlyings_list_api_v1_underlyings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnderlyingOut"][];
                 };
             };
         };

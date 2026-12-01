@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { EventsOut, JobOut, LabelOut, ResearchOut, ResearchRow, SubmitOut } from "../api/schemas";
 import { indexSymbol, useUi } from "../store";
+import { type UnderlyingOut, underlyingOf, useUnderlyings } from "../underlyings";
 import { type Cell, type Cond, bestCell, ciOption, eventsNear, fmt, labelOverlays, labelText } from "./view";
 
 use([BarChart, CustomChart, ScatterChart, GridComponent, TooltipComponent, CanvasRenderer]);
@@ -30,10 +31,12 @@ function CiChart({ cells }: { cells: Cell[] }) {
   return <div ref={el} className="echart" style={{ height: 40 + cells.length * 34 }} data-testid="ci-chart" />;
 }
 
-function NewRun({ symbol, onDone }: { symbol: string; onDone: (id: string) => void }) {
+function NewRun({ symbol, u, onDone }: { symbol: string; u: UnderlyingOut; onDone: (id: string) => void }) {
   const [variants, setVariants] = useState<string[]>(VARIANTS);
-  const [t10, setT10] = useState(true);
-  const [t20, setT20] = useState(true);
+  const [targets, setTargets] = useState<number[]>(u.research_experiments);
+  const [stop, setStop] = useState(String(u.research_stop_pts));
+  // targets and stop are per underlying: reset them when the instrument changes
+  useEffect(() => { setTargets(u.research_experiments); setStop(String(u.research_stop_pts)); }, [u]);
   const [cost, setCost] = useState("0");
   const [seed, setSeed] = useState("1");
   const [msg, setMsg] = useState("");
@@ -43,8 +46,8 @@ function NewRun({ symbol, onDone }: { symbol: string; onDone: (id: string) => vo
     setBusy(true);
     setMsg("queued…");
     try {
-      const experiments = [t10 ? 10 : 0, t20 ? 20 : 0].filter(Boolean);
-      const sub = await api<SubmitOut>("/research/runs", { body: { symbol, variants, experiments, cost_pts: Number(cost), seed: Number(seed) } });
+      const experiments = u.research_experiments.filter((t) => targets.includes(t));
+      const sub = await api<SubmitOut>("/research/runs", { body: { symbol, variants, experiments, stop_pts: Number(stop), cost_pts: Number(cost), seed: Number(seed) } });
       for (let i = 0; i < 400; i++) {
         const j = await api<JobOut>(`/jobs/${sub.job_id}`);
         setMsg(j.status === "running" ? "running…" : j.status);
@@ -64,11 +67,13 @@ function NewRun({ symbol, onDone }: { symbol: string; onDone: (id: string) => vo
       {VARIANTS.map((v) => (
         <label key={v} className="chk"><input type="checkbox" checked={variants.includes(v)} onChange={(e) => setVariants(e.target.checked ? [...variants, v] : variants.filter((x) => x !== v))} /> {v}</label>
       ))}
-      <label className="chk"><input type="checkbox" checked={t10} onChange={(e) => setT10(e.target.checked)} /> target 10</label>
-      <label className="chk"><input type="checkbox" checked={t20} onChange={(e) => setT20(e.target.checked)} /> target 20</label>
+      {u.research_experiments.map((t) => (
+        <label key={t} className="chk"><input type="checkbox" checked={targets.includes(t)} onChange={(e) => setTargets(e.target.checked ? [...targets, t] : targets.filter((x) => x !== t))} /> target {t}</label>
+      ))}
+      <label>stop_pts <input type="number" min="0" step="any" value={stop} onChange={(e) => setStop(e.target.value)} /></label>
       <label>cost_pts <input type="number" min="0" step="any" value={cost} onChange={(e) => setCost(e.target.value)} /></label>
       <label>seed <input type="number" step="1" value={seed} onChange={(e) => setSeed(e.target.value)} /></label>
-      <button type="submit" disabled={busy || !variants.length || !(t10 || t20)} data-testid="run-research">Run research</button>
+      <button type="submit" disabled={busy || !variants.length || !targets.length || !(Number(stop) > 0)} data-testid="run-research">Run research</button>
       {msg && <span className={msg.startsWith("failed") ? "error" : "muted"} role="status">{msg}</span>}
     </form>
   );
@@ -171,6 +176,7 @@ function Detail({ id }: { id: string }) {
 
 export default function Research() {
   const symbol = useUi(indexSymbol);
+  const u = underlyingOf({ symbol, tf: "1m", kind: "index" }, useUnderlyings());
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ["research-runs"], queryFn: () => api<ResearchRow[]>("/research/runs") });
   const [sel, setSel] = useState<string | null>(null);
@@ -178,7 +184,7 @@ export default function Research() {
   return (
     <div className="page backtests research">
       <h2>Research <span className="muted small">index-only · paper only · experimental</span></h2>
-      <NewRun symbol={symbol} onDone={(id) => { void qc.invalidateQueries({ queryKey: ["research-runs"] }); setSel(id); }} />
+      <NewRun symbol={symbol} u={u} onDone={(id) => { void qc.invalidateQueries({ queryKey: ["research-runs"] }); setSel(id); }} />
       <div className="split">
         <ul className="btlist" aria-label="Research runs">
           {(list.data ?? []).map((r) => (
