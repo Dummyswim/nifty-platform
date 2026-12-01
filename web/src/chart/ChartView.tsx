@@ -99,6 +99,7 @@ export function ChartView({
   const cursorRef = useRef<number | null>(cursor);
   cursorRef.current = cursor;
   const cols = useRef<Cols>({ t: [], o: [], h: [], l: [], c: [], v: [] });
+  const closes = useRef<Record<string, number>>({}); // official session closes for the quote
   const [nBars, setNBars] = useState(0);
   const [legend, setLegend] = useState<Legend | null>(null);
   const [error, setError] = useState("");
@@ -169,6 +170,7 @@ export function ChartView({
     let loading = false;
     let kind = "absent";
     cols.current = { t: [], o: [], h: [], l: [], c: [], v: [] };
+    closes.current = {};
     // dragging the price axis turns autoscale off; a new instrument's prices may lie outside that range
     chart.priceScale("right").applyOptions({ autoScale: true });
     setNBars(0);
@@ -180,7 +182,7 @@ export function ChartView({
       onTimesRef.current?.(c.t);
       const n = visibleCount(c.t, tf, cursorRef.current);
       series.setData(candles(c).slice(0, n));
-      onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n)));
+      onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n), closes.current));
       if (kind !== "absent") {
         volRef.current ??= chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol" }, 1);
         volRef.current.setData(c.t.slice(0, n).map((t, i) => ({ time: t as UTCTimestamp, value: c.v[i]!, color: c.c[i]! >= c.o[i]! ? "#26a69a66" : "#ef535066" })));
@@ -198,6 +200,7 @@ export function ChartView({
         if (cancelled) return;
         kind = b.volume_kind;
         cursor = b.next_cursor ?? null;
+        closes.current = { ...closes.current, ...b.closes };
         apply(toCols(b));
         chart.timeScale().scrollToRealTime();
         const last = b.t.length - 1;
@@ -212,6 +215,7 @@ export function ChartView({
         .then((b) => {
           if (cancelled) return;
           cursor = b.next_cursor ?? null;
+          closes.current = { ...closes.current, ...b.closes };
           const before = cols.current.t.length;
           const merged = mergeCols(toCols(b), cols.current);
           const added = merged.t.length - before;
@@ -241,7 +245,7 @@ export function ChartView({
     if (cursor !== null) chartRef.current?.timeScale().scrollToRealTime();
     const last = n - 1;
     if (last >= 0) setLegend({ t: c.t[last]!, o: c.o[last]!, h: c.h[last]!, l: c.l[last]!, c: c.c[last]!, v: c.v[last]! });
-    onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n)));
+    onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n), closes.current));
   }, [cursor, tf]);
 
   // live: merge WS bars into the data (replace by time), update the chart incrementally
@@ -266,7 +270,7 @@ export function ChartView({
       });
     }
     onTimesRef.current?.(merged.t);
-    onQuoteRef.current?.(lastQuote(merged.t, merged.c));
+    onQuoteRef.current?.(lastQuote(merged.t, merged.c, closes.current));
     setNBars(merged.t.length);
     const i = merged.t.length - 1;
     if (i >= 0) setLegend({ t: merged.t[i]!, o: merged.o[i]!, h: merged.h[i]!, l: merged.l[i]!, c: merged.c[i]!, v: merged.v[i]! });

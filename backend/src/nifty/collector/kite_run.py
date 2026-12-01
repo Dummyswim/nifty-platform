@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 
 from nifty.collector.packets import FrameResult
 from nifty.collector.reconcile import plan_reconcile
@@ -19,6 +19,7 @@ from nifty.db.bars import read_bars, upsert_bars
 from nifty.db.instruments import option_instruments
 from nifty.db.kite import kite_instruments, load_token
 from nifty.db.session import get_engine
+from nifty.db.session_closes import upsert_closes
 from nifty.marketdata.base import ProviderError
 from nifty.marketdata.kite.client import KiteClient
 from nifty.marketdata.kite.master import front_month_future, index_of
@@ -33,6 +34,7 @@ from nifty.underlyings import UNDERLYINGS, Underlying
 log = logging.getLogger("nifty.collector")
 RECONCILE_AFTER = (15, 35)  # IST
 VIX_SYMBOL = "INDIA VIX"
+CLOSES_BACKFILL_DAYS = 60  # calendar days of official closes fetched at start
 
 
 def vix_index(ins: list[Instrument]) -> Instrument | None:
@@ -148,6 +150,25 @@ def reconcile_day(pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Cale
     return len(changes)
 
 
+def store_session_closes(
+    db: Engine, client: KiteClient, ins: Instrument, cal: Calendar, days: int
+) -> int:  # fmt: skip
+    """Official closes from Kite day candles for the last `days` calendar days. Today's candle is
+    still forming during the session, so it is stored only once the session has ended."""
+    if ins.provider_token is None:
+        return 0
+    now = utcnow()
+    today = cal.session_date(now)
+    ended = not cal.is_session_day(today) or now >= cal.session_bounds(today)[1]
+    rows = []
+    for c in client.historical(ins.provider_token, "day", now - timedelta(days=days), now):
+        d = datetime.fromisoformat(str(c[0])).astimezone(IST).date()
+        if d < today or (ended and d == today):
+            rows.append((d, float(c[4])))
+    with db.begin() as conn:
+        return upsert_closes(conn, ins.instrument_id, "kite", rows)
+
+
 async def run(settings: Settings | None = None) -> int:
     s = settings or get_settings()
     db = get_engine()
@@ -187,6 +208,18 @@ async def run(settings: Settings | None = None) -> int:
         history_feeds.append(vix)
     planners = {p.index.instrument_id: p.planner for p in plans if p.planner is not None}
     client = KiteClient(s.kite_api_key, s.kite_api_secret, token)
+    # official closes (previous close for quotes and context): indices and VIX, not the futures
+    close_feeds = [p.index for p in plans] + ([vix] if vix is not None else [])
+
+    async def store_closes(days: int) -> None:
+        for i in close_feeds:
+            try:
+                n = await asyncio.to_thread(store_session_closes, db, client, i, cal, days)
+                log.info("official closes for %s: %d days", i.instrument_id, n)
+            except ProviderError as e:
+                log.warning("official closes failed for %s: %s", i.instrument_id, e)
+
+    await store_closes(CLOSES_BACKFILL_DAYS)
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
@@ -254,6 +287,7 @@ async def run(settings: Settings | None = None) -> int:
                         log.info("EOD reconcile %s: %d revised bars", i.instrument_id, n)
                     except ProviderError as e:
                         log.warning("reconcile failed: %s", e)
+                await store_closes(7)
             try:
                 await asyncio.wait_for(stop.wait(), 2.0)
             except TimeoutError:

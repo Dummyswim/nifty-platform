@@ -828,6 +828,13 @@ export interface components {
              * @description pass as `cursor` to load older bars
              */
             next_cursor?: number | null;
+            /**
+             * Closes
+             * @description official session closes (IST date -> close) from the week before the page's first bar to its last; empty when none are stored
+             */
+            closes?: {
+                [key: string]: number;
+            };
         };
         /** ChainOut */
         ChainOut: {

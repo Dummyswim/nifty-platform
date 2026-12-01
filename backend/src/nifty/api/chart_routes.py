@@ -1,6 +1,6 @@
 """Chart routes (spec/05): instruments, bars, prefs, drawings. Typed for the OpenAPI client."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,6 +10,7 @@ from nifty.api.auth import check_origin, require_user
 from nifty.db import chart
 from nifty.db.instruments import find_instrument
 from nifty.db.session import get_engine
+from nifty.db.session_closes import official_closes
 from nifty.timeutil import Calendar
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -37,6 +38,11 @@ class BarsOut(BaseModel):
     flags: list[list[str]]
     volume_kind: str
     next_cursor: int | None = Field(None, description="pass as `cursor` to load older bars")
+    closes: dict[str, float] = Field(
+        default_factory=dict,
+        description="official session closes (IST date -> close) from the week before the page's "
+        "first bar to its last; empty when none are stored",
+    )
 
 
 class Point(BaseModel):
@@ -93,7 +99,15 @@ def bars(
     cur = datetime.fromtimestamp(cursor, tz=UTC) if cursor is not None else None
     with get_engine().connect() as c:
         page = chart.bars_page(c, iid, tf, from_, to, limit, cur, Calendar.load())
-    return BarsOut(**page.__dict__)
+        closes = {}
+        if page.t:
+            first, last = (
+                Calendar.session_date(datetime.fromtimestamp(x, UTC))
+                for x in (page.t[0], page.t[-1])
+            )
+            got = official_closes(c, iid, first - timedelta(days=10), last)
+            closes = {d.isoformat(): v for d, v in got.items()}
+    return BarsOut(**page.__dict__, closes=closes)
 
 
 @router.get("/prefs")

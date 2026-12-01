@@ -10,6 +10,7 @@ from sqlalchemy import Connection, text
 from nifty.context.series import DayInputs, OptSeries, atm_side_iv, choose_expiry
 from nifty.context.vol import realised_vol
 from nifty.db.chart import get_prefs
+from nifty.db.session_closes import official_closes
 from nifty.timeutil import IST, Calendar
 
 _SESSION_DAY = "CAST(b.bar_start_utc AT TIME ZONE 'Asia/Kolkata' AS date)"
@@ -81,8 +82,9 @@ def _first_open(
 
 
 def _session_closes(conn: Connection, iid: str, before: date, n: int) -> list[tuple[date, float]]:
-    """Last 1m close of each of the newest n sessions before `before`, newest first. Reads a
-    bounded window: n sessions span about n*7/5 calendar days, plus 30 days of holiday slack."""
+    """Close of each of the newest n recorded sessions before `before`, newest first: the official
+    close where stored, else the last 1m close. Reads a bounded window: n sessions span about
+    n*7/5 calendar days, plus 30 days of holiday slack."""
     hi = _bounds(before)[0]
     rows = conn.execute(
         text(
@@ -93,7 +95,11 @@ def _session_closes(conn: Connection, iid: str, before: date, n: int) -> list[tu
         ),
         {"i": iid, "lo": hi - timedelta(days=n * 7 // 5 + 30), "hi": hi, "n": n},
     )
-    return [(r[0], float(r[1])) for r in rows]
+    last = [(r[0], float(r[1])) for r in rows]
+    if not last:
+        return []
+    official = official_closes(conn, iid, last[-1][0], last[0][0])
+    return [(d, official.get(d, c)) for d, c in last]
 
 
 def _recorded_options(
