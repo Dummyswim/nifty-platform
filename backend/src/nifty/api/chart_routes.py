@@ -14,7 +14,7 @@ from nifty.db.session_closes import official_closes
 from nifty.timeutil import Calendar
 
 router = APIRouter(dependencies=[Depends(require_user)])
-Tf = Literal["1m", "3m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"]
+Tf = Literal["1m", "3m", "5m", "10m", "15m", "30m", "1h", "1d"]
 
 
 class InstrumentOut(BaseModel):

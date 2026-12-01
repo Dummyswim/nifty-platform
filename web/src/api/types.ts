@@ -2392,7 +2392,7 @@ export interface operations {
         parameters: {
             query: {
                 symbol: string;
-                tf?: "1m" | "3m" | "5m" | "10m" | "15m" | "30m" | "1h" | "4h" | "1d";
+                tf?: "1m" | "3m" | "5m" | "10m" | "15m" | "30m" | "1h" | "1d";
                 from?: string | null;
                 to?: string | null;
                 limit?: number;
@@ -2831,7 +2831,7 @@ export interface operations {
         parameters: {
             query: {
                 contract_id: string;
-                tf?: "1m" | "3m" | "5m" | "10m" | "15m" | "30m" | "1h" | "4h" | "1d";
+                tf?: "1m" | "3m" | "5m" | "10m" | "15m" | "30m" | "1h" | "1d";
                 from?: string | null;
                 to?: string | null;
             };

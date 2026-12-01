@@ -32,7 +32,7 @@ router = APIRouter()
 POLL_S = 1.0
 QUEUE_MAX = 200
 SEND_TIMEOUT_S = 5.0
-TFS = {"1m", "3m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"}
+TFS = {"1m", "3m", "5m", "10m", "15m", "30m", "1h", "1d"}
 
 
 class Outbox:

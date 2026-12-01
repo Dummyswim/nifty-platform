@@ -19,8 +19,8 @@ import { useReplay } from "../replay/store";
 import { activePane, useUi } from "../store";
 import { underlyingOf, useUnderlyings } from "../underlyings";
 
-const MAIN_TFS: Tf[] = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"];
-const MORE_TFS: Tf[] = ["10m"];
+const MAIN_TFS: Tf[] = ["1m", "3m", "5m", "15m", "1h", "1d"];
+const MORE_TFS: Tf[] = ["10m", "30m"];
 const LAYOUT_ICON = { 1: IconLayout1, 2: IconLayout2, 3: IconLayout3 } as const;
 const OPTION = "__option__"; // symbol-select entry that opens the option picker
 

@@ -1,13 +1,11 @@
 """Chart routes: instruments, columnar bars with cursor paging, prefs, drawings."""
 
 import time
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
-from nifty.timeutil import IST
 from tests.conftest import ORIGIN
 from tests.helpers import ORACLE
 
@@ -152,9 +150,3 @@ def test_instruments_carry_the_underlying(api: tuple[TestClient, Engine]) -> Non
             )])  # fmt: skip
     got = {i["tradingsymbol"]: i["underlying"] for i in c.get("/api/v1/instruments").json()}
     assert got == {"SENSEX": None, "SENSEX26DECFUT": "SENSEX"}
-
-
-def test_four_hour_bars_follow_the_session(loaded: TestClient) -> None:
-    b = loaded.get("/api/v1/bars", params={"symbol": SYM, "tf": "4h", "limit": 50}).json()
-    starts = {datetime.fromtimestamp(t, UTC).astimezone(IST).strftime("%H:%M") for t in b["t"]}
-    assert starts == {"09:15", "13:15"}  # two per session: 09:15-13:15, then 13:15-15:30
