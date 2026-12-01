@@ -74,7 +74,9 @@ def test_context_prefers_the_official_close(seeded: Any) -> None:  # noqa: F811
         upsert_closes(c, VIX_ID, "kite", [(PRIOR[0], 99.0)])
     with eng.connect() as c:
         after = load_day(c, "NIFTY", DAY, now)
-    assert before.prev_spot_close != 26_200.0 and after.prev_spot_close == 26_200.0
+    assert before.prev_close is None and after.prev_close == 26_200.0
+    # the IV baseline keeps the last 1m bar: it is timed like the options' last trades
+    assert after.prev_spot_close == before.prev_spot_close != 26_200.0
     assert after.vix_prior_closes[-1] == 99.0  # oldest first: the newest prior session is last
     assert after.vix_prior_closes[:-1] == before.vix_prior_closes[:-1]
 

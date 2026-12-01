@@ -81,10 +81,12 @@ def _first_open(
     return float(row[0]) if row else None
 
 
-def _session_closes(conn: Connection, iid: str, before: date, n: int) -> list[tuple[date, float]]:
-    """Close of each of the newest n recorded sessions before `before`, newest first: the official
-    close where stored, else the last 1m close. Reads a bounded window: n sessions span about
-    n*7/5 calendar days, plus 30 days of holiday slack."""
+def _session_closes(
+    conn: Connection, iid: str, before: date, n: int, official: bool
+) -> list[tuple[date, float]]:  # fmt: skip
+    """Close of each of the newest n recorded sessions before `before`, newest first: the last 1m
+    close, or with `official` the stored official close where there is one. Reads a bounded window:
+    n sessions span about n*7/5 calendar days, plus 30 days of holiday slack."""
     hi = _bounds(before)[0]
     rows = conn.execute(
         text(
@@ -96,10 +98,10 @@ def _session_closes(conn: Connection, iid: str, before: date, n: int) -> list[tu
         {"i": iid, "lo": hi - timedelta(days=n * 7 // 5 + 30), "hi": hi, "n": n},
     )
     last = [(r[0], float(r[1])) for r in rows]
-    if not last:
-        return []
-    official = official_closes(conn, iid, last[-1][0], last[0][0])
-    return [(d, official.get(d, c)) for d, c in last]
+    if not official or not last:
+        return last
+    stored = official_closes(conn, iid, last[-1][0], last[0][0])
+    return [(d, stored.get(d, c)) for d, c in last]
 
 
 def _recorded_options(
@@ -260,10 +262,10 @@ def load_day(
     vix_id = _index_id(conn, "INDIA VIX", day)
     lo, hi = _bounds(day)
     spot = _closes(conn, spot_id, lo, hi, now) if spot_id else {}
-    prior = _session_closes(conn, spot_id, day, _RV_SESSIONS) if spot_id else []
+    prior = _session_closes(conn, spot_id, day, _RV_SESSIONS, official=False) if spot_id else []
     prev = prior[0][0] if prior else None
     vix = _closes(conn, vix_id, lo, hi, now) if vix_id else {}
-    vix_prior = _session_closes(conn, vix_id, day, _VIX_SESSIONS) if vix_id else []
+    vix_prior = _session_closes(conn, vix_id, day, _VIX_SESSIONS, official=True) if vix_id else []
 
     rv = None
     if spot_id and prior:
@@ -294,6 +296,7 @@ def load_day(
     return DayInputs(
         day=day, minutes=sorted(spot), spot=spot,
         prev_spot_close=prior[0][1] if prior else None,
+        prev_close=official_closes(conn, spot_id, prev, prev).get(prev) if spot_id and prev else None,
         prev_session_close_at=_session_close_at(prev) if prev else None, vix=vix,
         vix_prior_closes=[c for _, c in reversed(vix_prior)], own_iv=own, rv=rv, r=r,
         max_stale_s=max_stale_s, expiries=sorted({e for _, _, e in rec.values()}),

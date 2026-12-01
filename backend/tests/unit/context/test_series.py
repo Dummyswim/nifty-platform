@@ -1,3 +1,4 @@
+import dataclasses
 import time as clock
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
@@ -360,6 +361,17 @@ def test_gap_counts_toward_day_move_not_room() -> None:
     assert (
         exp is not None and x["room_left_pts"] == pytest.approx(exp - 10.0) and x["late"] is False
     )
+
+
+def test_official_close_moves_the_gap_not_the_iv_baseline() -> None:
+    day = make_day(spot=lambda i: PREV_SPOT + 300)
+    official = dataclasses.replace(day, prev_close=PREV_SPOT + 100)
+    _, base, _ = build_series(day, P)
+    _, s, _ = build_series(official, P)
+    assert s[-1]["gap_pts"] == 190.0 and s[-1]["day_move_pts"] == 200.0
+    # the IV baseline stays on the last 1m bar (timed like the option closes): same writing score
+    assert [x["w_day"] for x in s] == [x["w_day"] for x in base]
+    assert [x["ce"]["iv"] for x in s] == [x["ce"]["iv"] for x in base]
 
 
 def test_no_open_no_room() -> None:

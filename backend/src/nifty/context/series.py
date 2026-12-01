@@ -38,7 +38,7 @@ class DayInputs:
     day: date
     minutes: list[datetime]  # session 1m bar starts (UTC), closed only
     spot: dict[datetime, float]
-    prev_spot_close: float | None
+    prev_spot_close: float | None  # last 1m bar: the IV baseline, timed like the option closes
     prev_session_close_at: datetime | None  # 15:30 IST of the previous session (UTC)
     vix: dict[datetime, float]
     vix_prior_closes: list[float]
@@ -50,6 +50,7 @@ class DayInputs:
     options: list[OptSeries]
     window_steps: int  # recorded strike window, steps either side of ATM
     spot_open: float | None = None  # open of the session's first spot 1m bar
+    prev_close: float | None = None  # official previous close (gap, day move, expected move)
 
 
 class Side(TypedDict):
@@ -409,7 +410,7 @@ def build_series(inp: DayInputs, p: ContextParams) -> tuple[date | None, list[St
         if expiry is not None and spot_m is not None and vix_m is not None:
             fair = vol.fair_straddle_prem(spot_m, vix_m, years_to_expiry(expiry, m + _BAR))
         vix_open = vix_tr.first(m)
-        prev = inp.prev_spot_close
+        prev = inp.prev_close if inp.prev_close is not None else inp.prev_spot_close
         exp_move = None
         if prev is not None and vix_open is not None:
             exp_move = vol.expected_move_pts(prev, vix_open)
