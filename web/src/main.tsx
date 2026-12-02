@@ -3,6 +3,7 @@ import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "./api/client";
 import { IstClock } from "./clock";
+import { unlockAudio } from "./context/chime";
 import { NotificationBell } from "./context/NotificationBell";
 import { Login } from "./pages/Login";
 import { Settings } from "./pages/Settings";
@@ -58,6 +59,8 @@ function App() {
   const logout = () => void api("/auth/logout", { method: "POST", body: {} }).finally(() => { qc.clear(); window.location.reload(); });
   return <Shell onLogout={logout} />;
 }
+
+unlockAudio();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
