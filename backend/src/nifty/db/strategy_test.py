@@ -38,7 +38,11 @@ def _twin(
     return sim(s, rule, "random")
 
 
-def run(conn: Connection, symbol: str, tf: str, cost: float, seed: int = 7) -> dict[str, Any]:
+def run(
+    conn: Connection, symbol: str, tf: str, cost: float, seed: int = 7,
+    nvs_params: dict[str, Any] | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    """`nvs_params` override NVS settings on top of the underlying's (e.g. {"use_rsi": false})."""
     load_builtin_engines()
     cal = Calendar.load()
     ins = find_instrument(conn, symbol)
@@ -47,7 +51,12 @@ def run(conn: Connection, symbol: str, tf: str, cost: float, seed: int = 7) -> d
     ok, _ = validate_bars(read_bars(conn, ins.instrument_id, "1m", None, None), cal)
     ov = of_instrument(ins).engine_overrides
     nvs = run_batch(
-        "pine.nvs_scalper", ov.get("pine.nvs_scalper", {}), ok, tf, instrument=ins, calendar=cal
+        "pine.nvs_scalper",
+        {**ov.get("pine.nvs_scalper", {}), **(nvs_params or {})},
+        ok,
+        tf,
+        instrument=ins,
+        calendar=cal,
     )
     balu = run_batch(
         "pine.balu_zone", ov.get("pine.balu_zone", {}), ok, tf, instrument=ins, calendar=cal
@@ -108,6 +117,7 @@ def run(conn: Connection, symbol: str, tf: str, cost: float, seed: int = 7) -> d
     days = sorted(set(sess))
     return {
         "symbol": ins.tradingsymbol,
+        "nvs_params": nvs_params or {},
         "instrument_id": iid,
         "timeframe": tf,
         "cost_pts": cost,

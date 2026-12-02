@@ -484,7 +484,11 @@ def _strategy_test(a: argparse.Namespace) -> int:
     from nifty.db.session import get_engine
 
     with get_engine().connect() as c:
-        runs = [strategy_test.run(c, a.symbol, tf, a.cost_pts) for tf in a.timeframes.split(",")]
+        nvs = json.loads(a.nvs_params) if a.nvs_params else None
+        runs = [
+            strategy_test.run(c, a.symbol, tf, a.cost_pts, nvs_params=nvs)
+            for tf in a.timeframes.split(",")
+        ]
     md = render_markdown(runs)
     if a.out:
         Path(a.out).write_text(md + "\n")
@@ -567,6 +571,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--timeframes", default="3m,5m,15m")
     p.add_argument("--cost-pts", type=float, default=3.0, help="round-trip cost per trade, points")
     p.add_argument("--out", help="write the Markdown report here (default: print it)")
+    p.add_argument("--nvs-params", help="NVS settings as JSON, e.g. '{\"use_rsi\": false}'")
     args = ap.parse_args(argv)
     if args.cmd == "hash-password":
         pw = getpass.getpass("Password: ")

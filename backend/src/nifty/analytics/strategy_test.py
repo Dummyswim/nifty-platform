@@ -330,7 +330,8 @@ def render_markdown(runs: Sequence[dict[str, Any]]) -> str:
         f"# Strategy test: {head['symbol']} ({', '.join(r['timeframe'] for r in runs)})",
         "",
         f"Data: {head['sessions']} sessions with stored 1m bars, {head['first']} to "
-        f"{head['last']}. Index points, one unit, round-trip cost {head['cost_pts']:g} points per "
+        f"{head['last']}. NVS settings changed: {head.get('nvs_params') or 'none'}. "
+        f"Index points, one unit, round-trip cost {head['cost_pts']:g} points per "
         "trade (an assumption for option spread + charges, not measured). Entry at the next bar's "
         "open after a closed-bar signal; no position is held overnight.",
         "",
