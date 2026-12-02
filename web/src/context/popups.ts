@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { chime } from "./chime";
 import { type Note, useNotes } from "./notifications";
 
 /** One app-wide pop-up stack (top right): newest first, at most MAX, each closes after LIFE_MS. */
@@ -26,6 +27,7 @@ export const usePopups = create<Popups>((set) => ({
 export function raise(ps: (Popup & { t: number; replay: boolean })[]): void {
   if (!ps.length) return;
   const { close } = usePopups.getState();
+  if (ps.some((p) => !timers.has(p.id))) chime(); // something new is about to show
   for (const p of ps) {
     useNotes.getState().add({ id: p.id, rule: p.rule, level: p.level, title: p.title, body: p.body, t: p.t, replay: p.replay });
     if (timers.has(p.id)) continue; // already on screen
