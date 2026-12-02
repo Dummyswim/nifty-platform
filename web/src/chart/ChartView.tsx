@@ -51,6 +51,8 @@ export interface ChartViewProps {
   focus?: { from: number; to: number; nonce: number } | null;
   /** called with the loaded bar start times (ascending) whenever they change */
   onTimes?: (times: number[]) => void;
+  /** every bar the chart holds (the zone watch reads closes, highs and lows) */
+  onBars?: (b: { t: number[]; o: number[]; h: number[]; l: number[]; c: number[] }) => void;
   /** last visible bar's price and change vs the previous session close (toolbar price tag) */
   onQuote?: (q: Quote | null) => void;
   /** live bars from the WebSocket (replace-by-time); provisional candles are drawn hollow */
@@ -77,7 +79,7 @@ const FUTURE_BARS = 30;
 
 export function ChartView({
   symbol, tf, tool, drawings, onCreate, onUpdate, onDelete, onToolDone,
-  plots = [], overlays = [], overlayColors, cursor = null, focus = null, onTimes, onQuote, liveBars = null,
+  plots = [], overlays = [], overlayColors, cursor = null, focus = null, onTimes, onBars, onQuote, liveBars = null,
   syncIndex, keysEnabled = true, title,
 }: ChartViewProps) {
   const box = useRef<HTMLDivElement>(null);
@@ -90,6 +92,8 @@ export function ChartView({
   const plotSeries = useRef(new Map<string, ISeriesApi<"Line" | "Area" | "Histogram">>());
   const onTimesRef = useRef(onTimes);
   onTimesRef.current = onTimes;
+  const onBarsRef = useRef(onBars);
+  onBarsRef.current = onBars;
   const onQuoteRef = useRef(onQuote);
   onQuoteRef.current = onQuote;
   const syncRef = useRef(syncIndex);
@@ -180,6 +184,7 @@ export function ChartView({
     const apply = (c: Cols) => {
       cols.current = c;
       onTimesRef.current?.(c.t);
+      onBarsRef.current?.(c);
       const n = visibleCount(c.t, tf, cursorRef.current);
       series.setData(candles(c).slice(0, n));
       onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n), closes.current));
@@ -270,6 +275,7 @@ export function ChartView({
       });
     }
     onTimesRef.current?.(merged.t);
+    onBarsRef.current?.(merged);
     onQuoteRef.current?.(lastQuote(merged.t, merged.c, closes.current));
     setNBars(merged.t.length);
     const i = merged.t.length - 1;
