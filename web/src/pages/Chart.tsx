@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { InstrumentOut } from "../api/schemas";
 import { ChartPane } from "../chart/ChartPane";
-import { ContextAlerts } from "../context/ContextAlerts";
+import { ContextAlerts, PopupStack } from "../context/ContextAlerts";
 import type { Tool } from "../chart/ChartView";
 import { TF_LABEL, type Tf } from "../chart/geometry";
 import { type ChartLayout, type LayoutN, type PaneState, type Sizes, fromPrefs, pickPatch, setLayoutN, toPrefs, updatePane } from "../chart/layout";
@@ -196,6 +196,7 @@ export function Chart() {
       </div>
       <ReplayBar times={times} tf={tf} />
       <ContextAlerts live={live} nifty={nifty} />
+      <PopupStack />
       {picking && (
         <OptionPicker
           underlying={underlyingOf(pane, underlyings, instruments.data?.find((i) => i.tradingsymbol === symbol || i.instrument_id === symbol)).name}

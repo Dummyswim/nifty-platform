@@ -9,6 +9,8 @@ import { useMarketContext } from "../context/useMarketContext";
 import { EnginePanel } from "../indicators/EnginePanel";
 import { IndicatorPanel } from "../indicators/IndicatorPanel";
 import { useIndicators } from "../indicators/useIndicators";
+import { useZoneAlerts } from "../indicators/useZoneAlerts";
+import type { Bars } from "../indicators/zoneWatch";
 import { canWriteIndicators, underlyingOf, useUnderlyings, useUnderlyingsState } from "../underlyings";
 import { banner } from "../live/messages";
 import { useLiveStream } from "../live/useLiveStream";
@@ -79,6 +81,12 @@ export function ChartPane(p: ChartPaneProps) {
   const lastQuoteRef = useRef<Quote | null>(null);
   const reportQuote = (q: Quote | null) => { lastQuoteRef.current = q; onQuote?.(q); };
   useEffect(() => { if (p.active) onQuote?.(lastQuoteRef.current); }, [p.active, onQuote]);
+  // "get ready" pop-ups on Balu Zone taps: the active index pane on 3m and up (1m taps are too frequent), Live or
+  // replay while playing
+  const playing = useReplay((r) => r.playing);
+  const [bars, setBars] = useState<Bars | null>(null);
+  const baluOn = !!ind.plotsById["pine.balu_zone"];
+  useZoneAlerts({ on: p.active && p.pane.kind === "index" && tf !== "1m" && baluOn && (p.live || playing), bars, plots: ind.plotsById["pine.balu_zone"], tf, symbol, live: p.live, cursor });
   const note = nBars < 0 ? null : paneNote(p.pane.kind, nBars);
   const bn = banner(sub.state, sub.socket);
 
@@ -115,6 +123,7 @@ export function ChartPane(p: ChartPaneProps) {
         cursor={cursor}
         focus={myFocus}
         onTimes={reportTimes}
+        onBars={setBars}
         onQuote={reportQuote}
         title={p.pane.label}
         liveBars={p.live ? sub.bars : null}

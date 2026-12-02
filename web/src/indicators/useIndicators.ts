@@ -111,12 +111,14 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
   const layers: PlotLayer[] = [];
   const overlays: El[] = [];
   const panels: { engine: EngineOut; panel: PlotsOut["panel"]; times: number[] }[] = [];
+  const plotsById: Record<string, PlotsOut> = {};
   active.forEach((e, i) => {
     const r = runs[i]!;
     status[e.id] = r.isError ? { state: "failed", error: (r.error as Error).message } : r.data ? { state: "ready", runId: r.data } : { state: "running" };
     const plots = outs[i * 3]?.data as PlotsOut | undefined;
     const ov = outs[i * 3 + 2]?.data as OverlaysOut | undefined;
     if (plots) {
+      plotsById[e.id] = plots;
       layers.push(...plotLayers(e, plots, TF_SEC[(engineTf(e, chartTf)) as Tf] ?? 300, state[e.id]!.ui).filter((l) => plotVisible(e.id, l.name, state[e.id]!.ui, state[e.id]!.params)));
       const ui = state[e.id]!.ui;
       // Balu: "Show Panel", NVS: "Show Table" (both default on); the card is hidden when switched off
@@ -137,5 +139,5 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
   }, [active, state]);
 
   const enabledIds = active.map((e) => e.id);
-  return { engines: engines.data ?? [], state, update, status, layers, overlays, panels, colors, enabledIds };
+  return { engines: engines.data ?? [], state, update, status, layers, overlays, panels, colors, enabledIds, plotsById };
 }
