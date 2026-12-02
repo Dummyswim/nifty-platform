@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { setSoundOn, soundOn } from "./chime";
 import { sortedNotes, useNotes } from "./notifications";
 
 const IST_DAY = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short" });
@@ -7,6 +8,7 @@ const IST_DAY = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day
 export function NotificationBell() {
   const { items, unseen, remove, clear, markSeen } = useNotes();
   const [open, setOpen] = useState(false);
+  const [sound, setSound] = useState(soundOn);
   const toggle = () => { setOpen(!open); markSeen(); };
   return (
     <>
@@ -18,6 +20,8 @@ export function NotificationBell() {
           <header>
             <strong>Notifications</strong>
             <span>
+              <button className="ghost" data-testid="notif-sound" aria-pressed={sound} title={sound ? "Sound on: click to mute" : "Muted: click for a chime on new notifications"}
+                onClick={() => { setSoundOn(!sound); setSound(!sound); }}>{sound ? "🔊" : "🔇"}</button>
               <button className="ghost" data-testid="notif-clear-all" disabled={!items.length} onClick={clear}>Clear all</button>
               <button className="ghost" aria-label="Close notifications" onClick={() => setOpen(false)}>✕</button>
             </span>
