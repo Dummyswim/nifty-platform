@@ -10,7 +10,9 @@ import { EnginePanel } from "../indicators/EnginePanel";
 import { IndicatorPanel } from "../indicators/IndicatorPanel";
 import { useIndicators } from "../indicators/useIndicators";
 import { useZoneAlerts } from "../indicators/useZoneAlerts";
-import type { Bars } from "../indicators/zoneWatch";
+import type { OHLC } from "../indicators/openingRange";
+import { OR_TFS, useOpeningRange } from "../indicators/useOpeningRange";
+import { OpeningRangeToggle } from "../indicators/OpeningRangeToggle";
 import { canWriteIndicators, underlyingOf, useUnderlyings, useUnderlyingsState } from "../underlyings";
 import { banner } from "../live/messages";
 import { useLiveStream } from "../live/useLiveStream";
@@ -66,7 +68,6 @@ export function ChartPane(p: ChartPaneProps) {
   const ind = useIndicators(symbol, tf, p.live && iid && !isOption ? { source: `live:${iid}`, version: ver } : null, isOption ? finalized : 0, underlyingOf(p.pane, underlyings, inst), writable);
   const [nBars, setNBars] = useState(-1);
   const myFocus = focus && focus.pane === p.index ? focus : null;
-  const overlays = useMemo(() => [...ind.overlays, ...(myFocus?.extra ?? [])], [ind.overlays, myFocus]);
   const sub = useLiveStream({ instrument: symbol, timeframe: tf, engines: ind.enabledIds, enabled: p.live });
   useEffect(() => setVer(sub.version), [sub.version]);
   useEffect(() => {
@@ -84,9 +85,13 @@ export function ChartPane(p: ChartPaneProps) {
   // "get ready" pop-ups on Balu Zone taps: the active index pane on 3m and up (1m taps are too frequent), Live or
   // replay while playing
   const playing = useReplay((r) => r.playing);
-  const [bars, setBars] = useState<Bars | null>(null);
+  const [bars, setBars] = useState<OHLC | null>(null);
   const baluOn = !!ind.plotsById["pine.balu_zone"];
   useZoneAlerts({ on: p.active && p.pane.kind === "index" && tf !== "1m" && baluOn && (p.live || playing), bars, plots: ind.plotsById["pine.balu_zone"], tf, symbol, live: p.live, cursor });
+  // opening-range lines (index panes, 1m-15m) and 15m breakout pop-ups on the active pane
+  const orOn = p.pane.kind === "index" && OR_TFS.includes(tf) && prefs.data?.["chart.show_or"] !== false;
+  const orEls = useOpeningRange({ on: orOn, alerts: p.active && (p.live || playing), bars, tf, symbol, live: p.live, cursor });
+  const overlays = useMemo(() => [...ind.overlays, ...orEls, ...(myFocus?.extra ?? [])], [ind.overlays, orEls, myFocus]);
   const note = nBars < 0 ? null : paneNote(p.pane.kind, nBars);
   const bn = banner(sub.state, sub.socket);
 
@@ -152,6 +157,7 @@ export function ChartPane(p: ChartPaneProps) {
       {p.active && p.sidebarSlot && createPortal(
         <div className="side">
           {niftyIndex && <><ContextToggle writing="iv" /><ContextToggle writing="oi" /></>}
+          {p.pane.kind === "index" && <OpeningRangeToggle />}
           <IndicatorPanel engines={ind.engines} state={ind.state} status={ind.status} update={ind.update} writable={writable} failed={uState.failed} />
         </div>,
         p.sidebarSlot,

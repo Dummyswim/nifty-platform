@@ -3,7 +3,7 @@ import { create } from "zustand";
 /** One pop-up that was shown, kept for the notification drawer. */
 export interface Note {
   id: string;
-  rule: "iv" | "oi" | "zone";
+  rule: "iv" | "oi" | "zone" | "orb";
   level: string;
   title: string;
   body: string;

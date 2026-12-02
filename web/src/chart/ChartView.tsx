@@ -52,7 +52,7 @@ export interface ChartViewProps {
   /** called with the loaded bar start times (ascending) whenever they change */
   onTimes?: (times: number[]) => void;
   /** every bar the chart holds (the zone watch reads closes, highs and lows) */
-  onBars?: (b: { t: number[]; h: number[]; l: number[]; c: number[] }) => void;
+  onBars?: (b: { t: number[]; o: number[]; h: number[]; l: number[]; c: number[] }) => void;
   /** last visible bar's price and change vs the previous session close (toolbar price tag) */
   onQuote?: (q: Quote | null) => void;
   /** live bars from the WebSocket (replace-by-time); provisional candles are drawn hollow */
