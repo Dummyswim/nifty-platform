@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { ContextOut } from "../api/schemas";
 import { useReplay } from "../replay/store";
 import { alertText, ruleLevel, step, type Level, type Track } from "./alerts";
+import { chime } from "./chime";
 import { useNotes } from "./notifications";
 import { contextDate, pickState } from "./pick";
 import { useMarketContext, type ContextWriting } from "./useMarketContext";
@@ -70,6 +71,7 @@ export function ContextAlerts({ live, nifty }: { live: boolean; nifty: boolean }
       }
     }
     if (!fresh.length) return;
+    chime();
     for (const a of fresh) timers.current.set(a.id, setTimeout(() => close(a.id), LIFE_MS));
     setAlerts((prev) => [...fresh, ...prev].slice(0, MAX));
   }, [states.iv, states.oi]); // eslint-disable-line react-hooks/exhaustive-deps -- only when a shown state changes
