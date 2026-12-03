@@ -44,7 +44,7 @@ export function useLiveStream(opts: { instrument: string; timeframe: string; eng
           if ("bars" in m && m.bars) {
             cursor = Math.max(cursor ?? 0, ...m.bars.t);
             setSt((s) => ({ ...s, bars: { seq: ++seq, data: m.bars, provisional: false } }));
-          } else if ("bar" in m && opts.timeframe === "1m") {
+          } else if ("bar" in m) {  // forming candle (the server merges the open minute into 3m/5m/...)
             setSt((s) => ({ ...s, bars: { seq: ++seq, data: oneBar(m.bar), provisional: true } }));
           }
         } else if (m.type === "event" || m.type === "panel") {

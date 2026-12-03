@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -24,6 +25,7 @@ from nifty.db.live import read_status, status_summary
 from nifty.db.session import get_engine
 from nifty.engines.base import get_engine as get_engine_spec
 from nifty.engines.live import live_tf
+from nifty.engines.pinekit.session import bucket_start
 from nifty.security import read_session
 from nifty.timeutil import Calendar
 
@@ -78,6 +80,8 @@ class Session:
         self.last_status: str | None = None
         self.last_status_at = 0.0
         self.cal = Calendar.load()
+        # newest bucket read from the DB: (t, o, h, l, c, v, final); the forming minute merges in
+        self.last_bucket: tuple[int, float, float, float, float, float, bool] | None = None
 
     # ---- sync DB work (run in a thread) ------------------------------------------------------
     def read(self, snapshot: bool) -> list[dict[str, Any]]:
@@ -86,6 +90,9 @@ class Session:
             limit = 400 if snapshot and self.cursor is None else 12
             page = chart.bars_page(c, self.iid, self.tf, None, None, limit, None, self.cal)
             flags = [self._final(c, t) for t in page.t]
+            if page.t:
+                self.last_bucket = (page.t[-1], page.o[-1], page.h[-1], page.l[-1], page.c[-1],
+                                    page.v[-1], flags[-1])  # fmt: skip
             bars: dict[str, list[Any]] = {k: [] for k in ("t", "o", "h", "l", "c", "v", "final")}
             for i, t in enumerate(page.t):
                 if self.cursor is not None and t < self.cursor:
@@ -115,11 +122,26 @@ class Session:
                 out.append({"type": "status", **st})
         return out
 
+    def forming(self, m: dict[str, Any]) -> dict[str, Any] | None:
+        """The chart-timeframe candle with the forming 1m bar `m` merged into its bucket, so 3m/5m
+        candles move with every tick instead of once a minute. None if `m` is older."""
+        if self.tf == "1m":
+            return m
+        t = int(bucket_start(self.tf, datetime.fromtimestamp(m["t"], UTC), self.cal).timestamp())
+        last = self.last_bucket
+        if last is not None and last[0] == t and not last[6]:
+            o, h, lo, v = last[1], max(last[2], m["h"]), min(last[3], m["l"]), last[5] + m["v"]
+        elif last is None or t > last[0]:
+            o, h, lo, v = m["o"], m["h"], m["l"], m["v"]  # first minute of a new bucket
+        else:
+            return None
+        return {"t": t, "o": o, "h": h, "l": lo, "c": m["c"], "v": v, "final": False}
+
     def _final(self, c: Any, t: int) -> bool:
         """A bucket is final once the 1m data reaches its end (or the session close)."""
         if self.tf == "1m":
             return True
-        from datetime import UTC, datetime, timedelta
+        from datetime import timedelta
 
         from nifty.contracts import TF_MINUTES
 
@@ -246,11 +268,9 @@ async def stream(ws: WebSocket) -> None:
                     except ValueError:
                         body = {}
                     if body.get("type") == "provisional":
-                        if tf != "1m":  # the forming minute is not a candle of a higher timeframe
-                            continue
-                        out.put(
-                            {"type": "bar", "provisional": True, "bar": body["bar"]}, droppable=True
-                        )
+                        fb = sess.forming(body["bar"])
+                        if fb is not None:
+                            out.put({"type": "bar", "provisional": True, "bar": fb}, droppable=True)
                         continue
             else:
                 await asyncio.sleep(POLL_S)
