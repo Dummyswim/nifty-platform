@@ -39,11 +39,33 @@ nav { display: flex; gap: 6px; flex: 1; }
 .legend b { font-weight: 600; }
 .chart-error { position: absolute; top: 40px; left: 12px; z-index: 5; color: #ff8a8a; background: #121724ee; padding: 2px 8px; border-radius: 6px; } /* above the context box */
 .panel { padding: 16px 24px; max-width: 760px; } .panel pre { background: var(--panel); padding: 12px; border-radius: 8px; overflow: auto; }
-.login { display: grid; place-items: center; height: 100%; background: radial-gradient(1200px 600px at 50% -10%, #17223d 0%, var(--bg) 60%); }
-.card { width: min(360px, 92vw); display: flex; flex-direction: column; gap: 12px; padding: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 20px 60px #0008; }
-.card h1 { margin: 0; font-size: 22px; } .card p { margin: 0; } .card label { display: grid; gap: 6px; color: var(--muted); }
-.card button { background: var(--accent); border-color: var(--accent); color: #fff; padding: 9px; }
-.logo { font-size: 28px; color: var(--accent); } .error { color: #ff8a8a; }
+/* login: the India-time trading-day clock is the one bold element; the form stays quiet */
+.login { min-height: 100%; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr); align-items: center; gap: 0 clamp(32px, 6vw, 96px); padding: clamp(24px, 6vw, 80px); background: var(--bg); }
+.login-clock { max-width: 620px; justify-self: end; width: 100%; }
+.login-date { margin: 0; color: var(--muted); font-size: 15px; }
+.login-time { font-size: clamp(72px, 13vw, 168px); font-weight: 200; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 8px 0 32px; color: var(--text); }
+.session-bar { position: relative; height: 10px; border-radius: 5px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.session-fill { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: rgba(76,141,255,.35); }
+.session-bar.after .session-fill { background: rgba(138,147,166,.25); }
+.session-now { position: absolute; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: var(--accent); border-radius: 1px; }
+.session-mark { position: absolute; top: 18px; transform: translateX(-50%); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.session-mark::before { content: ""; position: absolute; left: 50%; top: -14px; width: 1px; height: 6px; background: var(--line); }
+.session-ends { display: flex; justify-content: space-between; margin-top: 36px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.login-status { margin: 20px 0 0; font-size: 16px; color: var(--text); }
+.login-form { display: flex; flex-direction: column; gap: 14px; max-width: 320px; padding-left: clamp(32px, 6vw, 96px); border-left: 1px solid var(--line); min-height: 280px; justify-content: center; }
+.login-form h1 { margin: 0; font-size: 20px; font-weight: 600; }
+.login-form .muted { margin: 0 0 10px; line-height: 1.5; }
+.login-form label { display: grid; gap: 6px; color: var(--muted); }
+.login-form input { padding: 9px 10px; font-size: 15px; }
+.login-form input:focus-visible, .login-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.login-form button { background: var(--accent); border-color: var(--accent); color: #fff; padding: 10px; font-weight: 600; }
+.login-form button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 760px) {
+  .login { grid-template-columns: 1fr; align-content: start; gap: 40px; padding: 32px 16px; }
+  .login-clock { justify-self: stretch; }
+  .login-form { max-width: none; padding: 32px 0 0; border-left: 0; border-top: 1px solid var(--line); min-height: 0; }
+}
+.error { color: #ff8a8a; } .login-form .error { margin: 0; }
 .chart-page { position: relative; }
 .replay-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 12px; background: var(--panel); border-top: 1px solid var(--line); }
 .replay-bar input[type="range"] { flex: 1; min-width: 120px; }
@@ -63,7 +85,7 @@ nav { display: flex; gap: 6px; flex: 1; }
 .rail-strip ~ .cards { left: 24px; }
 .panelcard { background: #121724e6; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 210px; font-size: 12px; }
 .panelcard h4 { margin: 0 0 4px; } .prow { display: flex; justify-content: space-between; gap: 12px; } .prow.buy b, .prow.bull b, .prow.demand b { color: #26a69a; } .prow.sell b, .prow.bear b, .prow.supply b { color: #ef5350; }
-.small { font-size: 12px; } .warn { color: #f5a623; } .error { color: #ff8a8a; } .row { display: flex; align-items: center; } .gap { gap: 8px; margin: 8px 0; } .spacer { flex: 1; }
+.small { font-size: 12px; } .warn { color: #f5a623; } .error { color: #ff8a8a; } .login-form .error { margin: 0; } .row { display: flex; align-items: center; } .gap { gap: 8px; margin: 8px 0; } .spacer { flex: 1; }
 .page { padding: 12px 20px; overflow: auto; flex: 1; }
 .newrun { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .newrun label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); } .newrun input[type=number] { width: 90px; }
