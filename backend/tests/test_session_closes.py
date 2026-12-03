@@ -137,3 +137,24 @@ def test_reconcile_a_past_day_replaces_frozen_bars(
         got = read_bars(c, SPOT_ID, "1m", *cal.session_bounds(date(2026, 11, 27)))
     assert [b.close for b in got] == [25605.0, 25607.2]
     assert all("reconciled" in b.quality_flags for b in got)
+
+
+def test_daily_closes_endpoint(api: tuple[TestClient, Engine]) -> None:
+    c, eng = api
+    today = Calendar.session_date(datetime.now(UTC))
+    with eng.begin() as conn:
+        upsert_instrument(
+            conn, Instrument(instrument_id=SPOT_ID, provider="kite", tradingsymbol="NIFTY 50")
+        )
+        upsert_closes(
+            conn,
+            SPOT_ID,
+            "kite",
+            [
+                (today - timedelta(days=2), 26_000.0),
+                (today - timedelta(days=1), 26_100.0),
+                (today - timedelta(days=300), 1.0),
+            ],
+        )
+    r = c.get("/api/v1/daily-closes", params={"symbol": SPOT_ID, "days": 30}).json()
+    assert r["closes"] == [26_000.0, 26_100.0] and r["dates"] == sorted(r["dates"])

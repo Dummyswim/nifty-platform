@@ -365,6 +365,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/daily-closes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daily Closes
+         * @description The instrument's stored official closes for the last `days` calendar days (empty if none).
+         */
+        get: operations["daily_closes_api_v1_daily_closes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prefs": {
         parameters: {
             query?: never;
@@ -940,6 +960,16 @@ export interface components {
             coverage: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * DailyOut
+         * @description Official session closes, oldest first (IST dates).
+         */
+        DailyOut: {
+            /** Dates */
+            dates: string[];
+            /** Closes */
+            closes: number[];
         };
         /** DrawingData */
         DrawingData: {
@@ -2412,6 +2442,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BarsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    daily_closes_api_v1_daily_closes_get: {
+        parameters: {
+            query: {
+                symbol: string;
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyOut"];
                 };
             };
             /** @description Validation Error */

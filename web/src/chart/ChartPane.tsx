@@ -9,6 +9,7 @@ import { useMarketContext } from "../context/useMarketContext";
 import { EnginePanel } from "../indicators/EnginePanel";
 import { IndicatorPanel } from "../indicators/IndicatorPanel";
 import { useIndicators } from "../indicators/useIndicators";
+import { useNvsTrendAlerts } from "../indicators/useNvsTrendAlerts";
 import { useZoneAlerts } from "../indicators/useZoneAlerts";
 import type { OHLC } from "../indicators/openingRange";
 import { OR_TFS, useOpeningRange } from "../indicators/useOpeningRange";
@@ -88,6 +89,11 @@ export function ChartPane(p: ChartPaneProps) {
   const [bars, setBars] = useState<OHLC | null>(null);
   const baluOn = !!ind.plotsById["pine.balu_zone"];
   useZoneAlerts({ on: p.active && p.pane.kind === "index" && tf !== "1m" && baluOn && (p.live || playing), bars, plots: ind.plotsById["pine.balu_zone"], tf, symbol, live: p.live, cursor });
+  // NVS 5m signals judged by the 50-day trend (as tested): the active 5m index pane with NVS on
+  useNvsTrendAlerts({
+    on: p.active && p.pane.kind === "index" && tf === "5m" && !!ind.plotsById["pine.nvs_scalper"] && (p.live || playing),
+    bars, events: ind.eventsById["pine.nvs_scalper"], plots: ind.plotsById["pine.nvs_scalper"], symbol, live: p.live, cursor,
+  });
   // opening-range lines (index panes, 1m-15m) and 15m breakout pop-ups on the active pane
   const orOn = p.pane.kind === "index" && OR_TFS.includes(tf) && prefs.data?.["chart.show_or"] !== false;
   const orEls = useOpeningRange({ on: orOn, alerts: p.active && (p.live || playing), bars, tf, symbol, live: p.live, cursor });

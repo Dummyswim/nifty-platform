@@ -45,6 +45,13 @@ class BarsOut(BaseModel):
     )
 
 
+class DailyOut(BaseModel):
+    """Official session closes, oldest first (IST dates)."""
+
+    dates: list[str]
+    closes: list[float]
+
+
 class Point(BaseModel):
     t: int  # UTC epoch seconds
     p: float
@@ -108,6 +115,17 @@ def bars(
             got = official_closes(c, iid, first - timedelta(days=10), last)
             closes = {d.isoformat(): v for d, v in got.items()}
     return BarsOut(**page.__dict__, closes=closes)
+
+
+@router.get("/daily-closes", response_model=DailyOut)
+def daily_closes(symbol: str, days: int = Query(120, ge=1, le=800)) -> DailyOut:
+    """The instrument's stored official closes for the last `days` calendar days (empty if none)."""
+    iid = _instrument_id(symbol)
+    today = Calendar.session_date(datetime.now(UTC))
+    with get_engine().connect() as c:
+        got = official_closes(c, iid, today - timedelta(days=days), today)
+    ds = sorted(got)
+    return DailyOut(dates=[d.isoformat() for d in ds], closes=[got[d] for d in ds])
 
 
 @router.get("/prefs")

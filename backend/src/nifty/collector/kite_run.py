@@ -35,7 +35,7 @@ log = logging.getLogger("nifty.collector")
 RECONCILE_AFTER = (15, 35)  # IST
 VIX_SYMBOL = "INDIA VIX"
 MORNING_FROM = (8, 0)  # IST: from then on, re-fetch the previous session once a day
-CLOSES_BACKFILL_DAYS = 60  # calendar days of official closes fetched at start
+CLOSES_BACKFILL_DAYS = 400  # calendar days of official closes fetched at start (50-day average)
 
 
 def vix_index(ins: list[Instrument]) -> Instrument | None:
