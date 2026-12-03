@@ -128,3 +128,24 @@ def test_held_index_bar_runs_after_the_wait_without_futures(db: Engine) -> None:
     p.release_held()
     with db.connect() as c:
         assert len(read_bars(c, IDX.instrument_id, "1m")) == 1
+
+
+def test_bars_closing_during_an_engine_rebuild_wait_then_run_in_order(db: Engine) -> None:
+    idx, fut = mins(D1, 15, IDX.instrument_id, absent=True), mins(D1, 15, NOV)
+    clk = Clock()
+    p = pipe(db, clk)
+    p._rebuilding = 1  # noqa: SLF001  (a rebuild is running in the worker thread)
+    for i, f in zip(idx, fut, strict=True):
+        p.process_bar(p.feeds[IDX.instrument_id], i)
+        p.process_bar(p.feeds[NOV], f)
+    with db.connect() as c:
+        assert read_bars(c, IDX.instrument_id, "1m") == []  # nothing ran yet
+    p._rebuilding = 0  # noqa: SLF001
+    p.finish()
+    with db.connect() as c:
+        bars = read_bars(c, IDX.instrument_id, "1m")
+        vol = fut_volume_1m(c, bars[0].bar_start_utc, None, CAL)
+    assert len(bars) == 15
+    kw = dict(instrument=IDX, calendar=CAL, source_id=f"live:{IDX.instrument_id}")
+    batch = run_batch("pine.nvs_scalper", {}, bars, "5m", proxy_volume_1m=vol, **kw)  # type: ignore[arg-type]
+    assert [v["vwap"] for _, v in plots(db)] == [q["vwap"] for _, q in batch.plots]  # type: ignore[index]

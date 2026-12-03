@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy import Engine, text
 
+from nifty.collector.bars import minute_floor
 from nifty.collector.packets import FrameResult
 from nifty.collector.reconcile import plan_reconcile
 from nifty.collector.service import Pipeline, Publisher
@@ -35,6 +36,8 @@ log = logging.getLogger("nifty.collector")
 RECONCILE_AFTER = (15, 35)  # IST
 VIX_SYMBOL = "INDIA VIX"
 MORNING_FROM = (8, 0)  # IST: from then on, re-fetch the previous session once a day
+# the minute a (re)connect happened in is re-fetched this long after it closes (Kite needs a moment)
+HEAL_AFTER_S = 60.0
 CLOSES_BACKFILL_DAYS = 400  # calendar days of official closes fetched at start (50-day average)
 
 
@@ -117,7 +120,9 @@ def plan_feeds(
 
 
 def backfill_gap(pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Calendar) -> int:
-    """Fill [last stored 1m bar + 1m, now) from Kite historical (1m only), rebuild engines."""
+    """Fill [last stored 1m bar + 1m, start of the current minute) from Kite historical (1m only).
+    The forming minute is left out: Kite returns it half-built, and it would be stored as final.
+    The caller rebuilds the engines once for all feeds."""
     now = utcnow()
     day = cal.session_date(now)
     if not cal.is_session_day(day):
@@ -126,15 +131,27 @@ def backfill_gap(pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Calen
     with pipe.db.connect() as c:
         have = read_bars(c, ins.instrument_id, "1m", lo, hi, last_n=1)
     start = have[-1].bar_start_utc + timedelta(minutes=1) if have else lo
-    end = min(now, hi)
+    end = min(minute_floor(now), hi)
     if start >= end:
         return 0
     bars = list(KiteProvider(client).historical(ins, "1m", start, end))
     ok, _ = validate_bars(bars, cal)
     with pipe.db.begin() as c:
         upsert_bars(c, ok)
-    pipe.rebuild_for(ins.instrument_id)
     return len(ok)
+
+
+def reconcile_range(
+    pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Calendar, lo: datetime, hi: datetime
+) -> int:  # fmt: skip
+    """Store Kite's 1m bars in [lo, hi) where they differ from (or are missing in) the DB."""
+    fetched = list(KiteProvider(client).historical(ins, "1m", lo, hi))
+    ok, _ = validate_bars(fetched, cal)
+    with pipe.db.begin() as c:
+        changes = plan_reconcile(read_bars(c, ins.instrument_id, "1m", lo, hi), ok)
+        if changes:
+            upsert_bars(c, changes)
+    return len(changes)
 
 
 def reconcile_day(
@@ -143,17 +160,10 @@ def reconcile_day(
     """Re-fetch one session's 1m bars (default today) and store what Kite has corrected or the
     collector missed. A past day's changes rebuild the engines, whose state it feeds."""
     day = day or cal.session_date(utcnow())
-    lo, hi = cal.session_bounds(day)
-    fetched = list(KiteProvider(client).historical(ins, "1m", lo, hi))
-    ok, _ = validate_bars(fetched, cal)
-    with pipe.db.begin() as c:
-        stored = read_bars(c, ins.instrument_id, "1m", lo, hi)
-        changes = plan_reconcile(stored, ok)
-        if changes:
-            upsert_bars(c, changes)
-    if changes and day < cal.session_date(utcnow()):
+    n = reconcile_range(pipe, client, ins, cal, *cal.session_bounds(day))
+    if n and day < cal.session_date(utcnow()):
         pipe.rebuild_for(ins.instrument_id)
-    return len(changes)
+    return n
 
 
 def previous_session(cal: Calendar, day: date) -> date:
@@ -276,15 +286,47 @@ async def run(settings: Settings | None = None) -> int:
         if state == "auth_expired":
             pipe.state["auth_expired"] = True
             stop.set()
-        if state == "connected":
-            # (re)connect: fill the gap from historical 1m, rebuild engines
+        if state == "connected" and not catch_up_task:  # one catch-up at a time
+            # in the background: awaiting it here kept the socket unread for the whole backfill and
+            # rebuild, Kite dropped the connection, and every reconnect started it again
+            catch_up_task.add(asyncio.get_running_loop().create_task(catch_up(utcnow())))
+        pipe.write_status()
+
+    catch_up_task: set[asyncio.Task[None]] = set()
+
+    async def catch_up(connected_at: datetime) -> None:
+        """(Re)connect: fill the gap from historical 1m and rebuild the engines once; then re-fetch
+        the minute the connection opened in (its live bar only has the ticks after the connect)."""
+        try:
+            filled = 0
             for i in history_feeds:
                 try:
                     n = await asyncio.to_thread(backfill_gap, pipe, client, i, cal)
                     log.info("backfilled %d bars for %s", n, i.instrument_id)
+                    filled += n
                 except ProviderError as e:
                     log.warning("backfill failed: %s", e)
-        pipe.write_status()
+            if filled:
+                await asyncio.to_thread(pipe.rebuild_engines)
+            m = minute_floor(connected_at)
+            wait = (m + timedelta(minutes=1) - utcnow()).total_seconds() + HEAL_AFTER_S
+            await asyncio.sleep(max(wait, 0.0))
+            healed = 0
+            for i in history_feeds:
+                try:
+                    lo = max(m, cal.session_bounds(cal.session_date(m))[0])
+                    hi = m + timedelta(minutes=1)
+                    if lo < hi:
+                        healed += await asyncio.to_thread(
+                            reconcile_range, pipe, client, i, cal, lo, hi
+                        )
+                except ProviderError as e:
+                    log.warning("re-fetch of the connect minute failed: %s", e)
+            if healed:
+                log.info("connect minute %s re-fetched: %d bars corrected", m, healed)
+                await asyncio.to_thread(pipe.rebuild_engines)
+        finally:
+            catch_up_task.clear()
 
     stream = KiteStream(s.kite_api_key, token, list(tokens), on_frame, on_status)
     reconciled_day = None

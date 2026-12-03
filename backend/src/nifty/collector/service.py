@@ -7,6 +7,7 @@ bars, so a Redis outage degrades latency, never correctness."""
 
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -105,6 +106,11 @@ class Pipeline:
         self.fut_id: str | None = None
         self._fut_last: datetime | None = None
         self._held: list[tuple[Feed, Bar, float]] = []
+        # an engine rebuild runs in a worker thread: bars that close meanwhile wait in the backlog
+        # (the socket keeps being read), then go through process_bar in order
+        self._lock = threading.RLock()
+        self._rebuilding = 0
+        self._backlog: list[tuple[Feed, Bar]] = []
 
     def use_fut_volume(self, ins: Instrument) -> None:
         """Index bars wait (up to FUT_HOLD_S) for this future's bar of the same minute."""
@@ -138,11 +144,25 @@ class Pipeline:
             ):
                 self.rebuild_runs(feed)
 
+    def rebuild_engines(self) -> None:
+        """Rebuild every feed that runs engines (after a backfill or a corrected minute)."""
+        for feed in list(self.feeds.values()):
+            self.rebuild_runs(feed)
+
     def rebuild_runs(self, feed: Feed) -> None:
         """Restart/resync (D14): fresh runners replay the stored 1m bars of the last sessions and
         replace the run's stored outputs (the window slides, so they would not merge cleanly)."""
         if not feed.runs:
             return
+        with self._lock:
+            self._rebuilding += 1
+        try:
+            self._rebuild(feed)
+        finally:
+            with self._lock:
+                self._rebuilding -= 1
+
+    def _rebuild(self, feed: Feed) -> None:
         with self.db.begin() as c:
             last = c.execute(
                 text(
@@ -195,6 +215,8 @@ class Pipeline:
         recv = received or utcnow()
         self.watchdog.beat(now)
         self.n_ticks += 1
+        if self._backlog and not self._rebuilding:
+            self._drain_backlog()
         if self._held:
             self.release_held()
         feed = self.feeds[instrument_id]
@@ -220,6 +242,19 @@ class Pipeline:
             self.flush_ticks()
 
     def process_bar(self, feed: Feed, bar: Bar) -> None:
+        with self._lock:
+            if self._rebuilding or self._backlog:
+                self._backlog.append((feed, bar))
+                return
+            self._route_bar(feed, bar)
+
+    def _drain_backlog(self) -> None:
+        with self._lock:
+            todo, self._backlog = self._backlog, []
+            for feed, bar in todo:
+                self._route_bar(feed, bar)
+
+    def _route_bar(self, feed: Feed, bar: Bar) -> None:
         iid = feed.instrument.instrument_id
         if iid == self.fut_id:
             self.fut_vol[bar.bar_start_utc] = bar.volume
@@ -241,6 +276,10 @@ class Pipeline:
 
     def release_held(self, force: bool = False) -> None:
         """Run held index bars whose futures minute has arrived or that waited FUT_HOLD_S."""
+        with self._lock:
+            self._release_held(force)
+
+    def _release_held(self, force: bool) -> None:
         now, keep = self.clock(), []
         for feed, bar, t in self._held:
             fut_in = self._fut_last is not None and bar.bar_start_utc <= self._fut_last
@@ -292,5 +331,6 @@ class Pipeline:
             b = feed.builder.flush()
             if b is not None:
                 self.process_bar(feed, b)
+        self._drain_backlog()
         self.release_held(force=True)
         self.flush_ticks()

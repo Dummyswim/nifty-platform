@@ -142,6 +142,34 @@ def test_reconcile_a_past_day_replaces_frozen_bars(
     assert all("reconciled" in b.quality_flags for b in got)
 
 
+def test_backfill_leaves_out_the_forming_minute(
+    api: tuple[TestClient, Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reconnect at 10:00:41 fetches up to 10:00:00: Kite's half-built 10:00 candle would be
+    stored as final, and the live bar of the same minute would then overwrite it."""
+    _, eng = api
+    ins = Instrument(instrument_id=SPOT_ID, provider="kite", tradingsymbol="NIFTY 50",
+                     instrument_type="INDEX", provider_token=256265)  # fmt: skip
+    with eng.begin() as c:
+        upsert_instrument(c, ins)
+    day = date(2026, 11, 27)
+    now = datetime.combine(day, time(10, 0, 41), IST).astimezone(UTC)
+    monkeypatch.setattr(kite_run, "utcnow", lambda: now)
+    ends: list[datetime] = []
+
+    class Client:
+        def historical(self, token: int, interval: str, start: datetime, end: datetime) -> list:  # type: ignore[type-arg]
+            ends.append(end)
+            return []
+
+    class Pipe:
+        db = eng
+        feeds: dict[str, Any] = {}
+
+    kite_run.backfill_gap(Pipe(), Client(), ins, Calendar.load())  # type: ignore[arg-type]
+    assert ends and max(ends) <= datetime.combine(day, time(10, 0), IST)
+
+
 def test_daily_closes_endpoint(api: tuple[TestClient, Engine]) -> None:
     c, eng = api
     today = Calendar.session_date(datetime.now(UTC))
