@@ -11,6 +11,7 @@ from nifty.analytics.export import STOP_REASONS, TARGET_REASONS
 from nifty.analytics.metrics import compute_metrics
 from nifty.contracts import Bar, Instrument, TradeRecord
 from nifty.db.bars import create_snapshot, read_bars
+from nifty.db.fut_volume import fut_volume_for
 from nifty.db.instruments import find_instrument, get_instrument
 from nifty.db.runs import load_events, persist_run, run_key
 from nifty.engines.base import get_engine, load_builtin_engines
@@ -131,7 +132,7 @@ def run_backtest(conn: Connection, p: dict[str, Any]) -> str:
     tf = p.get("timeframe") or spec.cls.default_timeframe
     r = run_batch(
         p["engine_id"], p.get("params") or {}, bars, tf, instrument=ins, calendar=cal,
-        source_id=snapshot_id,
+        source_id=snapshot_id, proxy_volume_1m=fut_volume_for(conn, ins, bars, cal),
     )  # fmt: skip
     trades = _apply_mode(r, mode, qty, cost)
     policy = p.get("option_policy")

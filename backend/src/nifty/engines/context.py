@@ -46,7 +46,8 @@ class EngineContext:
         self.timeframe = timeframe
         self.calendar = calendar
         self.provisional = False  # set by the runner while calling on_provisional
-        self._proxy = proxy_volume_1m or {}
+        # kept by reference: the live collector adds futures minutes to the same dict
+        self._proxy = {} if proxy_volume_1m is None else proxy_volume_1m
         self._bars: list[Bar] = []
         self._starts: list[datetime] = []
         self._sess_dates: list[date] = []

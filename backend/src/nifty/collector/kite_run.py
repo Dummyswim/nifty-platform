@@ -133,8 +133,7 @@ def backfill_gap(pipe: Pipeline, client: KiteClient, ins: Instrument, cal: Calen
     ok, _ = validate_bars(bars, cal)
     with pipe.db.begin() as c:
         upsert_bars(c, ok)
-    if pipe.feeds.get(ins.instrument_id):
-        pipe.rebuild_runs(pipe.feeds[ins.instrument_id])
+    pipe.rebuild_for(ins.instrument_id)
     return len(ok)
 
 
@@ -152,8 +151,8 @@ def reconcile_day(
         changes = plan_reconcile(stored, ok)
         if changes:
             upsert_bars(c, changes)
-    if changes and day < cal.session_date(utcnow()) and pipe.feeds.get(ins.instrument_id):
-        pipe.rebuild_runs(pipe.feeds[ins.instrument_id])
+    if changes and day < cal.session_date(utcnow()):
+        pipe.rebuild_for(ins.instrument_id)
     return len(changes)
 
 
@@ -213,11 +212,14 @@ async def run(settings: Settings | None = None) -> int:
         if p.future is not None and p.future.provider_token is not None:
             pipe.add_feed(p.future)  # front-month future: proxy volume for the index (D10/D20)
             tokens[p.future.provider_token] = p.future.instrument_id
+            if p.u.name == "NIFTY":
+                pipe.use_fut_volume(p.future)  # every index's VWAP weight, SENSEX's too
     if vix is not None and vix.provider_token is not None:
         pipe.add_feed(vix)  # India VIX: 1m bars only, no engines (one feed for all underlyings)
         tokens[vix.provider_token] = vix.instrument_id
-    # index, future per underlying, then VIX: the (re)connect backfill and EOD reconcile set
-    history_feeds = [i for p in plans for i in (p.index, p.future) if i is not None]
+    # futures, indices, then VIX: the (re)connect backfill and EOD reconcile set. Futures first so
+    # an index's engines rebuild with that minute range's futures volume already stored
+    history_feeds = [p.future for p in plans if p.future is not None] + [p.index for p in plans]
     if vix is not None:
         history_feeds.append(vix)
     planners = {p.index.instrument_id: p.planner for p in plans if p.planner is not None}

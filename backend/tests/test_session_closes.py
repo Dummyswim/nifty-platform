@@ -130,6 +130,9 @@ def test_reconcile_a_past_day_replaces_frozen_bars(
         db = eng
         feeds: dict[str, Any] = {}
 
+        def rebuild_for(self, instrument_id: str) -> None:
+            pass
+
     cal = Calendar.load()
     n = kite_run.reconcile_day(Pipe(), FakeMinutes(), ins, cal, date(2026, 11, 27))  # type: ignore[arg-type]
     assert n == 2

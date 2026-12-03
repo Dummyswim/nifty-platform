@@ -21,6 +21,7 @@ from nifty.analytics.strategy_test import (
 )
 from nifty.contracts import TradeRecord
 from nifty.db.bars import read_bars
+from nifty.db.fut_volume import fut_volume_for
 from nifty.db.instruments import find_instrument
 from nifty.engines.base import load_builtin_engines
 from nifty.engines.runner import run_batch
@@ -57,6 +58,7 @@ def run(
         tf,
         instrument=ins,
         calendar=cal,
+        proxy_volume_1m=fut_volume_for(conn, ins, ok, cal),
     )
     balu = run_batch(
         "pine.balu_zone", ov.get("pine.balu_zone", {}), ok, tf, instrument=ins, calendar=cal

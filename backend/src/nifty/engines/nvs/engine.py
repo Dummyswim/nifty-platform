@@ -37,7 +37,7 @@ _SCALARS: dict[str, Any] = {
     "since_exit": 1000, "prev_side": 0, "cum_pv": 0.0, "cum_v": 0.0, "cum_tp": 0.0,
     "n_sess": 0, "n_bars": 0, "prev_close": NaN, "prev_session": None,
     "sig_atr": NaN, "sig_start": None, "init_stop": NaN, "init_tp": NaN,
-    "loss_tag": "SL", "sig_why": "",
+    "loss_tag": "SL", "sig_why": "", "fut_w": False, "fut_miss": 0,
 }  # fmt: skip
 
 
@@ -85,6 +85,8 @@ class NvsScalper:
     init_tp: float
     loss_tag: str
     sig_why: str
+    fut_w: bool  # today's VWAP is weighted by NIFTY futures volume
+    fut_miss: int  # today's in-session bars without futures volume
 
     def __init__(self, params: NvsParams, ctx: EngineContext) -> None:
         self.p, self.ctx = params, ctx
@@ -140,6 +142,12 @@ class NvsScalper:
             self._count(r)
         else:
             self.deferred_r.append(r)
+
+    def _anchor(self, weighted: bool) -> str:
+        """VWAP on the instrument's own volume, VWAP on NIFTY futures volume, or TWAP."""
+        if not weighted:
+            return "TWAP"
+        return "VWAP (NIFTY fut vol)" if self.fut_w else "VWAP"
 
     def _count(self, r: float) -> None:
         self.r_today += r
@@ -207,10 +215,17 @@ class NvsScalper:
         if new_sess:
             self.cum_pv = self.cum_v = self.cum_tp = 0.0
             self.n_sess = 0
+            self.fut_w, self.fut_miss = False, 0
             self.prev_side = 0
         hlc3 = (bar.high + bar.low + bar.close) / 3
         if in_sess:
             v = 0.0 if bar.volume_kind == "absent" else pk.nz(bar.volume)
+            if v <= 0 and p.vwap_fut_volume:
+                fv = self.ctx.proxy_volume(bar)  # None: a futures minute is missing
+                if fv is not None and fv > 0:
+                    v, self.fut_w = fv, True
+                else:
+                    self.fut_miss += 1  # left out of the VWAP if the day gets weighted at all
             self.n_sess += 1
             self.cum_tp += hlc3
             if v > 0:
@@ -353,7 +368,7 @@ class NvsScalper:
                     else "RSI OFF"
                 )
                 why = (
-                    f"{rsi_why} | {'VWAP' if weighted else 'TWAP'} "
+                    f"{rsi_why} | {self._anchor(weighted)} "
                     f"spread {_r1(dev_atr, 2):.2f} ATR ({_r1(dev, 1):.1f} pts) | "
                     f"speed {_r1(speed, 2):.2f} ATR/{p.speed_bars} bars | "
                     f"EMA{p.ema_fast_len}{'>' if sig_dir == 1 else '<'}{p.ema_slow_len}"
@@ -391,7 +406,7 @@ class NvsScalper:
         self.prev_close = bar.close
         self.last = {"weighted": weighted, "dev_atr": dev_atr, "dev": dev, "speed": speed,
                      "rsi": rsi, "close": bar.close, "vwap": vwap, "ema_f": ema_f,
-                     "ema_s": ema_s, "flips": flips}  # fmt: skip
+                     "ema_s": ema_s, "flips": flips, "fut_miss": self.fut_miss}  # fmt: skip
         return out
 
     def _map_reason(self, t: TradeRecord) -> str:
@@ -455,8 +470,9 @@ class NvsScalper:
         pos = "LONG" if self.dir == 1 else "SHORT" if self.dir == -1 else "FLAT"
         spd = "n/a" if lt["speed"] != lt["speed"] else f"{f(lt['speed'], 2)} ATR"
         chop = "  CHOP" if lt["flips"] > p.max_vwap_flips else ""
+        miss = f" ({lt['fut_miss']} bars no fut data)" if lt["weighted"] and lt["fut_miss"] else ""
         rows = [
-            ("NVS Scalper 5m", "VWAP" if lt["weighted"] else "TWAP", "neutral"),
+            ("NVS Scalper 5m", self._anchor(lt["weighted"]) + miss, "neutral"),
             ("Spread", f"{f(lt['dev_atr'], 2)} ATR ({f(lt['dev'], 1)} pts)", "neutral"),
             (f"Speed ({p.speed_bars} bars)", spd, "neutral"),
             ("RSI (ON)" if p.use_rsi else "RSI (OFF)", f(lt["rsi"], 1), "neutral"),

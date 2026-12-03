@@ -19,6 +19,7 @@ from nifty.collector.bars import BarBuilder, Throttle, Watchdog
 from nifty.collector.packets import PacketTick
 from nifty.contracts import Bar, Instrument
 from nifty.db.bars import read_bars, upsert_bars
+from nifty.db.fut_volume import fut_volume_1m
 from nifty.db.live import (
     append_delta,
     clear_live_outputs,
@@ -33,6 +34,8 @@ from nifty.timeutil import Calendar, utcnow
 log = logging.getLogger("nifty.collector")
 WARMUP_SESSIONS = 5
 STALE_AFTER_S = 15.0
+# an index bar waits at most this long for the same minute's futures bar (its VWAP weight)
+FUT_HOLD_S = 2.0
 
 
 class Publisher:
@@ -97,6 +100,15 @@ class Pipeline:
         self.state: dict[str, Any] = {"connected": False, "auth_expired": False, "reconnects": 0,
                                       "bad_packets": 0, "detail": ""}  # fmt: skip
         self.n_ticks = 0
+        # NIFTY futures 1m volume, shared by reference with every index run (VWAP weight)
+        self.fut_vol: dict[datetime, float] = {}
+        self.fut_id: str | None = None
+        self._fut_last: datetime | None = None
+        self._held: list[tuple[Feed, Bar, float]] = []
+
+    def use_fut_volume(self, ins: Instrument) -> None:
+        """Index bars wait (up to FUT_HOLD_S) for this future's bar of the same minute."""
+        self.fut_id = ins.instrument_id
 
     # ---- setup ---------------------------------------------------------------------------------
     def add_feed(self, ins: Instrument, engines: dict[str, dict[str, Any]] | None = None) -> Feed:
@@ -107,11 +119,24 @@ class Pipeline:
         for eid, params in (engines or {}).items():
             spec = get_engine(eid)  # unknown / unready engine: fail at startup, not mid-session
             for tf in live_timeframes(eid, spec.cls.default_timeframe):
-                feed.runs.append(LiveRun(eid, params, ins, tf, self.cal))
+                feed.runs.append(LiveRun(eid, params, ins, tf, self.cal, None, self._fut(ins)))
                 feed.default_tf[run_label(eid, tf)] = tf == spec.cls.default_timeframe
         self.feeds[ins.instrument_id] = feed
         self.rebuild_runs(feed)
         return feed
+
+    def _fut(self, ins: Instrument) -> dict[datetime, float] | None:
+        return self.fut_vol if ins.instrument_type == "INDEX" else None
+
+    def rebuild_for(self, instrument_id: str) -> None:
+        """Stored bars of `instrument_id` changed: rebuild its runs, and every index's if it is the
+        weighting future."""
+        for feed in self.feeds.values():
+            iid = feed.instrument.instrument_id
+            if iid == instrument_id or (
+                instrument_id == self.fut_id and feed.instrument.instrument_type == "INDEX"
+            ):
+                self.rebuild_runs(feed)
 
     def rebuild_runs(self, feed: Feed) -> None:
         """Restart/resync (D14): fresh runners replay the stored 1m bars of the last sessions and
@@ -133,11 +158,20 @@ class Pipeline:
                     first_day -= timedelta(days=1)
                     while not self.cal.is_session_day(first_day):
                         first_day -= timedelta(days=1)
-                bars = read_bars(
-                    c, feed.instrument.instrument_id, "1m", self.cal.session_bounds(first_day)[0]
-                )
+                lo = self.cal.session_bounds(first_day)[0]
+                bars = read_bars(c, feed.instrument.instrument_id, "1m", lo)
+                if self._fut(feed.instrument) is not None:
+                    self.fut_vol.update(fut_volume_1m(c, lo, None, self.cal))
             fresh = [
-                LiveRun(r.engine_id, r.params, feed.instrument, r.timeframe, self.cal)
+                LiveRun(
+                    r.engine_id,
+                    r.params,
+                    feed.instrument,
+                    r.timeframe,
+                    self.cal,
+                    None,
+                    self._fut(feed.instrument),
+                )  # fmt: skip
                 for r in feed.runs
             ]
             for run in fresh:
@@ -161,6 +195,8 @@ class Pipeline:
         recv = received or utcnow()
         self.watchdog.beat(now)
         self.n_ticks += 1
+        if self._held:
+            self.release_held()
         feed = self.feeds[instrument_id]
         self._ticks.append((instrument_id, tick, recv))
         for bar in feed.builder.on_tick(tick, recv):
@@ -184,6 +220,37 @@ class Pipeline:
             self.flush_ticks()
 
     def process_bar(self, feed: Feed, bar: Bar) -> None:
+        iid = feed.instrument.instrument_id
+        if iid == self.fut_id:
+            self.fut_vol[bar.bar_start_utc] = bar.volume
+            self._fut_last = max(self._fut_last or bar.bar_start_utc, bar.bar_start_utc)
+        elif (
+            feed.runs
+            and self.fut_id is not None
+            and (
+                self._fut_last is None
+                or self._fut_last < bar.bar_start_utc
+                or any(f is feed for f, _, _ in self._held)  # keep this feed's bars in order
+            )
+        ):
+            self._held.append((feed, bar, self.clock()))
+            return
+        self._commit_bar(feed, bar)
+        if iid == self.fut_id and self._held:
+            self.release_held()
+
+    def release_held(self, force: bool = False) -> None:
+        """Run held index bars whose futures minute has arrived or that waited FUT_HOLD_S."""
+        now, keep = self.clock(), []
+        for feed, bar, t in self._held:
+            fut_in = self._fut_last is not None and bar.bar_start_utc <= self._fut_last
+            if force or fut_in or now - t >= FUT_HOLD_S:
+                self._commit_bar(feed, bar)
+            else:
+                keep.append((feed, bar, t))
+        self._held = keep
+
+    def _commit_bar(self, feed: Feed, bar: Bar) -> None:
         """DB first (bar + engine outputs in one transaction), then Redis."""
         deltas = []
         with self.db.begin() as c:
@@ -225,4 +292,5 @@ class Pipeline:
             b = feed.builder.flush()
             if b is not None:
                 self.process_bar(feed, b)
+        self.release_held(force=True)
         self.flush_ticks()

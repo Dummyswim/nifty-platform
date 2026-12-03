@@ -31,6 +31,9 @@ class NvsParams(EngineParams):
     rsi_long: float = 60.0
     rsi_short: float = 40.0
     rsi_cross_bars: int = Field(3, ge=1)
+    # VWAP weight: the index has no volume, so weight it by the NIFTY front-month future's
+    # 1m volume when the run has it (deviation from Pine, which shows TWAP); TWAP otherwise
+    vwap_fut_volume: bool = Field(True, title="VWAP weighted by NIFTY futures volume")
     # Spread from VWAP
     min_dev_atr: float = Field(0.25, ge=0.0)
     max_dev_atr: float = Field(1.6, ge=0.1)

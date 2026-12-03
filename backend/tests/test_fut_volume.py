@@ -1,0 +1,130 @@
+"""NIFTY futures volume as the index VWAP weight: the DB loader (roll, contract filter) and the live
+collector (index bars wait for the same minute's futures bar, live == batch)."""
+
+from collections.abc import Iterator
+from datetime import date, timedelta
+
+import pytest
+from sqlalchemy import Connection, Engine, create_engine, text
+
+import nifty.engines.nvs  # noqa: F401
+from nifty.collector.service import FUT_HOLD_S, Pipeline
+from nifty.contracts import Bar, Instrument
+from nifty.db.bars import read_bars, upsert_bars
+from nifty.db.fut_volume import fut_volume_1m
+from nifty.db.instruments import upsert_instrument
+from nifty.engines.runner import run_batch
+from tests.conftest import TABLES
+from tests.helpers import CAL, bar
+
+pytestmark = pytest.mark.db
+IDX = Instrument(
+    instrument_id="csv:IDX", provider="csv", tradingsymbol="IDX", tick_size=0.05,
+    instrument_type="INDEX",
+)  # fmt: skip
+NOV, DEC, NXT = "kite:NFO:NIFTY26NOVFUT", "kite:NFO:NIFTY26DECFUT", "kite:NFO:NIFTYNXT5026NOVFUT"
+D1, D2 = date(2026, 11, 2), date(2026, 11, 3)
+
+
+def fut_ins(iid: str) -> Instrument:
+    return Instrument(
+        instrument_id=iid, provider="kite", tradingsymbol=iid.split(":")[-1], tick_size=0.05,
+        instrument_type="FUT", underlying="NIFTY",
+    )  # fmt: skip
+
+
+def mins(d: date, n: int, iid: str, vol: float = 0.0, absent: bool = False) -> list[Bar]:
+    o = CAL.session_bounds(d)[0]
+    out = []
+    for i in range(n):
+        c = 25000 + 3 * i - (i % 7) * 4
+        b = bar(o + timedelta(minutes=i), c - 1, c + 2, c - 2, c, vol or 100.0 + (i * 37) % 500,
+                volume_kind="absent" if absent else "exchange")  # fmt: skip
+        out.append(
+            b.model_copy(update={"instrument_id": iid, "volume": 0.0 if absent else b.volume})
+        )
+    return out
+
+
+def test_loader_picks_the_busiest_contract_per_day_and_skips_other_futures(
+    db_conn: Connection,
+) -> None:
+    for iid in (NOV, DEC, NXT):
+        upsert_instrument(db_conn, fut_ins(iid))
+    upsert_bars(db_conn, mins(D1, 10, NOV, 500) + mins(D1, 10, DEC, 50))  # D1: NOV is front
+    upsert_bars(db_conn, mins(D2, 10, NOV, 20) + mins(D2, 10, DEC, 900))  # D2: rolled to DEC
+    upsert_bars(db_conn, mins(D2, 10, NXT, 99999))  # NIFTYNXT50: never the weight
+    got = fut_volume_1m(db_conn, CAL.session_bounds(D1)[0], None, CAL)
+    assert len(got) == 20
+    d1, d2 = CAL.session_bounds(D1)[0], CAL.session_bounds(D2)[0]
+    assert got[d1] == 500 and got[d2] == 900
+
+
+@pytest.fixture
+def db(migrated_url: str) -> Iterator[Engine]:
+    eng = create_engine(migrated_url)
+    with eng.begin() as c:
+        c.execute(text(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE"))
+        upsert_instrument(c, IDX)
+        upsert_instrument(c, fut_ins(NOV))
+    yield eng
+    with eng.begin() as c:
+        c.execute(text(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE"))
+    eng.dispose()
+
+
+class Clock:
+    t = 0.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def pipe(db: Engine, clk: Clock) -> Pipeline:
+    p = Pipeline(db, None, CAL, clk, provider="csv")
+    p.add_feed(IDX, {"pine.nvs_scalper": {}})
+    p.use_fut_volume(fut_ins(NOV))
+    p.add_feed(fut_ins(NOV))
+    return p
+
+
+def plots(db: Engine) -> list[tuple[object, object]]:
+    with db.connect() as c:
+        rid = c.execute(text("select run_id from engine_runs where timeframe = '5m'")).scalar_one()
+        q = "select bar_start_utc, values from plot_points where run_id = :r order by 1"
+        return [(r[0], r[1]) for r in c.execute(text(q), {"r": rid})]
+
+
+def test_live_index_bars_wait_for_futures_and_equal_batch(db: Engine) -> None:
+    idx, fut = mins(D1, 60, IDX.instrument_id, absent=True), mins(D1, 60, NOV)
+    clk = Clock()
+    p = pipe(db, clk)
+    for i, f in zip(idx, fut, strict=True):
+        p.process_bar(p.feeds[IDX.instrument_id], i)  # the index minute closes first: held
+        assert p._held  # noqa: SLF001
+        p.process_bar(p.feeds[NOV], f)  # its futures minute releases it
+        assert not p._held  # noqa: SLF001
+    p.finish()
+    with db.connect() as c:
+        bars = read_bars(c, IDX.instrument_id, "1m")
+        vol = fut_volume_1m(c, bars[0].bar_start_utc, None, CAL)
+    kw = dict(instrument=IDX, calendar=CAL, source_id=f"live:{IDX.instrument_id}")
+    batch = run_batch("pine.nvs_scalper", {}, bars, "5m", proxy_volume_1m=vol, **kw)  # type: ignore[arg-type]
+    twap = run_batch("pine.nvs_scalper", {}, bars, "5m", **kw)  # type: ignore[arg-type]
+    got = plots(db)
+    assert [v["vwap"] for _, v in got] == [p_["vwap"] for _, p_ in batch.plots]  # type: ignore[index]
+    assert [v["vwap"] for _, v in got] != [p_["vwap"] for _, p_ in twap.plots]  # type: ignore[index]
+
+
+def test_held_index_bar_runs_after_the_wait_without_futures(db: Engine) -> None:
+    clk = Clock()
+    p = pipe(db, clk)
+    b = mins(D1, 1, IDX.instrument_id, absent=True)[0]
+    p.process_bar(p.feeds[IDX.instrument_id], b)
+    p.release_held()
+    with db.connect() as c:
+        assert read_bars(c, IDX.instrument_id, "1m") == []  # still waiting
+    clk.t = FUT_HOLD_S
+    p.release_held()
+    with db.connect() as c:
+        assert len(read_bars(c, IDX.instrument_id, "1m")) == 1
