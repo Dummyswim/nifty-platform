@@ -35,6 +35,19 @@ export function plotLayers(engine: Engine, plots: Plots, barSec: number, ui: Rec
     }));
 }
 
+/** Layers with the forming bar's live value appended (only past the last finished point, so the
+ *  stored value wins once the bar has closed and the plots were refetched). */
+export function withForming(layers: PlotLayer[], forming: { t: number; byEngine: Record<string, Record<string, number | null>> } | null): PlotLayer[] {
+  if (!forming) return layers;
+  return layers.map((l) => {
+    const eid = l.key.slice(0, l.key.lastIndexOf(":"));
+    const v = forming.byEngine[eid]?.[l.name];
+    const last = l.t.length ? l.t[l.t.length - 1]! : -Infinity;
+    if (v === undefined || forming.t <= last) return l;
+    return { ...l, t: [...l.t, forming.t], v: [...l.v, v] };
+  });
+}
+
 /** Points known at the cursor (bar closed) as lightweight-charts data; null values are gaps. */
 export function revealPlot(l: PlotLayer, cursor: number | null): { time: number; value?: number }[] {
   const out: { time: number; value?: number }[] = [];

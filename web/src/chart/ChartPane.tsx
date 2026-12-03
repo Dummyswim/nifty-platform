@@ -17,6 +17,7 @@ import { OpeningRangeToggle } from "../indicators/OpeningRangeToggle";
 import { canWriteIndicators, underlyingOf, useUnderlyings, useUnderlyingsState } from "../underlyings";
 import { banner } from "../live/messages";
 import { useLiveStream } from "../live/useLiveStream";
+import { withForming } from "../overlay/layers";
 import { useReplay } from "../replay/store";
 import { useUi } from "../store";
 import { ChartView, type Tool } from "./ChartView";
@@ -98,6 +99,7 @@ export function ChartPane(p: ChartPaneProps) {
   const orOn = p.pane.kind === "index" && OR_TFS.includes(tf) && prefs.data?.["chart.show_or"] !== false;
   const orEls = useOpeningRange({ on: orOn, alerts: p.active && (p.live || playing), bars, tf, symbol, live: p.live, cursor });
   const overlays = useMemo(() => [...ind.overlays, ...orEls, ...(myFocus?.extra ?? [])], [ind.overlays, orEls, myFocus]);
+  const livePlots = useMemo(() => withForming(ind.layers, p.live ? sub.forming : null), [ind.layers, sub.forming, p.live]);
   const note = nBars < 0 ? null : paneNote(p.pane.kind, nBars);
   const bn = banner(sub.state, sub.socket);
 
@@ -128,7 +130,7 @@ export function ChartPane(p: ChartPaneProps) {
         onUpdate={(id, data) => update.mutate({ id, data })}
         onDelete={(id) => remove.mutate(id)}
         onToolDone={p.onToolDone}
-        plots={ind.layers}
+        plots={livePlots}
         overlays={overlays}
         overlayColors={ind.colors}
         cursor={cursor}

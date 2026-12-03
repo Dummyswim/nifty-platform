@@ -41,3 +41,19 @@ def test_stale_minute_is_dropped_and_1m_passes_through() -> None:
     assert s.forming(m1(2, 1.0, 1.0, 1.0, 1.0)) is None
     one = m1(7, 1.0, 2.0, 0.5, 1.5)
     assert sess("1m").forming(one) is one
+
+
+def test_forming_plots_of_the_chart_timeframe_run_only() -> None:
+    import nifty.engines.nvs  # noqa: F401
+    from nifty.engines.live import run_label
+
+    eid = "pine.nvs_scalper"
+    t = ts(5)
+    engines = {
+        run_label(eid, "5m"): {"t": t, "plots": {"vwap": 25600.5}},
+        run_label(eid, "1m"): {"t": ts(9), "plots": {"vwap": 1.0}},
+    }
+    s = Session("csv:T", "T", "5m", [eid], None)
+    assert s.forming_plots(engines, t) == {eid: {"vwap": 25600.5}}
+    assert s.forming_plots(engines, ts(10)) == {}  # another bucket: stale
+    assert Session("csv:T", "T", "1d", [eid], None).forming_plots(engines, t) == {}

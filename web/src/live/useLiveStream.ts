@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type CollectorState, type LiveBars, type ServerMsg, backoffMs, oneBar } from "./messages";
+import { type CollectorState, type FormingPlots, type LiveBars, type ServerMsg, backoffMs, oneBar } from "./messages";
 
 export interface LiveState {
   socket: "connecting" | "open" | "closed";
@@ -7,6 +7,8 @@ export interface LiveState {
   detail: string;
   /** latest bars message (finalized or provisional); `seq` changes on every delivery */
   bars: { seq: number; data: LiveBars; provisional: boolean } | null;
+  /** engine plots of the forming bar, so indicator lines move with the candle */
+  forming: FormingPlots | null;
   /** bumps when engine outputs changed (event / panel): refetch plots, events, overlays */
   version: number;
 }
@@ -15,7 +17,7 @@ const wsUrl = () => `${window.location.protocol === "https:" ? "wss" : "ws"}://$
 
 /** WebSocket client: snapshot first, reconnect with backoff, resubscribe with the last cursor. */
 export function useLiveStream(opts: { instrument: string; timeframe: string; engines: string[]; enabled: boolean }): LiveState {
-  const [st, setSt] = useState<LiveState>({ socket: "connecting", state: null, detail: "", bars: null, version: 0 });
+  const [st, setSt] = useState<LiveState>({ socket: "connecting", state: null, detail: "", bars: null, forming: null, version: 0 });
   const engines = opts.engines.join(",");
 
   useEffect(() => {
@@ -26,7 +28,7 @@ export function useLiveStream(opts: { instrument: string; timeframe: string; eng
     let attempt = 0;
     let cursor: number | null = null;
     let seq = 0;
-    setSt({ socket: "connecting", state: null, detail: "", bars: null, version: 0 });
+    setSt({ socket: "connecting", state: null, detail: "", bars: null, forming: null, version: 0 });
 
     const connect = () => {
       ws = new WebSocket(wsUrl());
@@ -45,7 +47,8 @@ export function useLiveStream(opts: { instrument: string; timeframe: string; eng
             cursor = Math.max(cursor ?? 0, ...m.bars.t);
             setSt((s) => ({ ...s, bars: { seq: ++seq, data: m.bars, provisional: false } }));
           } else if ("bar" in m) {  // forming candle (the server merges the open minute into 3m/5m/...)
-            setSt((s) => ({ ...s, bars: { seq: ++seq, data: oneBar(m.bar), provisional: true } }));
+            const forming = m.plots ? { t: m.bar.t, byEngine: m.plots } : null;
+            setSt((s) => ({ ...s, bars: { seq: ++seq, data: oneBar(m.bar), provisional: true }, forming: forming ?? s.forming }));
           }
         } else if (m.type === "event" || m.type === "panel") {
           setSt((s) => ({ ...s, version: s.version + 1 }));

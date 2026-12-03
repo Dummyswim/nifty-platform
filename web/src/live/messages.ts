@@ -10,6 +10,11 @@ export interface LiveBars {
   v: number[];
   final: boolean[];
 }
+/** Engine plot values of the forming chart bar `t` (VWAP, EMAs, ...), per engine id. */
+export interface FormingPlots {
+  t: number;
+  byEngine: Record<string, Record<string, number | null>>;
+}
 export type CollectorState = "live" | "stale" | "disconnected" | "auth_expired" | "down";
 export interface StatusMsg {
   type: "status";
@@ -20,7 +25,7 @@ export interface StatusMsg {
 export type ServerMsg =
   | { type: "snapshot"; instrument_id: string; timeframe: string; volume_kind: string; bars: LiveBars; cursor: number | null }
   | { type: "bar"; bars: LiveBars; provisional?: false }
-  | { type: "bar"; provisional: true; bar: { t: number; o: number; h: number; l: number; c: number; v: number; final: boolean } }
+  | { type: "bar"; provisional: true; bar: { t: number; o: number; h: number; l: number; c: number; v: number; final: boolean }; plots?: FormingPlots["byEngine"] }
   | { type: "event"; engine_id: string; event: unknown }
   | { type: "panel"; engine_id: string; run_id: string; panel: unknown; t: number }
   | StatusMsg;

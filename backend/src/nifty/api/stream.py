@@ -24,7 +24,7 @@ from nifty.db.instruments import find_instrument
 from nifty.db.live import read_status, status_summary
 from nifty.db.session import get_engine
 from nifty.engines.base import get_engine as get_engine_spec
-from nifty.engines.live import live_tf
+from nifty.engines.live import live_tf, run_label
 from nifty.engines.pinekit.session import bucket_start
 from nifty.security import read_session
 from nifty.timeutil import Calendar
@@ -136,6 +136,22 @@ class Session:
         else:
             return None
         return {"t": t, "o": o, "h": h, "l": lo, "c": m["c"], "v": v, "final": False}
+
+    def forming_plots(self, engines: dict[str, Any], t: int) -> dict[str, dict[str, Any]]:
+        """{engine_id: plots} of the forming chart bar `t` for the subscribed engines that run on
+        this chart's timeframe (an engine on another timeframe would not line up with candles)."""
+        out: dict[str, dict[str, Any]] = {}
+        for eid in self.engines:
+            try:
+                default = get_engine_spec(eid).cls.default_timeframe
+            except KeyError:
+                continue
+            if live_tf(eid, self.tf, default) != self.tf:
+                continue
+            e = engines.get(run_label(eid, self.tf))
+            if e and e.get("t") == t:
+                out[eid] = e["plots"]
+        return out
 
     def _final(self, c: Any, t: int) -> bool:
         """A bucket is final once the 1m data reaches its end (or the session close)."""
@@ -270,7 +286,11 @@ async def stream(ws: WebSocket) -> None:
                     if body.get("type") == "provisional":
                         fb = sess.forming(body["bar"])
                         if fb is not None:
-                            out.put({"type": "bar", "provisional": True, "bar": fb}, droppable=True)
+                            msg = {"type": "bar", "provisional": True, "bar": fb}
+                            plots = sess.forming_plots(body.get("engines") or {}, fb["t"])
+                            if plots:
+                                msg["plots"] = plots
+                            out.put(msg, droppable=True)
                         continue
             else:
                 await asyncio.sleep(POLL_S)

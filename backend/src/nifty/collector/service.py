@@ -228,15 +228,19 @@ class Pipeline:
             if prov is not None:
                 msg: dict[str, Any] = {"type": "provisional", "bar": bar_json(prov)}
                 for run in feed.runs:
-                    if not feed.default_tf[run_label(run.engine_id, run.timeframe)]:
-                        continue  # early alerts come from the default-timeframe run only
+                    # every timeframe's forming-bar plots (live VWAP/EMA lines on any chart), keyed
+                    # by run label; early alerts come from the default-timeframe run only
+                    label = run_label(run.engine_id, run.timeframe)
                     p = run.provisional(prov)
-                    if p is not None:
-                        evs = [e.model_dump(mode="json") for e in p["events"]]
-                        msg.setdefault("engines", {})[run.engine_id] = {
-                            "plots": p["plots"],
-                            "events": evs,
-                        }
+                    if p is None:
+                        continue
+                    entry: dict[str, Any] = {
+                        "t": int(p["bar_start_utc"].timestamp()),
+                        "plots": p["plots"],
+                    }
+                    if feed.default_tf[label]:
+                        entry["events"] = [e.model_dump(mode="json") for e in p["events"]]
+                    msg.setdefault("engines", {})[label] = entry
                 self.pub.publish(f"live:{instrument_id}", msg)
         if len(self._ticks) >= 500 or now - self._last_flush >= 1.0:
             self.flush_ticks()
