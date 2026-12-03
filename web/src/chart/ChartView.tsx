@@ -85,6 +85,7 @@ export function ChartView({
   const box = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const formingT = useRef<number | null>(null); // time of the live candle drawn hollow
   const volRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const prim = useRef(new DrawingsPrimitive());
   const ovPrim = useRef(new OverlayPrimitive());
@@ -262,16 +263,27 @@ export function ChartView({
     const merged = mergeLive(before, liveBars.data);
     cols.current = merged;
     const m = liveBars.data;
-    const hasOld = m.t.some((t) => t < lastT && before.t.indexOf(t) < 0);
+    // Anything behind the last drawn candle (older history, or a bucket re-sent as final after the
+    // next minute's forming candle was drawn) can't go through update(): redraw, so it turns solid.
+    const hasOld = m.t.some((t) => t < lastT);
     if (hasOld || before.t.length === 0) {
       series.setData(candles(merged));
+      volRef.current?.setData(merged.t.map((t, i) => ({ time: t as UTCTimestamp, value: merged.v[i]!, color: merged.c[i]! >= merged.o[i]! ? "#26a69a66" : "#ef535066" })));
+      const j = merged.t.length - 1;
+      const k = m.t.indexOf(merged.t[j]!);
+      const prov = k >= 0 ? liveBars.provisional || m.final[k] === false : formingT.current === merged.t[j];
+      if (j >= 0 && prov) {
+        const up = merged.c[j]! >= merged.o[j]!;
+        series.update({ time: merged.t[j]! as UTCTimestamp, open: merged.o[j]!, high: merged.h[j]!, low: merged.l[j]!, close: merged.c[j]!, ...candleStyle(up, true) });
+      }
+      formingT.current = j >= 0 && prov ? merged.t[j]! : null;
     } else {
       m.t.forEach((t, k) => {
-        if (t < lastT) return; // history is already drawn; only the forming/new bars change
         const up = m.c[k]! >= m.o[k]!;
         const prov = liveBars.provisional || m.final[k] === false;
         series.update({ time: t as UTCTimestamp, open: m.o[k]!, high: m.h[k]!, low: m.l[k]!, close: m.c[k]!, ...candleStyle(up, prov) });
         volRef.current?.update({ time: t as UTCTimestamp, value: m.v[k]!, color: up ? "#26a69a66" : "#ef535066" });
+        formingT.current = prov ? t : formingT.current === t ? null : formingT.current;
       });
     }
     onTimesRef.current?.(merged.t);
