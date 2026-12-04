@@ -137,7 +137,8 @@ class Pipeline:
     def rebuild_for(self, instrument_id: str) -> None:
         """Stored bars of `instrument_id` changed: rebuild its runs, and every index's if it is the
         weighting future."""
-        for feed in self.feeds.values():
+        # runs in a worker thread while the event loop may add option feeds: iterate a snapshot
+        for feed in list(self.feeds.values()):
             iid = feed.instrument.instrument_id
             if iid == instrument_id or (
                 instrument_id == self.fut_id and feed.instrument.instrument_type == "INDEX"
@@ -316,11 +317,12 @@ class Pipeline:
     def status(self) -> dict[str, Any]:
         now = self.clock()
         age = self.watchdog.age(now)
+        feeds = dict(self.feeds)  # called from a worker thread (write_status): snapshot
         return {
             **self.state, "provider": self.provider, "stale": self.watchdog.stale(now),
             "last_tick_age_s": None if age is None else round(age, 1),
-            "instruments": sorted(self.feeds), "ticks": self.n_ticks,
-            "late_ticks": sum(f.builder.late_ticks for f in self.feeds.values()),
+            "instruments": sorted(feeds), "ticks": self.n_ticks,
+            "late_ticks": sum(f.builder.late_ticks for f in feeds.values()),
             "redis": self.pub.ok,
         }  # fmt: skip
 
