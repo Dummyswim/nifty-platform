@@ -8,7 +8,7 @@ from sqlalchemy import Connection, text
 
 from nifty.db.backtests import BacktestError, resolve_input, run_backtest
 from nifty.db.fut_flow import fut_flow_for
-from nifty.db.fut_volume import fut_volume_for
+from nifty.db.fut_volume import fut_volume_for, roll_of
 from nifty.db.runs import persist_run
 from nifty.engines.base import get_engine, load_builtin_engines
 from nifty.engines.runner import run_batch
@@ -30,12 +30,14 @@ def engine_run(conn: Connection, payload: dict[str, Any]) -> str:
         spec = get_engine(payload["engine_id"])
     except KeyError as e:
         raise BacktestError(f"unknown engine {payload['engine_id']!r}") from e
+    roll = roll_of(spec.cls.Params.model_validate(payload.get("params") or {}))
     r = run_batch(
         payload["engine_id"], payload.get("params") or {}, bars,
         payload.get("timeframe") or spec.cls.default_timeframe,
         instrument=ins, calendar=cal, source_id=snapshot_id,
-        proxy_volume_1m=fut_volume_for(conn, ins, bars, cal),
-        fut_flow_1m=fut_flow_for(conn, ins, bars, cal) if getattr(spec.cls, "uses_fut_flow", False)
+        proxy_volume_1m=fut_volume_for(conn, ins, bars, cal, roll),
+        fut_flow_1m=fut_flow_for(conn, ins, bars, cal, roll)
+        if getattr(spec.cls, "uses_fut_flow", False)
         else None,
     )  # fmt: skip
     run_id = persist_run(conn, r)[0]

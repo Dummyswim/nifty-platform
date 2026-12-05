@@ -1,6 +1,6 @@
 """Buy/sell volume per 1m of the NIFTY future chosen per session (C21), from the recorded ticks.
 
-Same contract as the VWAP weight (`fut_volume`: the busiest stored contract of each session). Only sessions the live collector
+Contract per session by roll rule, as the VWAP weight (`fut_volume`). Only sessions the live collector
 recorded have ticks; every other minute is absent, and the flow candles leave those bars alone.
 """
 
@@ -11,7 +11,7 @@ from datetime import datetime
 from sqlalchemy import Connection, text
 
 from nifty.contracts import Bar, Instrument
-from nifty.db.fut_volume import fut_contracts
+from nifty.db.fut_volume import Roll, fut_contracts
 from nifty.marketdata.flow import FlowClassifier, FlowTick
 from nifty.timeutil import Calendar
 
@@ -24,10 +24,10 @@ ORDER BY instrument_id, ts_exchange, ts_received
 
 
 def fut_flow_1m(
-    conn: Connection, start: datetime, end: datetime | None, cal: Calendar
+    conn: Connection, start: datetime, end: datetime | None, cal: Calendar, roll: Roll = "nearest"
 ) -> dict[datetime, tuple[float, float]]:
     """{1m start: (buy volume, sell volume)} in [start, end) of each session's chosen future."""
-    picks = fut_contracts(conn, start, end, cal)
+    picks = fut_contracts(conn, start, end, cal, roll)
     if not picks:
         return {}
     lo = cal.session_bounds(cal.session_date(start))[0].replace(hour=0, minute=0)
@@ -44,9 +44,9 @@ def fut_flow_1m(
 
 
 def fut_flow_for(
-    conn: Connection, ins: Instrument, bars: Sequence[Bar], cal: Calendar
+    conn: Connection, ins: Instrument, bars: Sequence[Bar], cal: Calendar, roll: Roll = "nearest"
 ) -> dict[datetime, tuple[float, float]] | None:
     """Flow for an engine run over `bars` of `ins`: only an index (as `fut_volume_for`)."""
     if ins.instrument_type != "INDEX" or not bars:
         return None
-    return fut_flow_1m(conn, bars[0].bar_start_utc, bars[-1].bar_end_utc, cal)
+    return fut_flow_1m(conn, bars[0].bar_start_utc, bars[-1].bar_end_utc, cal, roll)

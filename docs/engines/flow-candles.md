@@ -9,13 +9,19 @@ Neither engine trades. Both use NIFTY monthly futures data on an index chart (th
   (migration 0010; older rows NULL).
 - Futures 1m bars (`bars`, `kite:NFO:NIFTYyyMMMFUT`) come from the live ticks plus Kite historical backfill; dev DB
   from 2026-11-29 (main from 2026-11-25). Ticks exist only for sessions the collector ran (dev: 2026-11-30..12-04).
-- **Roll**: unchanged existing rule – per session, the busiest stored monthly contract (`fut_volume_1m`,
-  `fut_contracts`). The collector only records the nearest expiry, so in practice the switch happens the session
-  after expiry. A volume-based roll (next month busier) would need the next month recorded too, and would change
-  NVS's VWAP on roll days, so it was not done (open question).
+- **Roll (C21b, user choice)**: the collector also records the **next-month NIFTY future** (FULL mode, same tick
+  fields; bars and ticks only, no engines). Two rules in `nifty.db.fut_volume`:
+  - `nearest` – NVS and every engine without `fut_roll`: the nearest month stored that session. Pinned, so NVS
+    never picks up next month (before C21b only the nearest month was recorded, so this is what NVS always used).
+  - `volume` – default `fut_roll` of `pine.fut_vwap` and `pine.flow_candles` (param, alternative `nearest`): the
+    nearest month, unless a later month traded more over the **previous** session (no same-day lookahead).
+    Live: chosen at collector start from the stored volumes of the last session (`live_contract`); index bars wait
+    for the minute of every weighting future in use.
+  - Until next-month data exists (first recorded session after this change) both rules give the same contract,
+    so nothing changes in practice; the first real difference is expected in the days before the 29 Dec 2026 expiry.
 
 ## `pine.fut_vwap`
-Each 1m bar of the chart bar adds its hlc3 weighted by that minute's futures volume; missing minutes are left out
+Contract by `fut_roll` (default `volume`). Each 1m bar of the chart bar adds its hlc3 weighted by that minute's futures volume; missing minutes are left out
 (counted in the panel); a session with no futures volume is TWAP, drawn as plot `twap`, not `vwap`.
 MVWAP = SMA(`mvwap_len`, 50) of the plotted value. On a 1m chart this equals NVS's VWAP; on 5m it differs
 (NVS weights the whole 5m bar's hlc3 by the 5m volume; up to ~20 pts early in a session on 2026-11-30..12-04).

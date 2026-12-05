@@ -21,7 +21,7 @@ from nifty.collector.packets import PacketTick
 from nifty.contracts import Bar, Instrument
 from nifty.db.bars import read_bars, upsert_bars
 from nifty.db.fut_flow import fut_flow_1m
-from nifty.db.fut_volume import fut_volume_1m
+from nifty.db.fut_volume import ROLLS, Roll, fut_volume_1m, roll_of
 from nifty.db.live import (
     append_delta,
     clear_live_outputs,
@@ -103,13 +103,15 @@ class Pipeline:
         self.state: dict[str, Any] = {"connected": False, "auth_expired": False, "reconnects": 0,
                                       "bad_packets": 0, "detail": ""}  # fmt: skip
         self.n_ticks = 0
-        # NIFTY futures 1m volume, shared by reference with every index run (VWAP weight)
-        self.fut_vol: dict[datetime, float] = {}
-        self.fut_id: str | None = None
-        # its buy/sell volume per minute from the live ticks (C21 flow candles), shared the same way
-        self.fut_flow: dict[datetime, tuple[float, float]] = {}
-        self._flow = FlowClassifier()
-        self._fut_last: datetime | None = None
+        # NIFTY futures 1m volume per roll rule (nifty.db.fut_volume), shared by reference with
+        # the index runs using that rule (VWAP weight); `fut_ids` = today's contract per rule
+        self.fut_vols: dict[Roll, dict[datetime, float]] = {r: {} for r in ROLLS}
+        self.fut_ids: dict[Roll, str] = {}
+        # buy/sell volume per minute from the live ticks (C21 flow candles), shared the same way
+        self.fut_flows: dict[Roll, dict[datetime, tuple[float, float]]] = {r: {} for r in ROLLS}
+        self._flows: dict[str, FlowClassifier] = {}  # per contract
+        self._fut_last: dict[str, datetime] = {}  # per contract: its last 1m bar
+        self._rolls: set[Roll] = {"nearest"}  # rules some index run uses
         self._held: list[tuple[Feed, Bar, float]] = []
         # an engine rebuild runs in a worker thread: bars that close meanwhile wait in the backlog
         # (the socket keeps being read), then go through process_bar in order
@@ -117,9 +119,29 @@ class Pipeline:
         self._rebuilding = 0
         self._backlog: list[tuple[Feed, Bar]] = []
 
-    def use_fut_volume(self, ins: Instrument) -> None:
-        """Index bars wait (up to FUT_HOLD_S) for this future's bar of the same minute."""
-        self.fut_id = ins.instrument_id
+    def use_fut_volume(self, ins: Instrument, roll: Roll = "nearest") -> None:
+        """Today's weighting future for `roll`. Index bars wait (up to FUT_HOLD_S) for the same
+        minute of every weighting future in use. A rule never set falls back to `nearest`."""
+        self.fut_ids[roll] = ins.instrument_id
+
+    def _live_id(self, roll: Roll) -> str | None:
+        return self.fut_ids.get(roll) or self.fut_ids.get("nearest")
+
+    @property
+    def fut_id(self) -> str | None:
+        return self._live_id("nearest")
+
+    @property
+    def fut_vol(self) -> dict[datetime, float]:
+        return self.fut_vols["nearest"]
+
+    @property
+    def fut_flow(self) -> dict[datetime, tuple[float, float]]:
+        return self.fut_flows["nearest"]
+
+    def _tracked(self) -> set[str]:
+        """Weighting futures the index bars wait for."""
+        return {i for r in self._rolls if (i := self._live_id(r)) is not None}
 
     # ---- setup ---------------------------------------------------------------------------------
     def add_feed(self, ins: Instrument, engines: dict[str, dict[str, Any]] | None = None) -> Feed:
@@ -129,20 +151,28 @@ class Pipeline:
         feed = Feed(ins, BarBuilder(ins.instrument_id, is_index, self.cal, self.provider))
         for eid, params in (engines or {}).items():
             spec = get_engine(eid)  # unknown / unready engine: fail at startup, not mid-session
+            roll = roll_of(spec.cls.Params.model_validate(params or {}))
+            if is_index:
+                self._rolls.add(roll)
             for tf in live_timeframes(eid, spec.cls.default_timeframe):
                 feed.runs.append(
-                    LiveRun(eid, params, ins, tf, self.cal, None, self._fut(ins), self._ff(ins))
-                )
+                    LiveRun(eid, params, ins, tf, self.cal, None, self._fut(ins, roll),
+                            self._ff(ins, roll))
+                )  # fmt: skip
                 feed.default_tf[run_label(eid, tf)] = tf == spec.cls.default_timeframe
         self.feeds[ins.instrument_id] = feed
         self.rebuild_runs(feed)
         return feed
 
-    def _fut(self, ins: Instrument) -> dict[datetime, float] | None:
-        return self.fut_vol if ins.instrument_type == "INDEX" else None
+    def _fut(self, ins: Instrument, roll: Roll) -> dict[datetime, float] | None:
+        return self.fut_vols[roll] if ins.instrument_type == "INDEX" else None
 
-    def _ff(self, ins: Instrument) -> dict[datetime, tuple[float, float]] | None:
-        return self.fut_flow if ins.instrument_type == "INDEX" else None
+    def _ff(self, ins: Instrument, roll: Roll) -> dict[datetime, tuple[float, float]] | None:
+        return self.fut_flows[roll] if ins.instrument_type == "INDEX" else None
+
+    @staticmethod
+    def _roll(run: LiveRun) -> Roll:
+        return roll_of(run.params)
 
     def rebuild_for(self, instrument_id: str) -> None:
         """Stored bars of `instrument_id` changed: rebuild its runs, and every index's if it is the
@@ -151,7 +181,7 @@ class Pipeline:
         for feed in list(self.feeds.values()):
             iid = feed.instrument.instrument_id
             if iid == instrument_id or (
-                instrument_id == self.fut_id and feed.instrument.instrument_type == "INDEX"
+                instrument_id in self._tracked() and feed.instrument.instrument_type == "INDEX"
             ):
                 self.rebuild_runs(feed)
 
@@ -201,11 +231,12 @@ class Pipeline:
                         first_day -= timedelta(days=1)
                 lo = starts[max(starts)]
                 bars = read_bars(c, feed.instrument.instrument_id, "1m", lo)
-                if self._fut(feed.instrument) is not None:
-                    self.fut_vol.update(fut_volume_1m(c, lo, None, self.cal))
-                    # minutes classified live win: the DB lags the tick buffer by up to a second
-                    for m, f in fut_flow_1m(c, lo, None, self.cal).items():
-                        self.fut_flow.setdefault(m, f)
+                if feed.instrument.instrument_type == "INDEX":
+                    for roll in {self._roll(r) for r in feed.runs}:
+                        self.fut_vols[roll].update(fut_volume_1m(c, lo, None, self.cal, roll))
+                        # minutes classified live win: the DB lags the tick buffer by up to 1 s
+                        for m, f in fut_flow_1m(c, lo, None, self.cal, roll).items():
+                            self.fut_flows[roll].setdefault(m, f)
             fresh = [
                 LiveRun(
                     r.engine_id,
@@ -214,8 +245,8 @@ class Pipeline:
                     r.timeframe,
                     self.cal,
                     None,
-                    self._fut(feed.instrument),
-                    self._ff(feed.instrument),
+                    self._fut(feed.instrument, self._roll(r)),
+                    self._ff(feed.instrument, self._roll(r)),
                 )  # fmt: skip
                 for r in feed.runs
             ]
@@ -235,13 +266,16 @@ class Pipeline:
         )
 
     # ---- hot path ------------------------------------------------------------------------------
-    def _classify(self, tick: PacketTick, recv: datetime) -> None:
+    def _classify(self, iid: str, tick: PacketTick, recv: datetime) -> None:
         ts = tick.exchange_ts or tick.last_ts or recv  # the time insert_ticks stores
-        self._flow.add(FlowTick(ts, tick.ltp, tick.volume, tick.bid, tick.ask))
+        fc = self._flows.setdefault(iid, FlowClassifier())
+        fc.add(FlowTick(ts, tick.ltp, tick.volume, tick.bid, tick.ask))
         m = ts.replace(second=0, microsecond=0)
-        f = self._flow.minutes.get(m)
+        f = fc.minutes.get(m)
         if f is not None:
-            self.fut_flow[m] = (f[0], f[1])
+            for r in ROLLS:
+                if self._live_id(r) == iid:
+                    self.fut_flows[r][m] = (f[0], f[1])
 
     def handle_tick(
         self, instrument_id: str, tick: PacketTick, received: datetime | None = None
@@ -256,8 +290,8 @@ class Pipeline:
             self.release_held()
         feed = self.feeds[instrument_id]
         self._ticks.append((instrument_id, tick, recv))
-        if instrument_id == self.fut_id:
-            self._classify(tick, recv)
+        if instrument_id in self._tracked():
+            self._classify(instrument_id, tick, recv)
         for bar in feed.builder.on_tick(tick, recv):
             self.process_bar(feed, bar)
         if feed.throttle.ok(now):
@@ -297,23 +331,33 @@ class Pipeline:
 
     def _route_bar(self, feed: Feed, bar: Bar) -> None:
         iid = feed.instrument.instrument_id
-        if iid == self.fut_id:
-            self.fut_vol[bar.bar_start_utc] = bar.volume
-            self._fut_last = max(self._fut_last or bar.bar_start_utc, bar.bar_start_utc)
+        tracked = self._tracked()
+        if iid in tracked:
+            for r in ROLLS:
+                if self._live_id(r) == iid:
+                    self.fut_vols[r][bar.bar_start_utc] = bar.volume
+            last = self._fut_last.get(iid)
+            self._fut_last[iid] = max(last or bar.bar_start_utc, bar.bar_start_utc)
         elif (
             feed.runs
-            and self.fut_id is not None
+            and tracked
             and (
-                self._fut_last is None
-                or self._fut_last < bar.bar_start_utc
+                not self._fut_in(bar)
                 or any(f is feed for f, _, _ in self._held)  # keep this feed's bars in order
             )
         ):
             self._held.append((feed, bar, self.clock()))
             return
         self._commit_bar(feed, bar)
-        if iid == self.fut_id and self._held:
+        if iid in tracked and self._held:
             self.release_held()
+
+    def _fut_in(self, bar: Bar) -> bool:
+        """Every weighting future in use has its bar of this minute."""
+        return all(
+            (t := self._fut_last.get(i)) is not None and bar.bar_start_utc <= t
+            for i in self._tracked()
+        )
 
     def release_held(self, force: bool = False) -> None:
         """Run held index bars whose futures minute has arrived or that waited FUT_HOLD_S."""
@@ -323,8 +367,7 @@ class Pipeline:
     def _release_held(self, force: bool) -> None:
         now, keep = self.clock(), []
         for feed, bar, t in self._held:
-            fut_in = self._fut_last is not None and bar.bar_start_utc <= self._fut_last
-            if force or fut_in or now - t >= FUT_HOLD_S:
+            if force or self._fut_in(bar) or now - t >= FUT_HOLD_S:
                 self._commit_bar(feed, bar)
             else:
                 keep.append((feed, bar, t))

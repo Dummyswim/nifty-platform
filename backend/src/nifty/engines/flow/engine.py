@@ -30,6 +30,7 @@ class FlowUi(UiParams):
 
 
 class FlowParams(EngineParams):
+    fut_roll: Literal["volume", "nearest"] = Field("volume", title="Futures roll rule")
     z_len: int = Field(50, ge=5, title="z-score window (bars with flow) [PROVISIONAL]")
     z_min: int = Field(20, ge=2, title="Bars needed before z-scores [PROVISIONAL]")
     k: float = Field(2.0, gt=0, title="Colour threshold k (z) [PROVISIONAL]")

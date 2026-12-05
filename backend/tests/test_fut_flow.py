@@ -73,4 +73,37 @@ def test_live_classifier_equals_loader_over_stored_ticks(db: Engine) -> None:
         stored = fut_flow_1m(c, OPEN, None, CAL)
     assert p.fut_flow == stored and len(stored) == 4
     run = p.feeds[IDX.instrument_id].runs[0]
-    assert run._run.ctx._flow is p.fut_flow  # noqa: SLF001  (shared by reference)
+    # flow candles roll by volume; with no volume contract set it follows the nearest one
+    assert run._run.ctx._flow is p.fut_flows["volume"]  # noqa: SLF001  (shared by reference)
+    assert p.fut_flows["volume"] == stored
+
+
+def test_live_pipeline_keeps_one_weight_per_roll_rule(db: Engine) -> None:
+    """NVS (nearest) and flow candles (volume) on the same index get their own contract's data;
+    the index bar waits for both futures' minute."""
+    with db.begin() as c:
+        upsert_instrument(c, fut_ins(DEC))
+    p = Pipeline(db, None, CAL, lambda: 0.0, provider="csv")
+    p.add_feed(IDX, {"pine.nvs_scalper": {}, "pine.flow_candles": {}})
+    p.use_fut_volume(fut_ins(NOV))
+    p.use_fut_volume(fut_ins(DEC), "volume")
+    p.add_feed(fut_ins(NOV))
+    p.add_feed(fut_ins(DEC))
+    by = {r.engine_id: r._run.ctx for r in p.feeds[IDX.instrument_id].runs}  # noqa: SLF001
+    assert by["pine.nvs_scalper"]._proxy is p.fut_vols["nearest"]  # noqa: SLF001
+    assert by["pine.flow_candles"]._proxy is p.fut_vols["volume"]  # noqa: SLF001
+    assert by["pine.flow_candles"]._flow is p.fut_flows["volume"]  # noqa: SLF001
+    i, n, d = (
+        mins(D1, 1, x, absent=x == IDX.instrument_id)[0] for x in (IDX.instrument_id, NOV, DEC)
+    )
+    p.process_bar(p.feeds[IDX.instrument_id], i)
+    p.process_bar(p.feeds[NOV], n)
+    assert p._held  # noqa: SLF001  (DEC's minute still missing)
+    p.process_bar(p.feeds[DEC], d.model_copy(update={"volume": 7.0}))
+    assert not p._held  # noqa: SLF001
+    t = i.bar_start_utc
+    assert p.fut_vols["nearest"][t] == n.volume and p.fut_vols["volume"][t] == 7.0
+    recv = datetime(2026, 11, 2, 4, 0, tzinfo=UTC)
+    for tk in ticks(4):
+        p.handle_tick(DEC, tk, recv)
+    assert p.fut_flows["volume"] and not p.fut_flows["nearest"]

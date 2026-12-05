@@ -145,3 +145,20 @@ def test_plan_record_off_has_no_planner() -> None:
 
 def test_no_underlying_no_plans() -> None:
     assert plan_feeds([_idx("INDIA VIX", "NSE", 9)], NIFTY_OPTS, {}, NOW) == []
+
+
+def test_plan_records_next_month_nifty_future_only() -> None:
+    ins = [
+        _idx("NIFTY 50", "NSE", 1),
+        _idx("SENSEX", "BSE", 2),
+        _fut("NIFTY", "NFO", date(2027, 1, 26)),
+        _fut("NIFTY", "NFO", date(2026, 12, 29)),
+        _fut("NIFTY", "NFO", date(2027, 2, 23)),
+        _fut("SENSEX", "BFO", date(2026, 12, 24)),
+        _fut("SENSEX", "BFO", date(2027, 1, 28)),
+    ]
+    by = {p.u.name: p for p in plan_feeds(ins, NIFTY_OPTS + SENSEX_OPTS, {}, NOW)}
+    n = by["NIFTY"]
+    assert n.future is not None and n.future.expiry == date(2026, 12, 29)
+    assert n.next_future is not None and n.next_future.expiry == date(2027, 1, 26)
+    assert by["SENSEX"].next_future is None

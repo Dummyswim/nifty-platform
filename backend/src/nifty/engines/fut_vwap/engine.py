@@ -9,7 +9,7 @@ NVS keeps its own VWAP (whole chart bar weighted by the bar's futures volume); t
 touch it.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -30,6 +30,9 @@ class FutVwapUi(UiParams):
 
 class FutVwapParams(EngineParams):
     mvwap_len: int = Field(50, ge=1, title="MVWAP length (bars)")
+    # which NIFTY future weights a session (nifty.db.fut_volume): volume = switch to next month
+    # once it traded more the previous session; nearest = nearest expiry (as NVS)
+    fut_roll: Literal["volume", "nearest"] = Field("volume", title="Futures roll rule")
     ui: FutVwapUi = Field(default_factory=FutVwapUi)
 
 
