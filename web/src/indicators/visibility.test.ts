@@ -11,6 +11,8 @@ describe("indicator display switches", () => {
     expect(plotVisible("pine.balu_zone", "moving_line", {}, {})).toBe(true);
     expect(plotVisible("pine.balu_zone", "or_high", {}, { show_key_levels: false })).toBe(false);
     expect(plotVisible("pine.balu_zone", "or_high", {}, { kl_or: false })).toBe(false);
+    expect(plotVisible("pine.ladder_zones", "weekly_pivot", { show_weekly_pivot: false }, {})).toBe(false);
+    expect(plotVisible("pine.ladder_zones", "daily_pivot", { show_weekly_pivot: false }, {})).toBe(true);
   });
   it("hides NVS bands and levels", () => {
     expect(plotVisible("pine.nvs_scalper", "buy_near", { show_bands: false }, {})).toBe(false);

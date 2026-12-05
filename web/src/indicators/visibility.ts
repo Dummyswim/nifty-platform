@@ -18,6 +18,11 @@ export function plotVisible(engineId: string, plot: string, ui: Bag, params: Bag
     if (plot === "moving_line" || plot === "moving_line_raw") return !off(ui.show_cvd);
     if (plot === "or_high" || plot === "or_low") return !off(params.show_key_levels) && !off(params.kl_or);
   }
+  if (engineId === "pine.ladder_zones") {
+    if (plot === "daily_pivot") return !off(ui.show_daily_pivot);
+    if (plot === "weekly_pivot") return !off(ui.show_weekly_pivot);
+    if (plot === "weekly_open") return !off(ui.show_weekly_open);
+  }
   return true;
 }
 
