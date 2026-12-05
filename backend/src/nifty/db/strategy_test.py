@@ -24,12 +24,16 @@ from nifty.analytics.strategy_test import (
     ladder_scalp_trades,
     ladder_trades,
     ladder_twin,
+    orb_vwap_signals,
+    prev_day_signals,
     random_expectancies,
     rescore_row,
     scalp_stats,
     scorecard,
     sessions_index,
     simulate,
+    vwap_pullback_signals,
+    weighted_sessions,
     zone_ok,
     zone_signals,
 )
@@ -40,6 +44,7 @@ from nifty.db.instruments import find_instrument
 from nifty.engines.base import load_builtin_engines
 from nifty.engines.ladder.parity import zone_accuracy
 from nifty.engines.runner import run_batch
+from nifty.marketdata.resample import resample
 from nifty.marketdata.validation import validate_bars
 from nifty.timeutil import Calendar
 from nifty.underlyings import of_instrument
@@ -469,3 +474,84 @@ def _ladder_rescore(
     label_candidates(rows, lambda x, y: x["key"] is not None and y["key"] == x["key"])
     return {"title": f"GTI ladder (C16 / C16b), min-stop {ms:g}", "first_col": "Version",
             "rows": rows}  # fmt: skip
+
+
+CLASSIC = ("orb15 + vwap", "prev day break", "prev day reject", "vwap pullback")
+
+
+def run_classic(
+    conn: Connection, symbol: str, cost: float, seed: int = 7, *,
+    tfs: tuple[str, ...] = RESCORE_TFS, min_stops: tuple[float, ...] = MIN_STOP_SWEEP,
+) -> dict[str, Any]:  # fmt: skip
+    """C19: classic Nifty setups x EXITS x timeframe x min-stop, judged by v1 and v2 (same cost,
+    random twin and report as C18)."""
+    cal = Calendar.load()
+    ins = find_instrument(conn, symbol)
+    if ins is None:
+        raise ValueError(f"unknown symbol {symbol!r}")
+    ok, _ = validate_bars(read_bars(conn, ins.instrument_id, "1m", None, None), cal)
+    iid = ins.instrument_id
+    fut = fut_volume_for(conn, ins, ok, cal) or {}
+    tables, all_rows, days = [], [], []
+    n_weighted = 0
+    for tf in tfs:
+        bars = [b for b in resample(ok, tf, cal) if b.finalized] if tf != "1m" else list(ok)
+        sess = sessions_index(bars, cal.session_date)
+        days = sorted(set(sess))
+        atr = atr_series(bars)
+        sigs = {
+            "orb15 + vwap": orb_vwap_signals(
+                bars, sess, lambda d: cal.session_bounds(d)[0], fut_1m=fut
+            ),
+            "prev day break": prev_day_signals(bars, sess, "break"),
+            "prev day reject": prev_day_signals(bars, sess, "reject"),
+            "vwap pullback": vwap_pullback_signals(bars, sess, fut),
+        }
+        n_weighted = weighted_sessions(bars, sess, fut)
+        rows = []
+        for setup in CLASSIC:
+            for rule in EXITS:
+                for ms in min_stops:
+                    sim = partial(_classic_sim, bars, sess, atr, rule, ms, cost, iid)
+                    sk: dict[str, int] = {}
+                    trades = [t for x in sigs[setup] if (t := sim(x, setup, sk)) is not None]
+                    rand = random_expectancies(
+                        trades, bars, sess, cal.session_date, partial(_classic_twin, sim), seed
+                    )
+                    hold = FIXED_HOLD if rule == "fixed" else SWING_HOLD
+                    j = judge(setup, trades, bars, sess, cal.session_date,
+                              timedelta(minutes=TF_MIN[tf] * hold), rand, seed)  # fmt: skip
+                    rows.append(rescore_row(
+                        f"{setup} + {rule} exit · min-stop {ms:g}", trades, sk, sess,
+                        cal.session_date, j["random_share_at_least_as_good"], cost,
+                        strat=f"{setup} + {rule}", tf=tf, min_stop=ms,
+                    ))  # fmt: skip
+        all_rows += rows
+        tables.append({"title": f"Classic setups, {tf}", "first_col": "Strategy", "rows": rows})
+    ms_sorted, tf_list = sorted(min_stops), list(tfs)
+    label_candidates(
+        all_rows,
+        lambda x, y: y["strat"] == x["strat"]
+        and ((y["min_stop"] == x["min_stop"] and _adjacent(tf_list, x["tf"], y["tf"]))
+             or (y["tf"] == x["tf"] and _adjacent(ms_sorted, x["min_stop"], y["min_stop"]))),
+    )  # fmt: skip
+    return {
+        "symbol": ins.tradingsymbol, "cost_pts": cost, "sessions": len(days),
+        "first": days[0].isoformat() if days else None,
+        "last": days[-1].isoformat() if days else None, "tables": tables,
+        "note": f"VWAP: weighted by NIFTY futures volume on {n_weighted} of {len(days)} sessions "
+                "(the only ones with stored futures minutes); TWAP on the rest, as NVS does.",
+    }  # fmt: skip
+
+
+def _classic_sim(
+    bars: Any, sess: Any, atr: Any, rule: str, ms: float, cost: float, iid: str,
+    sig: Signal, eid: str, sk: dict[str, int] | None = None,
+) -> TradeRecord | None:  # fmt: skip
+    return simulate(bars, sess, sig, rule, atr, cost, eid, iid, 1, ms, sk)  # type: ignore[arg-type]
+
+
+def _classic_twin(
+    sim: Callable[..., TradeRecord | None], s: Signal, _r: TradeRecord
+) -> TradeRecord | None:
+    return sim(s, "random")

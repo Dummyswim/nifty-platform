@@ -1210,6 +1210,7 @@ def render_rescore_markdown(r: dict[str, Any]) -> str:
         "and cannot pass. **v1** = the old rule (avg >= +1.5R etc.), superseded, shown for "
         "comparison; **Changed** = pass status differs.",
         "",
+        *([r["note"], ""] if r.get("note") else []),
         "**Minimum stop:** a computed stop (swing, trail, NVS's own, ladder) tighter than the "
         "min-stop is skipped and counted; the fixed 12-pt stop is widened to max(12, min-stop) and "
         "marked *widened*. Cost % of R = cost / average stop.",
@@ -1218,3 +1219,133 @@ def render_rescore_markdown(r: dict[str, Any]) -> str:
     for t in r["tables"]:
         lines += [f"## {t['title']}", "", *_rescore_table(t["rows"], t["first_col"]), ""]
     return "\n".join(lines)
+
+
+# ---- C19: classic Nifty setups (signals only; exits = EXITS, judged by verdict_v2) ---------------
+OR_MINUTES = 15
+PULLBACK_TREND_BARS = 6
+PULLBACK_MAX_PER_SIDE = 2
+
+
+def session_vwap(
+    bars: Sequence[Bar], sess: list[date], fut_1m: dict[datetime, float] | None = None
+) -> list[float]:
+    """Session VWAP of hlc3 as NVS computes it: each bar weighted by the NIFTY futures volume of
+    its 1m minutes (`fut_1m`; a bar with a missing minute is left out), TWAP for a session where
+    no bar has futures volume (the index itself has no volume). Includes the current bar."""
+    out: list[float] = []
+    pv = v = tp = 0.0
+    n = 0
+    for i, b in enumerate(bars):
+        if i == 0 or sess[i] != sess[i - 1]:
+            pv = v = tp = 0.0
+            n = 0
+        h3 = (b.high + b.low + b.close) / 3
+        n += 1
+        tp += h3
+        if fut_1m:
+            mins = int((b.bar_end_utc - b.bar_start_utc).total_seconds() // 60)
+            vols = [fut_1m.get(b.bar_start_utc + timedelta(minutes=k)) for k in range(mins)]
+            if all(x is not None for x in vols):
+                w = sum(x for x in vols if x is not None)
+                if w > 0:
+                    pv, v = pv + h3 * w, v + w
+        out.append(pv / v if v > 0 else tp / n)
+    return out
+
+
+def weighted_sessions(bars: Sequence[Bar], sess: list[date], fut_1m: dict[datetime, float]) -> int:
+    """Sessions in which at least one bar has futures volume (VWAP truly volume-weighted)."""
+    return len({sess[i] for i, b in enumerate(bars) if b.bar_start_utc in fut_1m})
+
+
+def orb_vwap_signals(
+    bars: Sequence[Bar], sess: list[date], session_open: Callable[[date], datetime],
+    or_minutes: int = OR_MINUTES, fut_1m: dict[datetime, float] | None = None,
+) -> list[Signal]:  # fmt: skip
+    """Opening range = bars starting in the first `or_minutes`. After it, the first close above the
+    range high with the close above session VWAP is a long; the mirror a short; one each per day."""
+    vw = session_vwap(bars, sess, fut_1m)
+    out: list[Signal] = []
+    hi = lo = math.nan
+    done: set[str] = set()
+    for i, b in enumerate(bars):
+        if i == 0 or sess[i] != sess[i - 1]:
+            hi, lo, done = -math.inf, math.inf, set()
+        end = session_open(sess[i]) + timedelta(minutes=or_minutes)
+        if b.bar_start_utc < end:
+            hi, lo = max(hi, b.high), min(lo, b.low)
+            continue
+        if not math.isfinite(hi):
+            continue
+        if "long" not in done and b.close > hi and b.close > vw[i]:
+            out.append(Signal(i, "long"))
+            done.add("long")
+        if "short" not in done and b.close < lo and b.close < vw[i]:
+            out.append(Signal(i, "short"))
+            done.add("short")
+    return out
+
+
+def prev_day_signals(
+    bars: Sequence[Bar], sess: list[date], mode: Literal["break", "reject"]
+) -> list[Signal]:
+    """Previous session's high / low (from these bars). `break`: the first close above PDH (long)
+    / below PDL (short) after the previous close was not beyond it. `reject`: the first bar whose
+    high reaches PDH but closes back below it (short), mirrored at PDL (long). One per level per
+    day."""
+    hl: dict[date, tuple[float, float]] = {}
+    for b, d in zip(bars, sess, strict=True):
+        h, lo = hl.get(d, (-math.inf, math.inf))
+        hl[d] = (max(h, b.high), min(lo, b.low))
+    days = sorted(hl)
+    prev = {d: hl[days[k - 1]] for k, d in enumerate(days) if k}
+    out: list[Signal] = []
+    done: set[tuple[date, str]] = set()
+    for i, b in enumerate(bars):
+        d = sess[i]
+        if d not in prev:
+            continue
+        pdh, pdl = prev[d]
+        pc = bars[i - 1].close if i and sess[i - 1] == d else b.open
+        if mode == "break":
+            if (d, "h") not in done and b.close > pdh >= pc:
+                out.append(Signal(i, "long"))
+                done.add((d, "h"))
+            if (d, "l") not in done and b.close < pdl <= pc:
+                out.append(Signal(i, "short"))
+                done.add((d, "l"))
+        else:
+            if (d, "h") not in done and b.high >= pdh > b.close and pc < pdh:
+                out.append(Signal(i, "short"))
+                done.add((d, "h"))
+            if (d, "l") not in done and b.low <= pdl < b.close and pc > pdl:
+                out.append(Signal(i, "long"))
+                done.add((d, "l"))
+    return out
+
+
+def vwap_pullback_signals(
+    bars: Sequence[Bar], sess: list[date], fut_1m: dict[datetime, float] | None = None
+) -> list[Signal]:
+    """Uptrend: the previous PULLBACK_TREND_BARS closes all above session VWAP and VWAP higher than
+    that many bars ago; signal = the bar's low touches VWAP and it closes above it (long). Mirror
+    for shorts; at most PULLBACK_MAX_PER_SIDE per side per day."""
+    vw = session_vwap(bars, sess, fut_1m)
+    n = PULLBACK_TREND_BARS
+    out: list[Signal] = []
+    count: dict[tuple[date, str], int] = {}
+    for i, b in enumerate(bars):
+        j = i - n
+        if j < 0 or sess[j] != sess[i]:
+            continue
+        prior = range(j, i)
+        for side in ("long", "short"):
+            s = 1 if side == "long" else -1
+            trend = all(s * (bars[k].close - vw[k]) > 0 for k in prior) and s * (vw[i] - vw[j]) > 0
+            touch = (b.low <= vw[i] < b.close) if s > 0 else (b.high >= vw[i] > b.close)
+            key = (sess[i], side)
+            if trend and touch and count.get(key, 0) < PULLBACK_MAX_PER_SIDE:
+                out.append(Signal(i, side))
+                count[key] = count.get(key, 0) + 1
+    return out

@@ -486,6 +486,22 @@ def _strategy_test(a: argparse.Namespace) -> int:
 
     with get_engine().connect() as c:
         nvs = json.loads(a.nvs_params) if a.nvs_params else None
+        if a.classic:
+            from nifty.analytics.strategy_test import render_rescore_markdown
+
+            sweep = tuple(sorted({float(x) for x in a.min_stop_sweep.split(",")} | {a.min_stop}))
+            cr = strategy_test.run_classic(
+                c, a.symbol, a.cost_pts, tfs=tuple(a.timeframes.split(",")), min_stops=sweep
+            )
+            md = render_rescore_markdown(cr).replace(
+                "# Strategy re-score (C18)", "# Classic Nifty setups (C19)", 1
+            )
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
         if a.rescore:
             from nifty.analytics.strategy_test import render_rescore_markdown
 
@@ -634,6 +650,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--min-stop-sweep", default="10,15,20", help="min-stops for --rescore")
     p.add_argument(
         "--rescore", action="store_true", help="NVS / Balu (+ ladder) under pass rules v1 and v2"
+    )
+    p.add_argument(
+        "--classic",
+        action="store_true",
+        help="ORB15+VWAP, previous-day break / reject, VWAP pullback (C19)",
     )
     # C16b (with --ladder): scalper candle stop on the ladder's first touches; comma lists = grid
     p.add_argument("--stop", choices=["zone", "candle"], default="zone", help="ladder stop rule")
