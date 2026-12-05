@@ -500,6 +500,25 @@ def _strategy_test(a: argparse.Namespace) -> int:
             else:
                 print(md)
             return 0
+        if a.stop == "candle":
+            from nifty.analytics.strategy_test import Buffer, render_scalp_markdown
+
+            def buf(x: str) -> Buffer:
+                return Buffer(0.0, float(x[:-3])) if x.endswith("atr") else Buffer(float(x))
+
+            sr = strategy_test.run_ladder_scalp(
+                c, a.symbol, a.cost_pts, tfs=tuple(a.tf.split(",")),
+                triggers=tuple(a.trigger.split(",")), targets=tuple(a.target.split(",")),
+                zones=tuple(a.zones.split(",")), bufs=tuple(buf(x) for x in a.buf.split(",")),
+            )  # fmt: skip
+            c16 = render_markdown([strategy_test.run_ladder(c, a.symbol, a.cost_pts)])
+            md = c16 + "\n\n" + render_scalp_markdown(sr)
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
         runs = (
             [strategy_test.run_ladder(c, a.symbol, a.cost_pts)]
             if a.ladder
@@ -595,6 +614,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--zone-filter", action="store_true", help="NVS / Balu trades filtered by ladder zones"
     )
+    # C16b (with --ladder): scalper candle stop on the ladder's first touches; comma lists = grid
+    p.add_argument("--stop", choices=["zone", "candle"], default="zone", help="ladder stop rule")
+    p.add_argument("--buf", default="2,1,0.5atr", help="candle-stop buffer(s): pts or <k>atr")
+    p.add_argument("--target", default="r1,r2", help="r1 = 1.7R, r2 = min(+80 pts, next edge)")
+    p.add_argument("--trigger", default="touch,reject", help="touch | reject")
+    p.add_argument("--tf", default="1m,3m", help="chart timeframe(s) for --stop candle")
+    p.add_argument("--zones", default="inner,all", help="inner | all")
     args = ap.parse_args(argv)
     if args.cmd == "hash-password":
         pw = getpass.getpass("Password: ")

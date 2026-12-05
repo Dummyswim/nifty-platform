@@ -64,3 +64,11 @@ Zones were kept only if they worked as signals, as a filter, or combined with th
 two failed. The candles cannot be tested yet: only 5 sessions of NIFTY futures 1m volume are
 stored, and Kite has no intraday history for expired contracts. They need about 60 recorded
 sessions (around early March 2027). Until then the ladder is display only.
+
+## C16b: scalper candle stop (`strategy-test --ladder --stop candle`)
+Same first touches, but with a stop beyond the trigger candle ± buffer, a 1.7R or "min(+80, next edge)" target, on 1m and 3m,
+using the touch or reject trigger, inner or all zones, and buffers of 2 / 1 / 0.5 ATR (48 rows). **No row passes. 46 FAIL (negative
+after cost) and 2 are positive only on 8–9 trades.** The candle stop now loses exactly 1R gross (2 gap fills in the
+grid), yet losers still net about −1.5R. Risk is about 5–7 pts, so the 3-pt cost alone costs about 0.5R a trade. Win rates of
+29–33 % sit below the 43–49 % break-even. The reject trigger fires only 6–9 times in 133 sessions.
+**GTI (ladder) goes back to display-only** (the brief said this was the last test before the candle data).

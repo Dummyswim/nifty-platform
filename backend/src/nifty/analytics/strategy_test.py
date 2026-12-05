@@ -224,6 +224,10 @@ def monthly(
     ]
 
 
+def _avg(v: Sequence[float]) -> float:
+    return mean(v) if v else math.nan
+
+
 LADDER_TARGET_R = 1.7
 
 
@@ -451,6 +455,7 @@ def scorecard(
         "avg_win_pts": avg_win, "avg_loss_pts": avg_loss, "profit_factor": pf,
         "max_drawdown_pts": dd, "longest_losing_streak": int(longest), "avg_r": avg_r,
         "avg_net_pts": avg_net, "tuning_net_pts": sum(tune), "heldout_net_pts": sum(held),
+        "tuning_avg_pts": _avg(tune), "heldout_avg_pts": _avg(held),
     }  # fmt: skip
 
 
@@ -712,10 +717,6 @@ def filter_lift(base: Sequence[float], kept: Sequence[float], seed: int, sets: i
     return hits / sets
 
 
-def _avg(v: Sequence[float]) -> float:
-    return mean(v) if v else math.nan
-
-
 def filter_row(
     name: str, mode: str, base: Sequence[TradeRecord], kept: Sequence[TradeRecord],
     heldout: Callable[[TradeRecord], bool], seed: int,
@@ -779,6 +780,258 @@ def render_filter_markdown(runs: Sequence[dict[str, Any]]) -> str:
                 f"{'n/a' if math.isnan(x['subset_share']) else f'{x["subset_share"]:.2f}'} | "
                 f"{_n(x['heldout_all'])} / {_n(x['heldout_kept'])} | "
                 f"{_f(x['win_kept'], '.0f')} | **{x['label']}** |"
+            )
+        lines.append("")
+    return "\n".join(lines)
+
+
+# ---- C16b: scalper execution (candle stop) on the ladder's first touches -----------------------
+SCALP_TARGET_CAP_PTS = 80.0  # R2: "zone to zone", about 80 points
+SCALP_MIN_R_PTS = 3.0  # below this the 3-pt cost dominates
+SCALP_MAX_R_ATR = 1.0  # risk wider than 1 x ATR(14) of the chart TF is skipped, never tightened
+
+
+@dataclass(frozen=True)
+class Buffer:
+    pts: float = 2.0
+    atr: float | None = None  # when set, the buffer is atr x ATR(14) of the chart TF
+
+    def of(self, a: float) -> float:
+        return self.pts if self.atr is None else self.atr * a
+
+    @property
+    def label(self) -> str:
+        return f"{self.pts:g} pts" if self.atr is None else f"{self.atr:g} ATR"
+
+
+def r2_target(lad: Ladder, side: Literal["long", "short"], entry: float) -> float:
+    """min(entry + 80, next ladder edge above the entry) for longs: Demand Target -> Demand bottom
+    -> the open -> Supply bottom -> Supply Target bottom; mirrored for shorts."""
+    z = lad.zones
+    if side == "long":
+        edges = [z[k][0] for k in ("demand", "supply", "supply_target") if k in z] + [lad.anchor]
+        nxt = min((x for x in edges if x > entry), default=math.inf)
+        return min(entry + SCALP_TARGET_CAP_PTS, nxt)
+    edges = [z[k][1] for k in ("supply", "demand", "demand_target") if k in z] + [lad.anchor]
+    nxt = max((x for x in edges if x < entry), default=-math.inf)
+    return max(entry - SCALP_TARGET_CAP_PTS, nxt)
+
+
+def candle_exit(
+    bars: Sequence[Bar], sess: list[date], sig_i: int, side: Literal["long", "short"],
+    stop: float, target: float, cost: float, engine_id: str, instrument_id: str, tag: str,
+) -> tuple[TradeRecord, int]:  # fmt: skip
+    """Entry at bars[sig_i + 1].open; resting stop and target from the entry bar on
+    (`step_bar`, conservative: a bar hitting both = stop; a gap through the stop fills at the
+    open and its overshoot is flagged); flat at the session's last close."""
+    e, end = sig_i + 1, _session_end(sess, sig_i)
+    s = 1.0 if side == "long" else -1.0
+    entry = bars[e].open
+    risk = s * (entry - stop)
+    mae = mfe = 0.0
+    flags = [f"risk_pts={risk:.2f}", f"target_pts={s * (target - entry):.2f}"]
+    k = e
+    while True:
+        o = step_bar(side, entry, stop, target, bars[k], "conservative")
+        mae, mfe = max(mae, o.mae), max(mfe, o.mfe)
+        reason, px = o.reason, o.px
+        if reason == "STOP" and "gap_through_stop" in o.flags:
+            flags.append(f"overshoot_pts={s * (stop - px):.2f}")
+        if reason is None and k == end:
+            reason, px = "EOD", bars[k].close
+        if reason is not None:
+            break
+        k += 1
+    gross = s * (px - entry)
+    return (
+        TradeRecord(
+            trade_id=f"{engine_id}:{tag}:{bars[sig_i].bar_start_utc.isoformat()}",
+            engine_id=engine_id, instrument_id=instrument_id, side=side,
+            signal_bar_start=bars[sig_i].bar_start_utc, entry_time=bars[e].bar_start_utc,
+            entry_px=entry, exit_time=bars[k].bar_end_utc, exit_px=px, exit_reason=reason,
+            gross_pts=gross, cost_pts=cost, net_pts=gross - cost, r_multiple=(gross - cost) / risk,
+            mae_pts=mae, mfe_pts=mfe, bars_held=k - e + 1, execution_mode="conservative",
+            flags=flags,
+        ),
+        k,
+    )  # fmt: skip
+
+
+def candle_plan(
+    bars: Sequence[Bar], sess: list[date], i: int, side: Literal["long", "short"],
+    atr: Sequence[float], buf: Buffer,
+) -> tuple[float, float] | str:  # fmt: skip
+    """(entry, stop) for a signal on bar i, or the skip reason."""
+    e = i + 1
+    if e >= len(bars) or sess[e] != sess[i]:
+        return "no_next_bar"
+    a = atr[i]
+    if a != a or a <= 0:
+        return "no_atr"
+    entry = bars[e].open
+    stop = bars[i].low - buf.of(a) if side == "long" else bars[i].high + buf.of(a)
+    risk = entry - stop if side == "long" else stop - entry
+    if risk < SCALP_MIN_R_PTS:
+        return "r_below_3pts"
+    if risk > SCALP_MAX_R_ATR * a:
+        return "r_above_1atr"
+    return entry, stop
+
+
+def ladder_scalp_trades(
+    bars: Sequence[Bar], sess: list[date], ladders: Sequence[Ladder], atr: Sequence[float],
+    cost: float, engine_id: str, instrument_id: str, *,
+    trigger: Literal["touch", "reject"] = "touch", target: Literal["r1", "r2"] = "r1",
+    zones: tuple[str, ...] = ("supply", "demand"), buf: Buffer = Buffer(), tag: str = "scalp",
+) -> tuple[list[TradeRecord], dict[str, int]]:  # fmt: skip
+    """C16b: daily ladder, first touch of each zone per day (T1 touch: low <= Demand top / high >=
+    Supply bottom; T2 reject: touch and the bar closes back on the zone's near side, beyond its far
+    edge, and in the trade's direction), candle stop beyond the trigger bar +- buffer, target 1.7R
+    (r1) or `r2_target`. One position at a time; returns (trades, skip counts)."""
+    by_day: dict[date, Ladder] = {}
+    starts = {x.start: x for x in ladders if x.tf == "1d"}
+    for i, b in enumerate(bars):
+        if b.bar_start_utc in starts:
+            by_day[sess[i]] = starts[b.bar_start_utc]
+    used: set[tuple[date, str]] = set()
+    skips: dict[str, int] = {}
+    out: list[TradeRecord] = []
+    busy_until = -1
+    for i, b in enumerate(bars):
+        lad = by_day.get(sess[i])
+        if lad is None or lad.start > b.bar_start_utc:
+            continue
+        for zn in zones:
+            if (sess[i], zn) in used or zn not in lad.zones:
+                continue
+            bot, top = lad.zones[zn]
+            long = zn.startswith("demand")
+            if not (b.low <= top if long else b.high >= bot):
+                continue
+            used.add((sess[i], zn))
+            if i <= busy_until:
+                skips["in_trade"] = skips.get("in_trade", 0) + 1
+                continue
+            if trigger == "reject" and not (
+                (b.close >= bot and b.close > b.open)
+                if long
+                else (b.close <= top and b.close < b.open)
+            ):
+                skips["not_rejected"] = skips.get("not_rejected", 0) + 1
+                continue
+            side: Literal["long", "short"] = "long" if long else "short"
+            plan = candle_plan(bars, sess, i, side, atr, buf)
+            if isinstance(plan, str):
+                skips[plan] = skips.get(plan, 0) + 1
+                continue
+            entry, stop = plan
+            r = entry - stop if long else stop - entry
+            tgt = (
+                entry + (1 if long else -1) * LADDER_TARGET_R * r
+                if target == "r1"
+                else r2_target(lad, side, entry)
+            )
+            if (tgt - entry) * (1 if long else -1) <= 0:
+                skips["no_room"] = skips.get("no_room", 0) + 1
+                continue
+            t, k = candle_exit(bars, sess, i, side, stop, tgt, cost, engine_id, instrument_id,
+                               f"{tag}:{zn}")  # fmt: skip
+            out.append(t)
+            busy_until = k
+    return out, skips
+
+
+def candle_twin(
+    bars: Sequence[Bar], sess: list[date], sig: Signal, real: TradeRecord, atr: Sequence[float],
+    buf: Buffer, target: str, cost: float, instrument_id: str,
+) -> TradeRecord | None:  # fmt: skip
+    """Random twin: random bar and side, the same candle stop and skip rules, target 1.7R (r1) or
+    the real trade's target distance (r2)."""
+    plan = candle_plan(bars, sess, sig.i, sig.side, atr, buf)
+    if isinstance(plan, str):
+        return None
+    entry, stop = plan
+    s = 1.0 if sig.side == "long" else -1.0
+    if target == "r1":
+        tgt = entry + s * LADDER_TARGET_R * abs(entry - stop)
+    else:
+        fl = dict(f.split("=") for f in real.flags if "=" in f)
+        tgt = entry + s * float(fl["target_pts"])
+    return candle_exit(bars, sess, sig.i, sig.side, stop, tgt, cost, "random", instrument_id,
+                       "random")[0]  # fmt: skip
+
+
+def scalp_stats(trades: Sequence[TradeRecord]) -> dict[str, Any]:
+    win = [t.r_multiple for t in trades if t.net_pts > 0 and t.r_multiple is not None]
+    loss = [t.r_multiple for t in trades if t.net_pts <= 0 and t.r_multiple is not None]
+    over = [float(f.split("=")[1]) for t in trades for f in t.flags if f.startswith("overshoot")]
+    return {
+        "avg_winner_r": _avg(win), "avg_loser_r": _avg(loss), "gap_stops": len(over),
+        "avg_overshoot_pts": _avg(over),
+        "exits": {r: sum(t.exit_reason == r for t in trades) for r in ("TARGET", "STOP", "EOD")},
+    }  # fmt: skip
+
+
+def render_scalp_markdown(runs: Sequence[dict[str, Any]]) -> str:
+    rows = [x for r in runs for x in r["rows"]]
+    main = [x for x in rows if not x["sensitivity"]]
+    head = runs[0]
+    passes = [x for x in rows if x["scorecard"]["label"] == "PASS"]
+    lines = [
+        "# C16b: ladder first touches with a scalper candle stop",
+        "",
+        f"Data: {head['sessions']} sessions, {head['first']} to {head['last']}; "
+        f"{head['cost_pts']:g} pts cost per trade. Daily ladder, first touch of each zone per day, "
+        "entry at the next bar's open, stop = trigger bar's low - buffer (long) / high + buffer "
+        "(short), resting stop and target from the entry bar (a bar hitting both = stop; a gap "
+        f"through the stop fills at the open), flat at the close. Skipped: R < "
+        f"{SCALP_MIN_R_PTS:g} pts or R > {SCALP_MAX_R_ATR:g} x ATR(14) of the chart timeframe. "
+        "R2 target = min(entry + 80 pts, next ladder edge).",
+        "",
+        "Pass rules (all): >= 60 sessions, >= ~100 trades, avg R >= +1.5R after cost, better than "
+        "random entries (share < 0.05), profitable in tuning AND held-out, profit factor > 1.3, "
+        "no single month makes all the profit. Note: with a 1.7R target no trade can earn more "
+        "than ~+1.7R, so a +1.5R AVERAGE needs ~95 % winners.",
+        "",
+        f"**{len(main)} main rows + {len(rows) - len(main)} buffer-sensitivity rows**: chance "
+        f"alone would pass about {len(rows) * MAX_RANDOM_SHARE:.1f} of them. A pass counts only "
+        "if its neighbours (same version on the other timeframe, or with the other buffers) are "
+        "positive too.",
+        "",
+    ]
+    if not passes:
+        verdict = "no version passes. **GTI (ladder) goes back to display-only.**"
+    elif any(x["confirmed"] for x in passes):
+        verdict = "a confirmed pass exists (see the table): GTI stays under test."
+    else:
+        verdict = "only unconfirmed (marginal) passes. **GTI (ladder) goes back to display-only.**"
+    lines += [f"**Verdict:** {verdict}", ""]
+    for r in runs:
+        lines += [
+            f"## {r['timeframe']}",
+            "",
+            "| Version | Trades | Skipped | Win % | BE win % | Avg net | Avg R | Avg loser R | "
+            "Avg winner R | PF | Max DD | Losing streak | Gap stops (avg overshoot) | Beat random "
+            "(p) | Tuning / held-out avg net | Verdict |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        ]
+        for x in r["rows"]:
+            c, st = x["scorecard"], x["stats"]
+            p = x["random_share"]
+            beat = "n/a" if p != p else f"{'yes' if p < MAX_RANDOM_SHARE else 'no'} ({p:.2f})"
+            sk = ", ".join(f"{k} {v}" for k, v in sorted(x["skips"].items())) or "0"
+            ov = f"{st['gap_stops']} ({_f(st['avg_overshoot_pts'], '.1f')})"
+            name = x["name"] + (" *(sensitivity)*" if x["sensitivity"] else "")
+            conf = "" if c["label"] != "PASS" else (" (confirmed)" if x["confirmed"] else
+                                                    " (unconfirmed)")  # fmt: skip
+            lines.append(
+                f"| {name} | {x['n_trades']} | {sk} | {_f(c['win_pct'], '.0f')} | "
+                f"{_f(c['breakeven_win_pct'], '.0f')} | {_f(c['avg_net_pts'])} | "
+                f"{_f(c['avg_r'])} | {_f(st['avg_loser_r'])} | {_f(st['avg_winner_r'])} | "
+                f"{_f(c['profit_factor'], '.2f')} | {_f(c['max_drawdown_pts'], '.0f')} | "
+                f"{c['longest_losing_streak']} | {ov} | {beat} | "
+                f"{_f(c['tuning_avg_pts'])} / {_f(c['heldout_avg_pts'])} | "
+                f"**{c['label']}**{conf}: {c['reason']} |"
             )
         lines.append("")
     return "\n".join(lines)

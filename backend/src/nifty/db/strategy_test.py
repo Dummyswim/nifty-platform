@@ -13,14 +13,18 @@ from nifty.analytics.strategy_test import (
     FIXED_HOLD,
     SWING_HOLD,
     ZONE_FILTERS,
+    Buffer,
     Ladder,
     Signal,
     atr_series,
+    candle_twin,
     filter_row,
     judge,
+    ladder_scalp_trades,
     ladder_trades,
     ladder_twin,
     random_expectancies,
+    scalp_stats,
     scorecard,
     sessions_index,
     simulate,
@@ -273,3 +277,96 @@ def run_zone_filter(
         "sessions": len(days), "first": days[0].isoformat() if days else None,
         "last": days[-1].isoformat() if days else None, "rows": rows,
     }  # fmt: skip
+
+
+SCALP_TFS = ("1m", "3m")
+SCALP_ZONES = {
+    "inner": ("supply", "demand"),
+    "all": ("supply_target", "supply", "demand", "demand_target"),
+}
+
+
+def run_ladder_scalp(
+    conn: Connection,
+    symbol: str,
+    cost: float,
+    seed: int = 7,
+    *,
+    tfs: tuple[str, ...] = SCALP_TFS,
+    triggers: tuple[str, ...] = ("touch", "reject"),
+    targets: tuple[str, ...] = ("r1", "r2"),
+    zones: tuple[str, ...] = ("inner", "all"),
+    bufs: tuple[Buffer, ...] = (Buffer(2.0), Buffer(1.0), Buffer(0.0, 0.5)),
+) -> list[dict[str, Any]]:
+    """C16b grid: one row per tf x trigger x target x zones x buffer; the first buffer is the main
+    one, the others are sensitivity rows. One result per timeframe."""
+    load_builtin_engines()
+    cal = Calendar.load()
+    ins = find_instrument(conn, symbol)
+    if ins is None:
+        raise ValueError(f"unknown symbol {symbol!r}")
+    ok, _ = validate_bars(read_bars(conn, ins.instrument_id, "1m", None, None), cal)
+    eid, iid = "pine.ladder_zones", ins.instrument_id
+    runs = []
+    for tf in tfs:
+        res = run_batch(eid, {}, ok, tf, instrument=ins, calendar=cal)
+        bars = res.bars
+        sess = sessions_index(bars, cal.session_date)
+        atr = atr_series(bars)
+        ladders = [
+            Ladder(e.bar_start_utc, e.payload["tf"], e.payload["anchor_pts"],
+                   {k: (v[0], v[1]) for k, v in e.payload["zones"].items()})
+            for e in res.events if e.event_type == "ladder"
+        ]  # fmt: skip
+        rows = []
+        for trig in triggers:
+            for tgt in targets:
+                for zs in zones:
+                    for bi, buf in enumerate(bufs):
+                        name = f"{trig} / {tgt} / {zs} / buf {buf.label}"
+                        trades, skips = ladder_scalp_trades(
+                            bars, sess, ladders, atr, cost, eid, iid, trigger=trig,  # type: ignore[arg-type]
+                            target=tgt, zones=SCALP_ZONES[zs], buf=buf, tag=name,  # type: ignore[arg-type]
+                        )  # fmt: skip
+                        rand = random_expectancies(
+                            trades, bars, sess, cal.session_date,
+                            partial(_scalp_twin, bars, sess, atr, buf, tgt, cost, iid), seed,
+                        )  # fmt: skip
+                        j = judge(name, trades, bars, sess, cal.session_date,
+                                  timedelta(hours=7), rand, seed)  # fmt: skip
+                        share = j["random_share_at_least_as_good"]
+                        rows.append({
+                            "name": name, "key": (trig, tgt, zs), "buf": buf.label,
+                            "sensitivity": bi > 0, "n_trades": len(trades), "skips": skips,
+                            "random_share": share, "random_avg_pts": j["random_avg_pts"],
+                            "scorecard": scorecard(trades, sess, cal.session_date, share),
+                            "stats": scalp_stats(trades),
+                        })  # fmt: skip
+        days = sorted(set(sess))
+        runs.append({
+            "symbol": ins.tradingsymbol, "timeframe": tf, "cost_pts": cost,
+            "sessions": len(days), "first": days[0].isoformat(), "last": days[-1].isoformat(),
+            "rows": rows,
+        })  # fmt: skip
+    _confirm(runs)
+    return runs
+
+
+def _scalp_twin(
+    bars: Any, sess: Any, atr: Any, buf: Buffer, tgt: str, cost: float, iid: str,
+    s: Signal, r: TradeRecord,
+) -> TradeRecord | None:  # fmt: skip
+    return candle_twin(bars, sess, s, r, atr, buf, tgt, cost, iid)
+
+
+def _confirm(runs: list[dict[str, Any]]) -> None:
+    """A pass is confirmed when a neighbour (same version on another timeframe, or the same row
+    with another buffer) has a positive average net."""
+    rows = [(r["timeframe"], x) for r in runs for x in r["rows"]]
+    for tf, x in rows:
+        x["confirmed"] = any(
+            y["key"] == x["key"]
+            and ((t != tf) == (y["buf"] == x["buf"]))  # other tf + same buf, or same tf + other buf
+            and (y["scorecard"]["avg_net_pts"] or 0) > 0
+            for t, y in rows
+        )

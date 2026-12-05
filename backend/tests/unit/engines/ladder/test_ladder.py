@@ -10,10 +10,13 @@ from typing import Any
 import pytest
 
 from nifty.analytics.strategy_test import (
+    Buffer,
     Ladder,
     filter_lift,
+    ladder_scalp_trades,
     ladder_trades,
     ladder_twin,
+    r2_target,
     scorecard,
     sessions_index,
     zone_ok,
@@ -304,3 +307,68 @@ def test_filter_lift_share() -> None:
     assert filter_lift(base, [40.0, 45.0, 49.0], seed=1) < 0.01  # picks the best trades
     assert filter_lift(base, [-40.0, -45.0, -49.0], seed=1) > 0.99
     assert math.isnan(filter_lift(base, [], seed=1))
+
+
+# ---- C16b: scalper candle stop -------------------------------------------------------------------
+_SCALP_ZONES = {"demand": (22470.0, 22490.0), "supply": (22710.0, 22730.0),
+                "demand_target": (22380.0, 22400.0), "supply_target": (22800.0, 22820.0)}  # fmt: skip
+
+
+def _scalp(path: list[tuple[float, float, float, float]], anchor: float = 22600.0) -> Any:
+    day = date(2026, 10, 6)
+    t0 = CAL.session_bounds(day)[0]
+    bars = [bar(t0 + timedelta(minutes=i), *p) for i, p in enumerate(path)]
+    return bars, sessions_index(bars, CAL.session_date), Ladder(t0, "1d", anchor, _SCALP_ZONES)
+
+
+_B0 = (22520.0, 22525.0, 22505.0, 22510.0)
+_TRIG = (22500.0, 22502.0, 22480.0, 22488.0)  # touches Demand (low <= 22490), closes inside
+_ENTRY = (22486.0, 22495.0, 22482.0, 22492.0)  # fill 22486, R = 22486 - 22478 = 8
+
+
+def _run(path: list[tuple[float, float, float, float]], **kw: Any) -> Any:
+    bars, sess, lad = _scalp(path)
+    return ladder_scalp_trades(bars, sess, [lad], [20.0] * len(bars), 3.0, "e", "c", **kw)
+
+
+def test_scalp_candle_stop_target_r1() -> None:
+    tr, _ = _run([_B0, _TRIG, _ENTRY, (22492, 22500, 22490, 22498)], buf=Buffer(2.0))
+    t = tr[0]
+    assert (t.side, t.entry_px, t.exit_reason) == ("long", 22486.0, "TARGET")
+    assert t.exit_px == pytest.approx(22499.6)
+    assert t.gross_pts == pytest.approx(1.7 * 8) and t.net_pts == pytest.approx(13.6 - 3)
+    assert t.r_multiple == pytest.approx(10.6 / 8)
+
+
+def test_scalp_same_bar_stop_and_target_is_stop() -> None:
+    tr, _ = _run([_B0, _TRIG, _ENTRY, (22492, 22500, 22470, 22495)])
+    assert tr[0].exit_reason == "STOP" and tr[0].exit_px == 22478.0
+
+
+def test_scalp_gap_through_stop_fills_open() -> None:
+    tr, _ = _run([_B0, _TRIG, _ENTRY, (22470, 22475, 22465, 22472)])
+    assert tr[0].exit_reason == "STOP" and tr[0].exit_px == 22470.0
+    assert "overshoot_pts=8.00" in tr[0].flags
+
+
+def test_scalp_second_touch_no_trade() -> None:
+    later = [(22492, 22500, 22490, 22498), (22498, 22499, 22481, 22489), _ENTRY,
+             (22492, 22500, 22490, 22498)]  # fmt: skip
+    tr, _ = _run([_B0, _TRIG, _ENTRY, *later])
+    assert len(tr) == 1
+
+
+def test_scalp_reject_trigger() -> None:
+    closes_below = (22500.0, 22502.0, 22460.0, 22465.0)  # closes below Demand bottom 22470
+    tr, sk = _run([_B0, closes_below, _ENTRY, _ENTRY], trigger="reject")
+    assert tr == [] and sk == {"not_rejected": 1}
+    up_close = (22484.0, 22492.0, 22480.0, 22488.0)  # close inside and above its open
+    assert len(_run([_B0, up_close, _ENTRY, _ENTRY], trigger="reject")[0]) == 1
+
+
+def test_scalp_r2_target_cap_or_next_edge() -> None:
+    _, _, lad = _scalp([_B0])
+    assert r2_target(lad, "long", 22486.0) == 22566.0  # open 22600 is further than +80
+    near = Ladder(lad.start, "1d", 22520.0, _SCALP_ZONES)
+    assert r2_target(near, "long", 22486.0) == 22520.0  # the open is nearer
+    assert r2_target(lad, "short", 22715.0) == 22635.0  # mirrored: open 22600 further than -80
