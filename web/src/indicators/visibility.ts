@@ -48,6 +48,11 @@ export function overlayFor(engineId: string, el: El, ui: Bag, params: Bag): El |
     }
     if (el.id.startsWith("kl:")) return off(params.show_key_levels) ? null : el;
   }
-  if (engineId === "pine.flow_candles" && el.id.endsWith(":bubble")) return off(ui.show_bubbles) ? null : el;
+  if (engineId === "pine.flow_candles" && el.id.endsWith(":bubble")) {
+    if (off(ui.show_bubbles)) return null;
+    const key = el.style.role === "buy" ? "color_bubble_buy" : "color_bubble_sell";
+    const c = ui[key];
+    return typeof c === "string" ? { ...el, style: { ...el.style, color: c } } : el;
+  }
   return el;
 }

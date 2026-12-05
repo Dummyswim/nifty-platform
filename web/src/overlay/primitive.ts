@@ -52,7 +52,7 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
       draw: (target) => {
         target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
           for (const e of this.els) {
-            const col = roleColor(e.style.role, this.colors);
+            const col = typeof e.style.color === "string" ? e.style.color : roleColor(e.style.role, this.colors);
             ctx.save();
             ctx.strokeStyle = ctx.fillStyle = col;
             ctx.lineWidth = Number(e.style.width ?? 1.5);

@@ -36,19 +36,32 @@ export function plotLayers(engine: Engine, plots: Plots, barSec: number, ui: Rec
     }));
 }
 
-/** Candle colours of `pine.flow_candles` codes (C21): 1 blue major buying, 2 black major selling,
- *  3 yellow operator / absorption, 4 parrot green exhaustion. */
-export const FLOW_COLORS: Record<number, string> = { 1: "#2962ff", 2: "#000000", 3: "#ffd600", 4: "#76ff03" };
+/** Default candle colours of `pine.flow_candles` codes (C21): 1 strong buying (blue), 2 strong selling
+ *  (magenta: black was invisible on a dark chart), 3 operator / absorption (yellow), 4 exhaustion (parrot
+ *  green). The engine's `ui.color_*` settings override them. */
+export const FLOW_COLORS: Record<number, string> = { 1: "#2962ff", 2: "#e040fb", 3: "#ffd600", 4: "#76ff03" };
+const FLOW_UI_KEYS: Record<number, string> = { 1: "color_strong_buy", 2: "color_strong_sell", 3: "color_operator", 4: "color_exhaustion" };
+
+/** Code -> colour with the engine's display settings applied. */
+export function flowPalette(ui: Record<string, unknown> = {}): Record<number, string> {
+  const out: Record<number, string> = { ...FLOW_COLORS };
+  for (const [code, key] of Object.entries(FLOW_UI_KEYS)) {
+    const v = ui[key];
+    if (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) out[Number(code)] = v;
+  }
+  return out;
+}
 
 /** Per-bar candle colours (bar start -> colour) from an engine's "color" plots; null codes = normal candle. */
-export function barColors(engine: Engine, plots: Plots): Map<number, string> {
+export function barColors(engine: Engine, plots: Plots, ui: Record<string, unknown> = {}): Map<number, string> {
+  const pal = flowPalette(ui);
   const out = new Map<number, string>();
   for (const s of engine.plots ?? []) {
     const v = s.kind === "color" ? plots.series[s.name] : undefined;
     if (!v) continue;
     plots.t.forEach((t, i) => {
       const c = v[i];
-      const col = c === null || c === undefined ? undefined : FLOW_COLORS[c];
+      const col = c === null || c === undefined ? undefined : pal[c];
       if (col) out.set(t, col);
     });
   }

@@ -1,10 +1,11 @@
 """Engine `pine.flow_candles` (C21, display only): buyer/seller candle colours and volume bubbles
 from NIFTY futures buy/sell volume (`ctx.flow`, classified from recorded ticks).
 
-Colour codes (plot `flow_color`, kind "color"): 1 BLUE major buying, 2 BLACK major selling,
-3 YELLOW operator / absorption, 4 PARROT-GREEN exhaustion; NaN = normal candle. Direction is the
-chart bar's own (close vs open). All thresholds are PROVISIONAL: the vendor's rules are unknown
-(docs/engines/ladder-notes.md §1, §12.3-12.4); test them once ~60 sessions of ticks exist.
+Colour codes (plot `flow_color`, kind "color"): 1 strong buying (blue), 2 strong selling (magenta;
+was black, invisible on a dark chart; code unchanged), 3 operator / absorption (yellow),
+4 exhaustion (parrot green); NaN = normal candle. Colours are display settings (`ui.color_*`).
+Direction is the chart bar's own (close vs open). All thresholds are PROVISIONAL: the vendor's
+rules are unknown (docs/engines/ladder-notes.md §1, §12.3-12.4); test them at ~60 sessions of ticks.
 """
 
 import math
@@ -18,8 +19,8 @@ from nifty.engines.base import register_engine
 from nifty.engines.context import EngineContext
 
 NaN = pk.NaN
-BLUE, BLACK, YELLOW, GREEN = 1, 2, 3, 4
-NAMES = {BLUE: "blue", BLACK: "black", YELLOW: "yellow", GREEN: "green"}
+BUY, SELL, OPERATOR, EXHAUST = 1, 2, 3, 4
+NAMES = {BUY: "buy", SELL: "sell", OPERATOR: "operator", EXHAUST: "exhaustion"}
 
 
 class FlowUi(UiParams):
@@ -27,6 +28,12 @@ class FlowUi(UiParams):
     show_bubbles: bool = Field(default=True, title="Show volume bubbles")
     show_delta: bool = Field(default=False, title="Show delta histogram")
     show_panel: bool = Field(default=False, title="Show flow table")
+    color_strong_buy: str = Field(default="#2962ff", title="Strong buying candle")
+    color_strong_sell: str = Field(default="#e040fb", title="Strong selling candle (magenta)")
+    color_operator: str = Field(default="#ffd600", title="Operator / absorption candle")
+    color_exhaustion: str = Field(default="#76ff03", title="Exhaustion candle (parrot green)")
+    color_bubble_buy: str = Field(default="#26a69a", title="Buying bubble")
+    color_bubble_sell: str = Field(default="#ef5350", title="Selling bubble")
 
 
 class FlowParams(EngineParams):
@@ -38,7 +45,7 @@ class FlowParams(EngineParams):
         "volume", title="Yellow: |z| of volume or of delta [PROVISIONAL]"
     )
     body_frac: float = Field(0.3, ge=0, le=1, title="Yellow small body (of range) [PROVISIONAL]")
-    exhaustion_green: bool = Field(False, title="Yellow on up bars = parrot green (older GTI)")
+    exhaustion_green: bool = Field(False, title="Operator rule on up bars = exhaustion (older GTI)")
     tod_baseline: bool = Field(False, title="z vs the same time of day (past sessions)")
     tod_sessions: int = Field(20, ge=2, title="Time-of-day sessions")
     tod_min: int = Field(5, ge=2, title="Time-of-day sessions needed")
@@ -54,9 +61,9 @@ def candle_color(
     """The colour code of one bar (0 = normal). zd / zv: z of delta / volume (NaN = unknown)."""
     up, down = c > o, c < o
     if zd == zd and zd >= p.k and up:
-        return BLUE
+        return BUY
     if zd == zd and zd <= -p.k and down:
-        return BLACK
+        return SELL
     zy = zv if p.yellow_src == "volume" else zd
     rng, body = h - lo, abs(c - o)
     against = (delta > 0 and down) or (delta < 0 and up)
@@ -65,7 +72,7 @@ def candle_color(
     )
     if not yellow:
         return 0
-    return GREEN if p.exhaustion_green and up else YELLOW
+    return EXHAUST if p.exhaustion_green and up else OPERATOR
 
 
 def bubble_tier(zv: float, bands: list[float]) -> int:
@@ -182,8 +189,8 @@ class FlowCandles:
             ("Last bar buy / sell", f"{lt['buy']:.0f} / {lt['sell']:.0f}", "neutral"),
             ("Delta z / volume z", f"{f(lt['zd'])} / {f(lt['zv'])}", "neutral"),
             ("Bars with flow", str(self.n_flow), "neutral"),
-            ("Blue / black / yellow / green",
-             f"{c['blue']} / {c['black']} / {c['yellow']} / {c['green']}", "info"),
+            ("Strong buy / strong sell / operator / exhaustion",
+             f"{c['buy']} / {c['sell']} / {c['operator']} / {c['exhaustion']}", "info"),
             ("Rules", "PROVISIONAL (vendor rules unknown)", "warn"),
         ]  # fmt: skip
         return {"rows": [{"label": a, "value": b, "role": r} for a, b, r in rows]}

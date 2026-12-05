@@ -1,7 +1,7 @@
 # STATE (≤150 lines; prune every session)
 
 next_chunk: DONE
-last_update: 2026-12-05 (C20, C21, C21b)
+last_update: 2026-12-05 (C20, C21, C21b, C21c)
 env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redis 8.0) · golden_tv=none · kite_creds=user-has (live verified 2026-11-23: login, profile, master, 1m candles)
 
 ## Chunks (status: pending | partial | done; partial needs resume_at)
@@ -24,6 +24,7 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 | C14 | done | research runs, statistics, verdict, Research page |
 | C15 | done | lockfile (`make lock`), security tests, backup, README, HANDOFF, EVIDENCE, PORTING |
 | C20 | done | display: `pine.fut_vwap` (per-minute NIFTY futures-volume VWAP, labelled TWAP fallback, MVWAP); ticks store last qty + total buy/sell qty (0010) |
+| C21c | done | flow candle + bubble colours are display settings; strong selling default magenta #e040fb (black invisible on dark chart) |
 | C21b | done | collector records next-month NIFTY future; `fut_roll` param (volume default) on fut_vwap/flow_candles; NVS pinned to nearest month (byte-identical) |
 | C21 | done | display: `pine.flow_candles` buyer/seller candle colours + volume bubbles from futures ticks (PROVISIONAL rules) |
 | C19 | done | classic Nifty setups (ORB15+VWAP, prev-day break / reject, VWAP pullback) under v2: 108 versions, none pass |

@@ -15,6 +15,8 @@ describe("indicator display switches", () => {
     const b = { ...el("flow:2026-12-01T04:00:00+00:00:bubble"), kind: "marker" as const };
     expect(overlayFor("pine.flow_candles", b, { show_bubbles: false }, {})).toBeNull();
     expect(overlayFor("pine.flow_candles", b, {}, {})).toBe(b);
+    const sell = { ...b, style: { role: "sell" } };
+    expect(overlayFor("pine.flow_candles", sell, { color_bubble_sell: "#ff00ff" }, {})?.style.color).toBe("#ff00ff");
   });
 
   it("hides Balu gold and moving lines, keeps others", () => {

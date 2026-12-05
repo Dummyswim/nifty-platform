@@ -37,17 +37,17 @@ Check on 2026-11-30..12-04: per-minute tick volume equals the 1m bar volume (med
 ## `pine.flow_candles` (thresholds PROVISIONAL)
 | Colour | Code | Rule (chart bar direction) |
 |---|---|---|
-| Blue (major buying) | 1 | delta z >= k and close > open |
-| Black (major selling) | 2 | delta z <= -k and close < open |
-| Yellow (operator / absorption) | 3 | \|z\| >= k with delta against the candle (`yellow_src`: volume (default, as briefed) or delta, as ladder-notes §12.3), or volume z >= k with body <= 0.3 x range |
-| Parrot green (exhaustion) | 4 | the yellow rule on an up bar, when `exhaustion_green` |
+| Strong buying (blue) | 1 | delta z >= k and close > open |
+| Strong selling (magenta; was black) | 2 | delta z <= -k and close < open |
+| Operator / absorption (yellow) | 3 | \|z\| >= k with delta against the candle (`yellow_src`: volume (default, as briefed) or delta, as ladder-notes §12.3), or volume z >= k with body <= 0.3 x range |
+| Exhaustion (parrot green) | 4 | the yellow rule on an up bar, when `exhaustion_green` |
 
 z: rolling over the last 50 bars that have flow (20 needed), or vs the same time of day over 20 earlier sessions
 (`tod_baseline`, 5 needed). k = 2.0. Bubbles: volume z bands 3/6/9/12 (marker at the high for net buying, low for
-net selling, radius by band). On 2026-11-30..12-04 (5m): 6 blue, 12 black, 9 yellow of 375 bars, 10 bubbles.
+net selling, radius by band). On 2026-11-30..12-04 (5m): 6 strong buying, 12 strong selling, 9 operator of 375 bars, 10 bubbles.
 The rules are inferred (ladder-notes §1, §11.2, §12.3–12.4); test them as signals only with ~60 sessions of ticks (~Mar 2027).
 
 ## Chart
 `PlotSpec.kind = "color"` is a per-bar code the web applies to the candles (`barColors`, `FLOW_COLORS`) when the run is
-on the chart's own timeframe; toggles `show_colors`, `show_bubbles`, `show_delta`, `show_panel`; VWAP toggles
+on the chart's own timeframe; toggles `show_colors`, `show_bubbles`, `show_delta`, `show_panel`; colours are display settings (C21c) `color_strong_buy` #2962ff, `color_strong_sell` #e040fb (magenta: black was invisible on the user's dark chart; teal too close to blue), `color_operator` #ffd600, `color_exhaustion` #76ff03, `color_bubble_buy` / `color_bubble_sell` (codes unchanged); VWAP toggles
 `show_vwap`, `show_mvwap`. Bars without flow keep the normal colours.

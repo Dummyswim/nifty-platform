@@ -29,6 +29,10 @@ test("color plots recolour candles instead of drawing a series", () => {
   expect(plotLayers(engine, plots, 300, {}).map((l) => l.name)).toEqual(["delta"]);
   const c = barColors(engine, plots);
   expect([...c]).toEqual([[0, FLOW_COLORS[1]], [600, FLOW_COLORS[3]]]); // null and unknown codes: normal candle
+  expect(FLOW_COLORS[2]).toBe("#e040fb"); // strong selling: magenta, visible on a dark chart
+  const custom = barColors(engine, plots, { color_strong_buy: "#00ffff", color_operator: "not-a-colour" });
+  expect(custom.get(0)).toBe("#00ffff");
+  expect(custom.get(600)).toBe(FLOW_COLORS[3]); // invalid setting falls back to the default
 });
 
 describe("bandFills", () => {

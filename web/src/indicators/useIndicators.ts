@@ -126,7 +126,7 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
       layers.push(...plotLayers(e, plots, TF_SEC[(engineTf(e, chartTf)) as Tf] ?? 300, state[e.id]!.ui).filter((l) => plotVisible(e.id, l.name, state[e.id]!.ui, state[e.id]!.params)));
       // candle colours apply only when the run is on the chart's own timeframe (times match the candles)
       if (engineTf(e, chartTf) === chartTf && plotVisible(e.id, "flow_color", state[e.id]!.ui, state[e.id]!.params))
-        barColors(e, plots).forEach((c, t) => candleColors.set(t, c));
+        barColors(e, plots, state[e.id]!.ui).forEach((c, t) => candleColors.set(t, c));
       const ui = state[e.id]!.ui;
       // Balu: "Show Panel", NVS: "Show Table" (both default on); the card is hidden when switched off
       if (ui.show_panel !== false && ui.show_table !== false) panels.push({ engine: e, panel: plots.panel, times: plots.t });
