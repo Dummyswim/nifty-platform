@@ -486,6 +486,20 @@ def _strategy_test(a: argparse.Namespace) -> int:
 
     with get_engine().connect() as c:
         nvs = json.loads(a.nvs_params) if a.nvs_params else None
+        if a.zone_filter:
+            from nifty.analytics.strategy_test import render_filter_markdown
+
+            fr = [
+                strategy_test.run_zone_filter(c, a.symbol, tf, a.cost_pts)
+                for tf in a.timeframes.split(",")
+            ]
+            md = render_filter_markdown(fr)
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
         runs = (
             [strategy_test.run_ladder(c, a.symbol, a.cost_pts)]
             if a.ladder
@@ -578,6 +592,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="write the Markdown report here (default: print it)")
     p.add_argument("--nvs-params", help="NVS settings as JSON, e.g. '{\"use_rsi\": false}'")
     p.add_argument("--ladder", action="store_true", help="test the ladder zone rules (3m) instead")
+    p.add_argument(
+        "--zone-filter", action="store_true", help="NVS / Balu trades filtered by ladder zones"
+    )
     args = ap.parse_args(argv)
     if args.cmd == "hash-password":
         pw = getpass.getpass("Password: ")

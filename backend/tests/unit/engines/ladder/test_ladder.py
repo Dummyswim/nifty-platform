@@ -11,10 +11,12 @@ import pytest
 
 from nifty.analytics.strategy_test import (
     Ladder,
+    filter_lift,
     ladder_trades,
     ladder_twin,
     scorecard,
     sessions_index,
+    zone_ok,
 )
 from nifty.analytics.strategy_test import Signal as Sig
 from nifty.contracts import Bar, Instrument
@@ -282,3 +284,23 @@ def test_scorecard_pass_fail_and_stats() -> None:
     assert scorecard(great, days, CAL.session_date, 0.0, zone_gate=False)["counts"] is False
     assert scorecard(_trades([-5.0, 2.0] * 60), days, CAL.session_date, 0.0)["label"] == "FAIL"
     assert scorecard(good, days, CAL.session_date, 0.6)["reason"] == "no better than random entries"
+
+
+# ---- zones as a filter ---------------------------------------------------------------------------
+def test_zone_filter_rules() -> None:
+    bars, sess, lad = _synthetic()  # bar 2 dips into Demand 970-980
+    assert zone_ok(bars, sess, 2, "long", lad, "at_zone")
+    assert zone_ok(bars, sess, 4, "long", lad, "at_zone")  # touch 2 bars back still counts
+    assert not zone_ok(bars, sess, 5, "long", lad, "at_zone")
+    assert not zone_ok(bars, sess, 2, "short", lad, "at_zone")
+    # not into zone: Supply 1020-1030, width 10 -> longs closing in [1010, 1030] are dropped
+    assert not zone_ok(bars, sess, 5, "long", lad, "not_into_zone")  # close 1010
+    assert zone_ok(bars, sess, 4, "long", lad, "not_into_zone")  # close 1004
+    assert zone_ok(bars, sess, 5, "short", lad, "not_into_zone")
+
+
+def test_filter_lift_share() -> None:
+    base = [float(x) for x in range(-50, 50)]
+    assert filter_lift(base, [40.0, 45.0, 49.0], seed=1) < 0.01  # picks the best trades
+    assert filter_lift(base, [-40.0, -45.0, -49.0], seed=1) > 0.99
+    assert math.isnan(filter_lift(base, [], seed=1))

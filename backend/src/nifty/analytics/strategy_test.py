@@ -663,3 +663,122 @@ def _render_ladder(r: dict[str, Any]) -> list[str]:
         out.append(f"- **{s['name']}**: {rules}")
     out.append("")
     return out
+
+
+# ---- ladder zones as a FILTER on other strategies' trades ------------------------------------
+AT_ZONE_BARS = 3  # "at zone": the signal bar or one of the 2 before it touched a same-side zone
+ZONE_FILTERS = ("at_zone", "not_into_zone")
+MIN_KEPT = 30
+
+
+def zone_ok(
+    bars: Sequence[Bar], sess: list[date], i: int, side: Literal["long", "short"],
+    lad: Ladder, mode: str,
+) -> bool:  # fmt: skip
+    """`at_zone`: a long needs a Demand / Demand Target touch (a short a Supply one) on the signal
+    bar or the 2 bars before it (same session). `not_into_zone`: a long is dropped when the signal
+    close is inside a Supply / Supply Target zone or less than one Supply Zone width below it
+    (mirror for shorts); everything else is kept."""
+    own = ("demand", "demand_target") if side == "long" else ("supply", "supply_target")
+    opp = ("supply", "supply_target") if side == "long" else ("demand", "demand_target")
+    z = lad.zones
+    if mode == "at_zone":
+        for j in range(max(0, i - AT_ZONE_BARS + 1), i + 1):
+            if sess[j] != sess[i]:
+                continue
+            b = bars[j]
+            if any(b.low <= z[k][1] and b.high >= z[k][0] for k in own if k in z):
+                return True
+        return False
+    c = bars[i].close
+    for k in opp:
+        if k not in z:
+            continue
+        bot, top = z[k]
+        w = (z["supply"][1] - z["supply"][0]) if "supply" in z else top - bot
+        if (bot - w <= c <= top) if side == "long" else (bot <= c <= top + w):
+            return False
+    return True
+
+
+def filter_lift(base: Sequence[float], kept: Sequence[float], seed: int, sets: int = 2000) -> float:
+    """Share of random subsets of `base` (same size as `kept`) whose mean is at least the kept
+    mean: small (< 0.05) = the filter picks better trades than chance would."""
+    if not kept or len(kept) >= len(base):
+        return math.nan
+    rng = random.Random(seed)
+    target = mean(kept)
+    hits = sum(mean(rng.sample(list(base), len(kept))) >= target for _ in range(sets))
+    return hits / sets
+
+
+def _avg(v: Sequence[float]) -> float:
+    return mean(v) if v else math.nan
+
+
+def filter_row(
+    name: str, mode: str, base: Sequence[TradeRecord], kept: Sequence[TradeRecord],
+    heldout: Callable[[TradeRecord], bool], seed: int,
+) -> dict[str, Any]:  # fmt: skip
+    """LIFT needs: kept avg > all avg, random-subset share < 0.05, kept beats all in the held-out
+    (last 25 %) sessions too, and >= MIN_KEPT kept trades."""
+    bn, kn = [t.net_pts for t in base], [t.net_pts for t in kept]
+    bh = [t.net_pts for t in base if heldout(t)]
+    kh = [t.net_pts for t in kept if heldout(t)]
+    share = filter_lift(bn, kn, seed)
+    lift = _avg(kn) - _avg(bn)
+    if len(kn) < MIN_KEPT:
+        label = "NOT ENOUGH DATA"
+    elif lift > 0 and share < MAX_RANDOM_SHARE and _avg(kh) > _avg(bh):
+        label = "LIFT"
+    else:
+        label = "NO LIFT"
+    return {
+        "name": name, "filter": mode, "n_all": len(bn), "n_kept": len(kn),
+        "avg_all": _avg(bn), "avg_kept": _avg(kn), "lift_pts": lift, "subset_share": share,
+        "heldout_all": _avg(bh), "heldout_kept": _avg(kh),
+        "win_kept": 100 * sum(x > 0 for x in kn) / len(kn) if kn else math.nan, "label": label,
+    }  # fmt: skip
+
+
+def render_filter_markdown(runs: Sequence[dict[str, Any]]) -> str:
+    n = sum(len(r["rows"]) for r in runs)
+    head = runs[0]
+    lines = [
+        f"# Ladder zones as a filter on NVS / Balu trades: {head['symbol']}",
+        "",
+        f"Data: {head['sessions']} sessions, {head['first']} to {head['last']}; only sessions "
+        "with a daily ladder count (the first ~20 warm up the ATR). Index points, "
+        f"{head['cost_pts']:g} pts cost per trade. Trades are the strategy test's own (same "
+        "entries and exits); the filter only removes some.",
+        "",
+        "- **at zone**: keep a long only if the signal bar or one of the 2 before it touched a "
+        "Demand / Demand Target zone (shorts: Supply / Supply Target).",
+        "- **not into zone**: drop a long whose signal close is inside a Supply / Supply Target "
+        "zone or less than one Supply Zone width below it (shorts mirrored).",
+        "- **Random subset**: share of 2,000 random subsets of the same size whose average is at "
+        "least as good (below 0.05 = the filter beats chance). **LIFT** also needs the held-out "
+        f"last quarter of sessions to improve and >= {MIN_KEPT} kept trades.",
+        "",
+        f"**{n} filter tests were run**: about {max(1, round(n * MAX_RANDOM_SHARE))} can show a "
+        "LIFT by chance alone.",
+        "",
+    ]
+    for r in runs:
+        lines += [
+            f"## {r['timeframe']}",
+            "",
+            "| Strategy | Filter | Trades all / kept | Avg net all | Avg net kept | Lift | Random "
+            "subset | Held-out all / kept | Win % kept | Result |",
+            "|---|---|---|---|---|---|---|---|---|---|",
+        ]
+        for x in r["rows"]:
+            lines.append(
+                f"| {x['name']} | {x['filter'].replace('_', ' ')} | {x['n_all']} / {x['n_kept']} "
+                f"| {_n(x['avg_all'])} | {_n(x['avg_kept'])} | {_n(x['lift_pts'])} | "
+                f"{'n/a' if math.isnan(x['subset_share']) else f'{x["subset_share"]:.2f}'} | "
+                f"{_n(x['heldout_all'])} / {_n(x['heldout_kept'])} | "
+                f"{_f(x['win_kept'], '.0f')} | **{x['label']}** |"
+            )
+        lines.append("")
+    return "\n".join(lines)

@@ -49,3 +49,18 @@ Judged by the user's rules (2026-12-05, `analytics.strategy_test.scorecard`, `LA
 Result (133 sessions): every variant **EDGE NOT ESTABLISHED** (and does not count while the gate
 fails). Best: daily 1.7R, +2.8 pts/trade, PF 1.13, 52 % wins vs 49 % break-even, ≈ 0R per trade
 (stops average −1.5R because the exit is the next open after the close-beyond).
+
+## Zones as a filter on NVS / Balu (`nifty strategy-test --zone-filter`)
+The strategy test's own NVS / Balu trades (3m, 5m, 15m), with sessions limited to those that have a daily
+ladder, filtered by `at_zone` (a same-side zone touched on the signal bar or the 2 before it) or
+`not_into_zone` (drop a long closing inside a Supply zone or within one Supply Zone width below it;
+mirrored for shorts). A filter shows **LIFT** only if the kept trades beat the unfiltered ones, beat 95 % of
+random same-size subsets, improve the held-out quarter too, and number at least 30.
+Report: `docs/research/ladder-zone-filter.md`. Result: **42 tests, no LIFT** (about 2 were
+expected by chance). The few large lifts all rest on 7–19 trades.
+
+## Decision (user, 2026-12-05)
+Zones were kept only if they worked as signals, as a filter, or combined with the volume-delta candles. The first
+two failed. The candles cannot be tested yet: only 5 sessions of NIFTY futures 1m volume are
+stored, and Kite has no intraday history for expired contracts. They need about 60 recorded
+sessions (around early March 2027). Until then the ladder is display only.

@@ -7,13 +7,16 @@ from typing import Any
 
 from sqlalchemy import Connection
 
+from nifty.analytics.research import split_sessions
 from nifty.analytics.strategy_test import (
     EXITS,
     FIXED_HOLD,
     SWING_HOLD,
+    ZONE_FILTERS,
     Ladder,
     Signal,
     atr_series,
+    filter_row,
     judge,
     ladder_trades,
     ladder_twin,
@@ -21,6 +24,7 @@ from nifty.analytics.strategy_test import (
     scorecard,
     sessions_index,
     simulate,
+    zone_ok,
     zone_signals,
 )
 from nifty.contracts import TradeRecord
@@ -46,9 +50,10 @@ def _twin(
 
 def run(
     conn: Connection, symbol: str, tf: str, cost: float, seed: int = 7,
-    nvs_params: dict[str, Any] | None = None,
+    nvs_params: dict[str, Any] | None = None, collect: dict[str, Any] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
-    """`nvs_params` override NVS settings on top of the underlying's (e.g. {"use_rsi": false})."""
+    """`nvs_params` override NVS settings on top of the underlying's (e.g. {"use_rsi": false}).
+    `collect` (optional) receives `bars`, `sess` and each strategy's trades under `trades`."""
     load_builtin_engines()
     cal = Calendar.load()
     ins = find_instrument(conn, symbol)
@@ -80,6 +85,8 @@ def run(
         return simulate(bars, sess, sig, rule, atr, cost, eid, iid, hold)  # type: ignore[arg-type]
 
     results = []
+    if collect is not None:
+        collect.update(bars=bars, sess=sess, ok=ok, ins=ins, cal=cal, trades={})
     # NVS with its own exits; its random twin holds each random trade as long as the real one
     own = [
         t.model_copy(update={"cost_pts": cost, "net_pts": t.gross_pts - cost}) for t in nvs.trades
@@ -90,6 +97,8 @@ def run(
     results.append(
         judge("nvs (own exits)", own, bars, sess, cal.session_date, bar * 40, rand, seed)
     )
+    if collect is not None:
+        collect["trades"]["nvs (own exits)"] = (own, bar * 40)
     nvs_sig = [
         Signal(at[t.signal_bar_start], t.side) for t in nvs.trades if t.signal_bar_start in at
     ]
@@ -109,6 +118,8 @@ def run(
                 seed,
             )
             hold = FIXED_HOLD if rule == "fixed" else SWING_HOLD
+            if collect is not None:
+                collect["trades"][f"{name} + {rule} exit"] = (trades, bar * hold)
             results.append(
                 judge(
                     f"{name} + {rule} exit",
@@ -219,3 +230,46 @@ def run_ladder(
         "zone_accuracy": gate,
         "strategies": results,
     }
+
+
+def run_zone_filter(
+    conn: Connection, symbol: str, tf: str, cost: float, seed: int = 7
+) -> dict[str, Any]:
+    """NVS / Balu strategy-test trades filtered by the daily ladder (`zone_ok`)."""
+    c: dict[str, Any] = {}
+    run(conn, symbol, tf, cost, seed, collect=c)
+    bars, sess, cal = c["bars"], c["sess"], c["cal"]
+    lad = run_batch("pine.ladder_zones", {}, c["ok"], tf, instrument=c["ins"], calendar=cal).events
+    by_day = {
+        cal.session_date(e.bar_start_utc): Ladder(
+            e.bar_start_utc, "1d", e.payload["anchor_pts"],
+            {k: (v[0], v[1]) for k, v in e.payload["zones"].items()},
+        )
+        for e in lad
+        if e.event_type == "ladder" and e.payload["tf"] == "1d"
+    }  # fmt: skip
+    at = {b.bar_start_utc: i for i, b in enumerate(bars)}
+    days = sorted(by_day)
+    assign = split_sessions(days)
+
+    def heldout(t: TradeRecord) -> bool:
+        return assign.get(cal.session_date(t.entry_time)) == "eval"
+
+    rows = []
+    for name, (trades, _hold) in c["trades"].items():
+        base = [
+            t for t in trades
+            if t.signal_bar_start in at and sess[at[t.signal_bar_start]] in by_day
+        ]  # fmt: skip
+        for mode in ZONE_FILTERS:
+            kept = [
+                t for t in base
+                if zone_ok(bars, sess, at[t.signal_bar_start], t.side,
+                           by_day[sess[at[t.signal_bar_start]]], mode)
+            ]  # fmt: skip
+            rows.append(filter_row(name, mode, base, kept, heldout, seed))
+    return {
+        "symbol": c["ins"].tradingsymbol, "timeframe": tf, "cost_pts": cost,
+        "sessions": len(days), "first": days[0].isoformat() if days else None,
+        "last": days[-1].isoformat() if days else None, "rows": rows,
+    }  # fmt: skip
