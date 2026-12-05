@@ -382,6 +382,78 @@ def ladder_twin(
     return None if r is None else r[0]
 
 
+# Ladder pass rules (the user's, 2026-12-05). "No better than random" = at least half of the
+# random strategies did as well; "clearly better" = fewer than MAX_RANDOM_SHARE did.
+LADDER_RULES = {"min_sessions": 60, "min_trades": 100, "min_avg_r": 1.5, "min_profit_factor": 1.3,
+                "max_random_share": MAX_RANDOM_SHARE, "fail_random_share": 0.5}  # fmt: skip
+
+
+def scorecard(
+    trades: Sequence[TradeRecord], sessions: Sequence[date],
+    session_of: Callable[[datetime], date], random_share: float, zone_gate: bool | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    """PASS needs every rule; FAIL = negative after cost or no better than random; anything else
+    (or too few sessions/trades) = EDGE NOT ESTABLISHED. Tuning = dev + val sessions (first 75 %),
+    held-out = eval (last 25 %). A failed zone-accuracy gate means the result does not count."""
+    R = LADDER_RULES
+    net = [t.net_pts for t in trades]
+    rs = [t.r_multiple for t in trades if t.r_multiple is not None]
+    assign = split_sessions(sorted(set(sessions)))
+    tune = [t.net_pts for t in trades if assign[session_of(t.entry_time)] != "eval"]
+    held = [t.net_pts for t in trades if assign[session_of(t.entry_time)] == "eval"]
+    wins, losses = [x for x in net if x > 0], [-x for x in net if x <= 0]
+    pf = sum(wins) / sum(losses) if losses and sum(losses) > 0 else math.inf if wins else math.nan
+    months = monthly(trades, session_of)
+    best = max((m["net_pts"] for m in months), default=0.0)
+    total = sum(net)
+    eq = dd = streak = longest = 0.0
+    peak = 0.0
+    for x in net:
+        eq += x
+        peak = max(peak, eq)
+        dd = max(dd, peak - eq)
+        streak = streak + 1 if x <= 0 else 0
+        longest = max(longest, streak)
+    avg_win = mean(wins) if wins else math.nan
+    avg_loss = mean(losses) if losses else math.nan
+    n_sess = len(set(sessions))
+    avg_r = mean(rs) if rs else math.nan
+    avg_net = mean(net) if net else math.nan
+    rules = [
+        ("at least 60 sessions", n_sess >= R["min_sessions"], f"{n_sess}"),
+        ("about 100 or more trades", len(trades) >= R["min_trades"], f"{len(trades)}"),
+        ("average R after cost >= +1.5R", avg_r >= R["min_avg_r"], f"{avg_r:+.2f}R"),
+        ("clearly better than random (share as good < 0.05)",
+         random_share < R["max_random_share"], f"{random_share:.2f}"),
+        ("profitable in the tuning period", sum(tune) > 0, f"{sum(tune):+.0f} pts"),
+        ("profitable in the held-out period", sum(held) > 0, f"{sum(held):+.0f} pts"),
+        ("profit factor > 1.3", pf > R["min_profit_factor"], f"{pf:.2f}"),
+        ("no single month makes all the profit", total > 0 and total - best > 0,
+         f"total {total:+.0f}, best month {best:+.0f}"),
+    ]  # fmt: skip
+    few = n_sess < R["min_sessions"] or len(trades) < R["min_trades"]
+    if all(ok for _, ok, _ in rules):
+        label, why = "PASS", "every rule met"
+    elif not net or avg_net <= 0:
+        label, why = "FAIL", "not profitable after cost" if net else "no trades"
+    elif math.isnan(random_share) or random_share >= R["fail_random_share"]:
+        label, why = "FAIL", "no better than random entries"
+    else:
+        label = "EDGE NOT ESTABLISHED"
+        why = "too few sessions/trades" if few else "; ".join(n for n, ok, _ in rules if not ok)
+    if zone_gate is False:
+        why = f"{why} (does not count: zone accuracy gate failed)"
+    return {
+        "label": label, "reason": why, "counts": zone_gate is not False,
+        "rules": [{"name": n, "passed": ok, "detail": d} for n, ok, d in rules],
+        "win_pct": 100 * len(wins) / len(net) if net else math.nan,
+        "breakeven_win_pct": 100 * avg_loss / (avg_win + avg_loss) if wins and losses else math.nan,
+        "avg_win_pts": avg_win, "avg_loss_pts": avg_loss, "profit_factor": pf,
+        "max_drawdown_pts": dd, "longest_losing_streak": int(longest), "avg_r": avg_r,
+        "avg_net_pts": avg_net, "tuning_net_pts": sum(tune), "heldout_net_pts": sum(held),
+    }  # fmt: skip
+
+
 def judge(
     name: str,
     trades: Sequence[TradeRecord],
@@ -515,6 +587,9 @@ def render_markdown(runs: Sequence[dict[str, Any]]) -> str:
         "",
     ]
     for r in runs:
+        if r.get("zone_accuracy"):
+            lines += _render_ladder(r)
+            continue
         lines += [
             f"## {r['timeframe']}",
             "",
@@ -537,3 +612,54 @@ def render_markdown(runs: Sequence[dict[str, Any]]) -> str:
             )
         lines.append("")
     return "\n".join(lines)
+
+
+def _f(x: float, fmt: str = "+.2f") -> str:
+    return "n/a" if x is None or (isinstance(x, float) and math.isnan(x)) else format(x, fmt)
+
+
+def _render_ladder(r: dict[str, Any]) -> list[str]:
+    za = r["zone_accuracy"]
+    out = [
+        f"## Zone accuracy gate (within +-{za['tolerance_pts']:g} pts on {za['n_gated']} dated "
+        f"days): **{'PASSED' if za['passed'] else 'FAILED'}** ({za['n_ok']}/{za['n_gated']} days)",
+        "",
+        "| Day | Open | ATR(20) | Worst edge error | Within tolerance |",
+        "|---|---|---|---|---|",
+    ]
+    for z in za["rows"]:
+        tag = ("yes" if z["ok"] else "**no**") if z["gated"] else "not gated"
+        out.append(
+            f"| {z['day']} | {z['open']:.2f} | {z['atr']:.1f} | {z['max_err_pts']:.1f} | {tag} |"
+        )
+    if not za["passed"]:
+        out += ["", "By the rule, **the backtest below does not count** while this gate fails."]
+    out += [
+        "",
+        f"## Strategies ({r['timeframe']}, {r['cost_pts']:g} pts cost per trade)",
+        "",
+        "| Strategy | Trades | Win % | Break-even win % | Avg net | Avg R | Profit factor "
+        "| Random avg | Random as good | Tuning net | Held-out net | Max drawdown | Longest losing "
+        "streak | Verdict |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for s in r["strategies"]:
+        c = s["scorecard"]
+        out.append(
+            f"| {s['name']} | {s['n_trades']} | {_f(c['win_pct'], '.0f')} | "
+            f"{_f(c['breakeven_win_pct'], '.0f')} | {_f(c['avg_net_pts'])} | {_f(c['avg_r'])} | "
+            f"{_f(c['profit_factor'], '.2f')} | {_f(s['random_avg_pts'])} | "
+            f"{_f(s['random_share_at_least_as_good'], '.2f')} | "
+            f"{_f(c['tuning_net_pts'], '+.0f')} | "
+            f"{_f(c['heldout_net_pts'], '+.0f')} | {_f(c['max_drawdown_pts'], '.0f')} | "
+            f"{c['longest_losing_streak']} | **{c['label']}**: {c['reason']} |"
+        )
+    out += ["", "Rules per strategy (yes / no, value):", ""]
+    for s in r["strategies"]:
+        rules = "; ".join(
+            f"{x['name']}: {'yes' if x['passed'] else 'no'} ({x['detail']})"
+            for x in s["scorecard"]["rules"]
+        )
+        out.append(f"- **{s['name']}**: {rules}")
+    out.append("")
+    return out

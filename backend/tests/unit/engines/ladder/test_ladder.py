@@ -9,10 +9,17 @@ from typing import Any
 
 import pytest
 
-from nifty.analytics.strategy_test import Ladder, ladder_trades, ladder_twin, sessions_index
+from nifty.analytics.strategy_test import (
+    Ladder,
+    ladder_trades,
+    ladder_twin,
+    scorecard,
+    sessions_index,
+)
 from nifty.analytics.strategy_test import Signal as Sig
 from nifty.contracts import Bar, Instrument
 from nifty.engines.base import get_engine
+from nifty.engines.ladder.parity import GATED, MEASURED, edge_error, zone_accuracy
 from nifty.engines.ladder.zones import ZoneAtr, pivot, zone_ladder
 from nifty.engines.runner import RunResult, run_batch, run_incremental, run_with_restart
 from tests.helpers import CAL, bar
@@ -25,28 +32,7 @@ DAILY: dict[str, list[float]] = json.loads(
 )["days"]
 DAYS = sorted(DAILY)
 
-# Box edges measured on dated TradingView screenshots (pixel-interpolated, about +-3 pts).
-# (bottom, top); None = edge not measurable (box cut off by the screenshot).
-MEASURED: dict[str, dict[str, tuple[float | None, float]]] = {
-    "2026-09-22": {"supply": (23490.0, 23511.0), "demand": (23396.6, 23416.7),
-                   "demand_target": (23305.6, 23338.3)},
-    "2026-09-24": {"supply": (23258.0, 23277.7), "demand": (23164.9, 23184.9),
-                   "supply_target": (23335.6, 23368.0), "demand_target": (None, 23107.5)},
-    "2026-09-29": {"supply": (22771.7, 22794.8), "demand": (22672.4, 22693.9),
-                   "supply_target": (22856.7, 22891.7), "demand_target": (22574.7, 22608.8)},
-    "2026-09-30": {"supply": (22704, 22726), "demand": (22604, 22626),
-                   "supply_target": (22788, 22823), "demand_target": (None, 22542)},
-    "2026-10-01": {"supply": (22581, 22603), "demand": (22479, 22501),
-                   "supply_target": (22667, 22702), "demand_target": (22381, 22416)},
-    "2026-10-23": {"supply": (22792.6, 22820.6), "demand": (22665.6, 22691.4),
-                   "supply_target": (22901.3, 22946.5), "demand_target": (22537.5, 22583.8)},
-    "2026-10-28": {"supply": (22729, 22758.5), "demand": (22596.8, 22624.9)},
-    "2026-11-03": {"supply": (23631.9, 23662.5), "demand": (23494.4, 23524.4),
-                   "demand_target": (23358.8, 23408.8)},
-    "2026-11-06": {"supply": (24593.8, 24625.9), "demand": (24449.3, 24481.4),
-                   "supply_target": (24715, 24765.6)},
-}  # fmt: skip
-TOL = 6.5  # brief: +-4 plus pixel error; all of 3 Nov is ~4-6 off (its centre reads 3.7 below the open)
+TOL = 6.5  # engine-level check; the user's +-4 gate is `test_zone_accuracy_gate` (3 Nov fails it)
 
 
 def _atr_before(day: str, method: str) -> float:
@@ -57,11 +43,7 @@ def _atr_before(day: str, method: str) -> float:
     return a.value
 
 
-def _err(z: dict[str, tuple[float, float]], meas: dict[str, tuple[float | None, float]]) -> float:
-    e = 0.0
-    for k, (bot, top) in meas.items():
-        e = max(e, abs(z[k][1] - top), abs(z[k][0] - bot) if bot is not None else 0.0)
-    return e
+_err = edge_error
 
 
 def _session_bars(d: date, o: float, h: float, lo: float, c: float) -> list[Bar]:
@@ -266,3 +248,37 @@ def test_entries_from_0920_skip_early_touch() -> None:
                              session_open=opened)) == 1  # fmt: skip
     assert ladder_trades(bars, sess, [lad], 3.0, "e", "c", first_entry_min=10,
                          session_open=opened) == []  # fmt: skip
+
+
+# ---- user's judging rules ----------------------------------------------------------------------
+def test_zone_accuracy_gate() -> None:
+    g = zone_accuracy(DAYS, DAILY)
+    assert g["n_gated"] == len(GATED) == 8
+    bad = [r["day"] for r in g["rows"] if r["gated"] and not r["ok"]]
+    assert bad == ["2026-11-03"] and not g["passed"]  # whole ladder ~4 pts off that day
+
+
+def _trades(nets: list[float], risk: float = 10.0) -> list[Any]:
+    bars, sess, lad = _synthetic()
+    t = ladder_trades(bars, sess, [lad], 3.0, "e", "c")[0]
+    day0 = CAL.session_bounds(date(2026, 1, 1))[0]
+    out = []
+    for i, n in enumerate(nets):
+        d = day0 + timedelta(days=i)
+        out.append(t.model_copy(update={"entry_time": d, "net_pts": n, "r_multiple": n / risk}))
+    return out
+
+
+def test_scorecard_pass_fail_and_stats() -> None:
+    days = [CAL.session_date(t.entry_time) for t in _trades([0.0] * 120)]
+    good = _trades([17.0, 17.0, -10.0] * 40)  # avg R = +0.8: not >= 1.5
+    c = scorecard(good, days, CAL.session_date, 0.01)
+    assert c["label"] == "EDGE NOT ESTABLISHED" and "average R" in c["reason"]
+    assert c["profit_factor"] == pytest.approx(3.4)
+    assert c["longest_losing_streak"] == 1 and c["max_drawdown_pts"] == 10.0
+    assert c["breakeven_win_pct"] == pytest.approx(100 * 10 / 27)
+    great = _trades([17.0] * 119 + [-10.0], risk=10.0 / 1.6)  # +2.7R winners
+    assert scorecard(great, days, CAL.session_date, 0.0)["label"] == "PASS"
+    assert scorecard(great, days, CAL.session_date, 0.0, zone_gate=False)["counts"] is False
+    assert scorecard(_trades([-5.0, 2.0] * 60), days, CAL.session_date, 0.0)["label"] == "FAIL"
+    assert scorecard(good, days, CAL.session_date, 0.6)["reason"] == "no better than random entries"

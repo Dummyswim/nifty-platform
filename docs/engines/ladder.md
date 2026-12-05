@@ -35,4 +35,17 @@ Supply/Demand Target = open ± sigma,       width sigma/4
 3m, entry next open, stop = 3m close beyond the far edge (exit next open), target 1.7R or next
 level, one trade per zone per ladder, one position at a time, flat at the close, 3 pts cost, random
 twin with the same risk/target distances. Report: `docs/research/ladder-strategy-test.md`.
-Result on 133 sessions: **no variant establishes an edge** (avg ≈ 0R vs the +1.5R benchmark).
+
+Judged by the user's rules (2026-12-05, `analytics.strategy_test.scorecard`, `LADDER_RULES`):
+- **Gate:** zones within ±4 pts on the 8 dated days (`engines/ladder/parity.py`), else the backtest
+  does not count. Result: 7/8; **3 Nov fails** (the whole ladder is shifted ~4 pts; its widths match).
+- **PASS** needs all of: ≥ 60 sessions, ≥ ~100 trades, avg R after cost ≥ +1.5R, share of random
+  strategies as good < 0.05, net > 0 in tuning (first 75 % of sessions) and held-out (last 25 %),
+  profit factor > 1.3, total minus best month > 0. **FAIL** = avg net ≤ 0 or ≥ half the random
+  strategies as good. Otherwise **EDGE NOT ESTABLISHED**.
+- Also reported: win %, break-even win % (avg loss / (avg win + avg loss), after cost), max
+  drawdown, longest losing streak.
+
+Result (133 sessions): every variant **EDGE NOT ESTABLISHED** (and does not count while the gate
+fails). Best: daily 1.7R, +2.8 pts/trade, PF 1.13, 52 % wins vs 49 % break-even, ≈ 0R per trade
+(stops average −1.5R because the exit is the next open after the close-beyond).

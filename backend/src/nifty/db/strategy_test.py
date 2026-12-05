@@ -18,6 +18,7 @@ from nifty.analytics.strategy_test import (
     ladder_trades,
     ladder_twin,
     random_expectancies,
+    scorecard,
     sessions_index,
     simulate,
     zone_signals,
@@ -27,6 +28,7 @@ from nifty.db.bars import read_bars
 from nifty.db.fut_volume import fut_volume_for
 from nifty.db.instruments import find_instrument
 from nifty.engines.base import load_builtin_engines
+from nifty.engines.ladder.parity import zone_accuracy
 from nifty.engines.runner import run_batch
 from nifty.marketdata.validation import validate_bars
 from nifty.timeutil import Calendar
@@ -170,6 +172,15 @@ def run_ladder(
         if e.event_type == "ladder"
     ]
     iid = ins.instrument_id
+    ohlc: dict[str, list[float]] = {}
+    for b, d in zip(bars, sess, strict=True):
+        k = d.isoformat()
+        x = ohlc.get(k)
+        if x is None:
+            ohlc[k] = [b.open, b.high, b.low, b.close]
+        else:
+            x[1], x[2], x[3] = max(x[1], b.high), min(x[2], b.low), b.close
+    gate = zone_accuracy(sorted(ohlc), ohlc)
 
     def opened(d: Any) -> Any:
         return cal.session_bounds(d)[0]
@@ -183,9 +194,11 @@ def run_ladder(
             trades, bars, sess, cal.session_date,
             lambda s, r: ladder_twin(bars, sess, s, r, cost, iid), seed,
         )  # fmt: skip
-        results.append(
-            judge(name, trades, bars, sess, cal.session_date, timedelta(hours=7), rand, seed)
+        res_j = judge(name, trades, bars, sess, cal.session_date, timedelta(hours=7), rand, seed)
+        res_j["scorecard"] = scorecard(
+            trades, sess, cal.session_date, res_j["random_share_at_least_as_good"], gate["passed"]
         )
+        results.append(res_j)
     days = sorted(set(sess))
     with_ladder = len({cal.session_date(x.start) for x in ladders if x.tf == "1d"})
     return {
@@ -203,5 +216,6 @@ def run_ladder(
             "the ATR). Benchmark: +1.5R per trade after the 3-point cost. **Avg R** is net points "
             "divided by the initial risk (entry to the zone's far edge)."
         ),
+        "zone_accuracy": gate,
         "strategies": results,
     }
