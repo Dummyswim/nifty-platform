@@ -1,0 +1,47 @@
+# Futures VWAP and flow candles (`pine.fut_vwap` C20, `pine.flow_candles` C21) – display only
+
+Neither engine trades. Both use NIFTY monthly futures data on an index chart (the index has no volume on Kite).
+
+## Data (Step 0 findings, 2026-12-05)
+- The collector subscribes, per underlying, the **nearest-expiry monthly future** (`front_month_future`, chosen
+  when the collector starts) in **FULL** mode. Every tick goes to `ticks`: last price, cumulative `volume_traded`,
+  OI, best bid/ask and their quantities (depth level 1). C20 adds `last_qty`, `total_buy_qty`, `total_sell_qty`
+  (migration 0010; older rows NULL).
+- Futures 1m bars (`bars`, `kite:NFO:NIFTYyyMMMFUT`) come from the live ticks plus Kite historical backfill; dev DB
+  from 2026-11-29 (main from 2026-11-25). Ticks exist only for sessions the collector ran (dev: 2026-11-30..12-04).
+- **Roll**: unchanged existing rule – per session, the busiest stored monthly contract (`fut_volume_1m`,
+  `fut_contracts`). The collector only records the nearest expiry, so in practice the switch happens the session
+  after expiry. A volume-based roll (next month busier) would need the next month recorded too, and would change
+  NVS's VWAP on roll days, so it was not done (open question).
+
+## `pine.fut_vwap`
+Each 1m bar of the chart bar adds its hlc3 weighted by that minute's futures volume; missing minutes are left out
+(counted in the panel); a session with no futures volume is TWAP, drawn as plot `twap`, not `vwap`.
+MVWAP = SMA(`mvwap_len`, 50) of the plotted value. On a 1m chart this equals NVS's VWAP; on 5m it differs
+(NVS weights the whole 5m bar's hlc3 by the 5m volume; up to ~20 pts early in a session on 2026-11-30..12-04).
+NVS is untouched.
+
+## Buy/sell classification (`nifty.marketdata.flow`)
+Volume of a tick = rise of the day's cumulative volume since the previous tick (the day's first tick is a
+baseline: it includes the pre-open). Quote rule with the previous tick's best bid/ask; inside the spread or no
+depth: tick rule (up = buy, down = sell, unchanged = last direction); no direction yet = split 50/50.
+A FULL tick is a snapshot: trades between two snapshots are signed together by the last price (approximation).
+Check on 2026-11-30..12-04: per-minute tick volume equals the 1m bar volume (median ratio 1.00), buy share 49.6 %.
+
+## `pine.flow_candles` (thresholds PROVISIONAL)
+| Colour | Code | Rule (chart bar direction) |
+|---|---|---|
+| Blue (major buying) | 1 | delta z >= k and close > open |
+| Black (major selling) | 2 | delta z <= -k and close < open |
+| Yellow (operator / absorption) | 3 | \|z\| >= k with delta against the candle (`yellow_src`: volume (default, as briefed) or delta, as ladder-notes §12.3), or volume z >= k with body <= 0.3 x range |
+| Parrot green (exhaustion) | 4 | the yellow rule on an up bar, when `exhaustion_green` |
+
+z: rolling over the last 50 bars that have flow (20 needed), or vs the same time of day over 20 earlier sessions
+(`tod_baseline`, 5 needed). k = 2.0. Bubbles: volume z bands 3/6/9/12 (marker at the high for net buying, low for
+net selling, radius by band). On 2026-11-30..12-04 (5m): 6 blue, 12 black, 9 yellow of 375 bars, 10 bubbles.
+The rules are inferred (ladder-notes §1, §11.2, §12.3–12.4); test them as signals only with ~60 sessions of ticks (~Mar 2027).
+
+## Chart
+`PlotSpec.kind = "color"` is a per-bar code the web applies to the candles (`barColors`, `FLOW_COLORS`) when the run is
+on the chart's own timeframe; toggles `show_colors`, `show_bubbles`, `show_delta`, `show_panel`; VWAP toggles
+`show_vwap`, `show_mvwap`. Bars without flow keep the normal colours.

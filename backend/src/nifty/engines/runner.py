@@ -132,6 +132,7 @@ class _Run:
         source_id: str,
         allow_unready: bool,
         proxy_volume_1m: dict[datetime, float] | None,
+        fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
     ) -> None:
         spec = get_engine(engine_id, allow_unready)
         self.cls: type[Engine] = spec.cls
@@ -147,8 +148,8 @@ class _Run:
             provider="kite" if first and first.provider == "kite" else "csv",
             tradingsymbol=first.instrument_id if first else "unknown",
         )
-        self.proxy = proxy_volume_1m
-        self.ctx = EngineContext(self.instrument, self.tf, self.cal, proxy_volume_1m)
+        self.proxy, self.flow = proxy_volume_1m, fut_flow_1m
+        self.ctx = EngineContext(self.instrument, self.tf, self.cal, proxy_volume_1m, fut_flow_1m)
         self.engine = self.cls(self.params, self.ctx)
         self.cfg = config_hash(self.cls.id, self.cls.version, self.params)
         self.result = RunResult(
@@ -243,7 +244,7 @@ class _Run:
     def restart(self, seen: Sequence[Bar]) -> None:
         """snapshot -> JSON round-trip (no NaN allowed) -> brand-new engine and context."""
         snap = json.loads(json.dumps(self.engine.snapshot(), allow_nan=False))
-        ctx = EngineContext(self.instrument, self.tf, self.cal, self.proxy)
+        ctx = EngineContext(self.instrument, self.tf, self.cal, self.proxy, self.flow)
         for b in seen:
             ctx.append_1m(b)
         engine = self.cls(self.params, ctx)
@@ -262,11 +263,12 @@ def run_batch(
     source_id: str = "batch",
     allow_unready: bool = False,
     proxy_volume_1m: dict[datetime, float] | None = None,
+    fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
 ) -> RunResult:
     """Resample to `timeframe`, then loop `on_bar` over the finalized bars."""
     run = _Run(
         engine_id, params, timeframe, instrument, bars_1m, calendar, source_id,
-        allow_unready, proxy_volume_1m,
+        allow_unready, proxy_volume_1m, fut_flow_1m,
     )  # fmt: skip
     chart = [_strip(b) for b in resample(bars_1m, run.tf, run.cal) if b.finalized]
     i = 0
@@ -290,6 +292,7 @@ def run_incremental(
     source_id: str = "live",
     allow_unready: bool = False,
     proxy_volume_1m: dict[datetime, float] | None = None,
+    fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
     provisional: bool = False,
     restart_after: int | None = None,
 ) -> RunResult:
@@ -301,7 +304,7 @@ def run_incremental(
     seq = list(bars_1m)
     run = _Run(
         engine_id, params, timeframe, instrument, seq, calendar, source_id,
-        allow_unready, proxy_volume_1m,
+        allow_unready, proxy_volume_1m, fut_flow_1m,
     )  # fmt: skip
     builder = ChartBuilder(run.tf, run.cal)
     seen: list[Bar] = []

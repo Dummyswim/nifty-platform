@@ -131,6 +131,7 @@ export function ChartPane(p: ChartPaneProps) {
         onDelete={(id) => remove.mutate(id)}
         onToolDone={p.onToolDone}
         plots={livePlots}
+        candleColors={ind.candleColors}
         overlays={overlays}
         overlayColors={ind.colors}
         cursor={cursor}

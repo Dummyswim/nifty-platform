@@ -54,3 +54,15 @@ def fut_volume_for(
     if ins.instrument_type != "INDEX" or not bars:
         return None
     return fut_volume_1m(conn, bars[0].bar_start_utc, bars[-1].bar_end_utc, cal)
+
+
+def fut_contracts(
+    conn: Connection, start: datetime, end: datetime | None, cal: Calendar
+) -> dict[date, str]:
+    """{session: contract} with the same rule as `fut_volume_1m` (the busiest stored contract of
+    the session), for data that must follow the VWAP weight's contract (C21 flow)."""
+    rows = conn.execute(text(_SQL), {"re": FUT_ID_RE, "lo": start, "hi": end}).all()
+    by_day: dict[date, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for iid, ts, vol in rows:
+        by_day[cal.session_date(ts)][iid] += float(vol)
+    return {d: max(c, key=lambda k: c[k]) for d, c in by_day.items()}

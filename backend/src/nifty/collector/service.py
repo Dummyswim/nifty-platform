@@ -20,6 +20,7 @@ from nifty.collector.bars import BarBuilder, Throttle, Watchdog
 from nifty.collector.packets import PacketTick
 from nifty.contracts import Bar, Instrument
 from nifty.db.bars import read_bars, upsert_bars
+from nifty.db.fut_flow import fut_flow_1m
 from nifty.db.fut_volume import fut_volume_1m
 from nifty.db.live import (
     append_delta,
@@ -30,6 +31,7 @@ from nifty.db.live import (
 )
 from nifty.engines.base import get_engine, load_builtin_engines
 from nifty.engines.live import LiveRun, live_timeframes, run_label
+from nifty.marketdata.flow import FlowClassifier, FlowTick
 from nifty.timeutil import Calendar, utcnow
 
 log = logging.getLogger("nifty.collector")
@@ -104,6 +106,9 @@ class Pipeline:
         # NIFTY futures 1m volume, shared by reference with every index run (VWAP weight)
         self.fut_vol: dict[datetime, float] = {}
         self.fut_id: str | None = None
+        # its buy/sell volume per minute from the live ticks (C21 flow candles), shared the same way
+        self.fut_flow: dict[datetime, tuple[float, float]] = {}
+        self._flow = FlowClassifier()
         self._fut_last: datetime | None = None
         self._held: list[tuple[Feed, Bar, float]] = []
         # an engine rebuild runs in a worker thread: bars that close meanwhile wait in the backlog
@@ -125,7 +130,9 @@ class Pipeline:
         for eid, params in (engines or {}).items():
             spec = get_engine(eid)  # unknown / unready engine: fail at startup, not mid-session
             for tf in live_timeframes(eid, spec.cls.default_timeframe):
-                feed.runs.append(LiveRun(eid, params, ins, tf, self.cal, None, self._fut(ins)))
+                feed.runs.append(
+                    LiveRun(eid, params, ins, tf, self.cal, None, self._fut(ins), self._ff(ins))
+                )
                 feed.default_tf[run_label(eid, tf)] = tf == spec.cls.default_timeframe
         self.feeds[ins.instrument_id] = feed
         self.rebuild_runs(feed)
@@ -133,6 +140,9 @@ class Pipeline:
 
     def _fut(self, ins: Instrument) -> dict[datetime, float] | None:
         return self.fut_vol if ins.instrument_type == "INDEX" else None
+
+    def _ff(self, ins: Instrument) -> dict[datetime, tuple[float, float]] | None:
+        return self.fut_flow if ins.instrument_type == "INDEX" else None
 
     def rebuild_for(self, instrument_id: str) -> None:
         """Stored bars of `instrument_id` changed: rebuild its runs, and every index's if it is the
@@ -193,6 +203,9 @@ class Pipeline:
                 bars = read_bars(c, feed.instrument.instrument_id, "1m", lo)
                 if self._fut(feed.instrument) is not None:
                     self.fut_vol.update(fut_volume_1m(c, lo, None, self.cal))
+                    # minutes classified live win: the DB lags the tick buffer by up to a second
+                    for m, f in fut_flow_1m(c, lo, None, self.cal).items():
+                        self.fut_flow.setdefault(m, f)
             fresh = [
                 LiveRun(
                     r.engine_id,
@@ -202,6 +215,7 @@ class Pipeline:
                     self.cal,
                     None,
                     self._fut(feed.instrument),
+                    self._ff(feed.instrument),
                 )  # fmt: skip
                 for r in feed.runs
             ]
@@ -221,6 +235,14 @@ class Pipeline:
         )
 
     # ---- hot path ------------------------------------------------------------------------------
+    def _classify(self, tick: PacketTick, recv: datetime) -> None:
+        ts = tick.exchange_ts or tick.last_ts or recv  # the time insert_ticks stores
+        self._flow.add(FlowTick(ts, tick.ltp, tick.volume, tick.bid, tick.ask))
+        m = ts.replace(second=0, microsecond=0)
+        f = self._flow.minutes.get(m)
+        if f is not None:
+            self.fut_flow[m] = (f[0], f[1])
+
     def handle_tick(
         self, instrument_id: str, tick: PacketTick, received: datetime | None = None
     ) -> None:
@@ -234,6 +256,8 @@ class Pipeline:
             self.release_held()
         feed = self.feeds[instrument_id]
         self._ticks.append((instrument_id, tick, recv))
+        if instrument_id == self.fut_id:
+            self._classify(tick, recv)
         for bar in feed.builder.on_tick(tick, recv):
             self.process_bar(feed, bar)
         if feed.throttle.ok(now):

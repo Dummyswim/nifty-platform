@@ -23,6 +23,14 @@ export function plotVisible(engineId: string, plot: string, ui: Bag, params: Bag
     if (plot === "weekly_pivot") return !off(ui.show_weekly_pivot);
     if (plot === "weekly_open") return !off(ui.show_weekly_open);
   }
+  if (engineId === "pine.fut_vwap") {
+    if (plot === "vwap" || plot === "twap") return !off(ui.show_vwap);
+    if (plot === "mvwap") return !off(ui.show_mvwap);
+  }
+  if (engineId === "pine.flow_candles") {
+    if (plot === "flow_color") return !off(ui.show_colors);
+    if (plot === "delta") return ui.show_delta === true;
+  }
   return true;
 }
 
@@ -40,5 +48,6 @@ export function overlayFor(engineId: string, el: El, ui: Bag, params: Bag): El |
     }
     if (el.id.startsWith("kl:")) return off(params.show_key_levels) ? null : el;
   }
+  if (engineId === "pine.flow_candles" && el.id.endsWith(":bubble")) return off(ui.show_bubbles) ? null : el;
   return el;
 }

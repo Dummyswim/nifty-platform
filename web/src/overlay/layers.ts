@@ -22,17 +22,37 @@ export function plotLayers(engine: Engine, plots: Plots, barSec: number, ui: Rec
   const overrides: Record<string, string> = {};
   for (const [k, v] of Object.entries(ui)) if (k.startsWith("color_") && typeof v === "string") overrides[k.slice(6)] = v;
   return (engine.plots ?? [])
-    .filter((s) => plots.series[s.name] && s.role !== "hidden") // "hidden" = data-window only
+    // "hidden" = data-window only; "color" plots recolour the candles (`barColors`), not drawn as series
+    .filter((s) => plots.series[s.name] && s.role !== "hidden" && s.kind !== "color")
     .map((s) => ({
       key: `${engine.id}:${s.name}`,
       name: s.name,
-      kind: s.kind,
+      kind: s.kind as PlotLayer["kind"],
       color: roleColor(s.role, overrides) + (THIN.has(s.name) ? "33" : ""), // zone edges: Pine transparency 80
       pane: s.pane,
       t: plots.t,
       v: plots.series[s.name]!,
       barSec,
     }));
+}
+
+/** Candle colours of `pine.flow_candles` codes (C21): 1 blue major buying, 2 black major selling,
+ *  3 yellow operator / absorption, 4 parrot green exhaustion. */
+export const FLOW_COLORS: Record<number, string> = { 1: "#2962ff", 2: "#000000", 3: "#ffd600", 4: "#76ff03" };
+
+/** Per-bar candle colours (bar start -> colour) from an engine's "color" plots; null codes = normal candle. */
+export function barColors(engine: Engine, plots: Plots): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const s of engine.plots ?? []) {
+    const v = s.kind === "color" ? plots.series[s.name] : undefined;
+    if (!v) continue;
+    plots.t.forEach((t, i) => {
+      const c = v[i];
+      const col = c === null || c === undefined ? undefined : FLOW_COLORS[c];
+      if (col) out.set(t, col);
+    });
+  }
+  return out;
 }
 
 /** Layers with the forming bar's live value appended (only past the last finished point, so the

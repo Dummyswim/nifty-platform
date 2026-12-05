@@ -5,6 +5,18 @@ import { overlayFor, plotVisible } from "./visibility";
 const el = (id: string): El => ({ id, ver: 0, deleted: false, avail: 0, kind: "zone", t0: 0, t1: null, p0: 1, p1: 0, style: {}, text: "Supply", meta: {} });
 
 describe("indicator display switches", () => {
+  it("flow candles and futures VWAP switches", () => {
+    expect(plotVisible("pine.flow_candles", "flow_color", {}, {})).toBe(true);
+    expect(plotVisible("pine.flow_candles", "flow_color", { show_colors: false }, {})).toBe(false);
+    expect(plotVisible("pine.flow_candles", "delta", {}, {})).toBe(false); // off unless asked
+    expect(plotVisible("pine.flow_candles", "delta", { show_delta: true }, {})).toBe(true);
+    expect(plotVisible("pine.fut_vwap", "twap", { show_vwap: false }, {})).toBe(false);
+    expect(plotVisible("pine.fut_vwap", "mvwap", { show_mvwap: false }, {})).toBe(false);
+    const b = { ...el("flow:2026-12-01T04:00:00+00:00:bubble"), kind: "marker" as const };
+    expect(overlayFor("pine.flow_candles", b, { show_bubbles: false }, {})).toBeNull();
+    expect(overlayFor("pine.flow_candles", b, {}, {})).toBe(b);
+  });
+
   it("hides Balu gold and moving lines, keeps others", () => {
     expect(plotVisible("pine.balu_zone", "golden", { show_gold: false }, {})).toBe(false);
     expect(plotVisible("pine.balu_zone", "moving_line", { show_cvd: false }, {})).toBe(false);

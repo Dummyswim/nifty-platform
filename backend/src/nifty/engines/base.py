@@ -100,6 +100,7 @@ BUILTIN_ENGINE_MODULES: list[str] = [
     "nifty.engines.research",
     "nifty.engines.ladder",
     "nifty.engines.fut_vwap",
+    "nifty.engines.flow",
 ]
 
 

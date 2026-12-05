@@ -1359,7 +1359,7 @@ export interface components {
              * @default line
              * @enum {string}
              */
-            kind: "line" | "step" | "hist" | "area";
+            kind: "line" | "step" | "hist" | "area" | "color";
             /**
              * Role
              * @default neutral

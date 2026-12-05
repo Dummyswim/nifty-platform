@@ -146,6 +146,7 @@ def run_engine(
     """Run an engine over stored 1m bars; returns <=15 summary lines. Takes a connection so tests
     can run it on nifty_test. Only this developer path may run `ready=False` engines."""
     from nifty.db.bars import create_snapshot, read_bars
+    from nifty.db.fut_flow import fut_flow_for
     from nifty.db.fut_volume import fut_volume_for
     from nifty.engines.base import EngineNotFound, EngineNotReady, get_engine
     from nifty.engines.runner import run_batch
@@ -184,6 +185,8 @@ def run_engine(
     r = run_batch(
         engine_id, res_params, bars, tf, instrument=ins, calendar=cal, source_id=source_id,
         allow_unready=allow_unready, proxy_volume_1m=fut_volume_for(conn, ins, bars, cal),
+        fut_flow_1m=fut_flow_for(conn, ins, bars, cal) if getattr(spec.cls, "uses_fut_flow", False)
+        else None,
     )  # fmt: skip
     cols = sorted({k for _, p in r.plots for k in p})
     lines = [

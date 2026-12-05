@@ -108,6 +108,16 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
         return;
       case "marker": {
         if (x0 === null || y0 === null) return;
+        const tier = Number(e.style.bubble ?? 0);
+        if (tier > 0) {
+          // volume bubble (flow candles): radius grows with the z band, translucent fill
+          ctx.globalAlpha = 0.35;
+          ctx.beginPath();
+          ctx.arc(x0, y0, 4 + 4 * tier, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          return;
+        }
         const up = ["bull", "buy", "demand"].includes(String(e.style.role));
         const down = ["bear", "sell", "supply"].includes(String(e.style.role));
         ctx.beginPath();

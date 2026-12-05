@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import type { EngineOut, EventsOut, JobOut, OverlaysOut, PlotsOut, SubmitOut } from "../api/schemas";
 import { TF_SEC } from "../replay/logic";
 import type { Tf } from "../chart/geometry";
-import { type PlotLayer, plotLayers } from "../overlay/layers";
+import { type PlotLayer, barColors, plotLayers } from "../overlay/layers";
 import { overlayFor, plotVisible } from "./visibility";
 import { type El, toEl } from "../overlay/pick";
 import type { UnderlyingOut } from "../underlyings";
@@ -109,6 +109,7 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
 
   const status: Record<string, RunStatus> = {};
   const layers: PlotLayer[] = [];
+  const candleColors = new Map<number, string>();
   const overlays: El[] = [];
   const panels: { engine: EngineOut; panel: PlotsOut["panel"]; times: number[] }[] = [];
   const plotsById: Record<string, PlotsOut> = {};
@@ -123,6 +124,9 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
       const ev = outs[i * 3 + 1]?.data as EventsOut | undefined;
       if (ev) eventsById[e.id] = ev;
       layers.push(...plotLayers(e, plots, TF_SEC[(engineTf(e, chartTf)) as Tf] ?? 300, state[e.id]!.ui).filter((l) => plotVisible(e.id, l.name, state[e.id]!.ui, state[e.id]!.params)));
+      // candle colours apply only when the run is on the chart's own timeframe (times match the candles)
+      if (engineTf(e, chartTf) === chartTf && plotVisible(e.id, "flow_color", state[e.id]!.ui, state[e.id]!.params))
+        barColors(e, plots).forEach((c, t) => candleColors.set(t, c));
       const ui = state[e.id]!.ui;
       // Balu: "Show Panel", NVS: "Show Table" (both default on); the card is hidden when switched off
       if (ui.show_panel !== false && ui.show_table !== false) panels.push({ engine: e, panel: plots.panel, times: plots.t });
@@ -142,5 +146,5 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
   }, [active, state]);
 
   const enabledIds = active.map((e) => e.id);
-  return { engines: engines.data ?? [], state, update, status, layers, overlays, panels, colors, enabledIds, plotsById, eventsById };
+  return { engines: engines.data ?? [], state, update, status, layers, overlays, panels, colors, enabledIds, plotsById, eventsById, candleColors };
 }

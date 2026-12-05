@@ -63,14 +63,21 @@ export interface ChartViewProps {
   keysEnabled?: boolean;
   /** legend name (e.g. an option's "NIFTY 29DEC 25800 CE"); default: symbol */
   title?: string | undefined;
+  /** bar start -> candle colour (flow candles, C21); bars not in the map keep the normal colours */
+  candleColors?: Map<number, string> | undefined;
 }
 
 const PAGE = 5000;
 const LOAD_OLDER_AT = 40; // bars from the left edge that trigger an older-page fetch
 
 const toCols = (b: BarsOut): Cols => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v });
-const candles = (c: Cols): CandlestickData<Time>[] =>
-  c.t.map((t, i) => ({ time: t as UTCTimestamp, open: c.o[i]!, high: c.h[i]!, low: c.l[i]!, close: c.c[i]! }));
+const NO_COLORS = new Map<number, string>();
+const candles = (c: Cols, colors: Map<number, string> = NO_COLORS): CandlestickData<Time>[] =>
+  c.t.map((t, i) => {
+    const col = colors.get(t);
+    const d = { time: t as UTCTimestamp, open: c.o[i]!, high: c.h[i]!, low: c.l[i]!, close: c.c[i]! };
+    return col ? { ...d, color: col, borderColor: col, wickColor: col } : d;
+  });
 
 interface Legend { t: number; o: number; h: number; l: number; c: number; v: number }
 
@@ -80,8 +87,11 @@ const FUTURE_BARS = 30;
 export function ChartView({
   symbol, tf, tool, drawings, onCreate, onUpdate, onDelete, onToolDone,
   plots = [], overlays = [], overlayColors, cursor = null, focus = null, onTimes, onBars, onQuote, liveBars = null,
-  syncIndex, keysEnabled = true, title,
+  syncIndex, keysEnabled = true, title, candleColors,
 }: ChartViewProps) {
+  const colorsRef = useRef<Map<number, string>>(NO_COLORS);
+  colorsRef.current = candleColors ?? NO_COLORS;
+  const colorsKey = candleColors?.size ? [...candleColors].join(";") : "";
   const box = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -187,7 +197,7 @@ export function ChartView({
       onTimesRef.current?.(c.t);
       onBarsRef.current?.(c);
       const n = visibleCount(c.t, tf, cursorRef.current);
-      series.setData(candles(c).slice(0, n));
+      series.setData(candles(c, colorsRef.current).slice(0, n));
       onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n), closes.current));
       if (kind !== "absent") {
         volRef.current ??= chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol" }, 1);
@@ -246,13 +256,26 @@ export function ChartView({
     const c = cols.current;
     if (!candleRef.current || c.t.length === 0) return;
     const n = visibleCount(c.t, tf, cursor);
-    candleRef.current.setData(candles(c).slice(0, n));
+    candleRef.current.setData(candles(c, colorsRef.current).slice(0, n));
     volRef.current?.setData(c.t.slice(0, n).map((t, i) => ({ time: t as UTCTimestamp, value: c.v[i]!, color: c.c[i]! >= c.o[i]! ? "#26a69a66" : "#ef535066" })));
     if (cursor !== null) chartRef.current?.timeScale().scrollToRealTime();
     const last = n - 1;
     if (last >= 0) setLegend({ t: c.t[last]!, o: c.o[last]!, h: c.h[last]!, l: c.l[last]!, c: c.c[last]!, v: c.v[last]! });
     onQuoteRef.current?.(lastQuote(c.t.slice(0, n), c.c.slice(0, n), closes.current));
   }, [cursor, tf]);
+
+  // flow candle colours changed (toggle or a refetched run): redraw the visible candles, keeping
+  // a live forming candle hollow
+  useEffect(() => {
+    const c = cols.current, series = candleRef.current;
+    if (!series || c.t.length === 0) return;
+    const n = visibleCount(c.t, tf, cursorRef.current);
+    series.setData(candles(c, colorsRef.current).slice(0, n));
+    const j = n - 1;
+    if (j >= 0 && formingT.current === c.t[j]) {
+      series.update({ time: c.t[j]! as UTCTimestamp, open: c.o[j]!, high: c.h[j]!, low: c.l[j]!, close: c.c[j]!, ...candleStyle(c.c[j]! >= c.o[j]!, true) });
+    }
+  }, [colorsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // live: merge WS bars into the data (replace by time), update the chart incrementally
   useEffect(() => {
@@ -267,7 +290,7 @@ export function ChartView({
     // next minute's forming candle was drawn) can't go through update(): redraw, so it turns solid.
     const hasOld = m.t.some((t) => t < lastT);
     if (hasOld || before.t.length === 0) {
-      series.setData(candles(merged));
+      series.setData(candles(merged, colorsRef.current));
       volRef.current?.setData(merged.t.map((t, i) => ({ time: t as UTCTimestamp, value: merged.v[i]!, color: merged.c[i]! >= merged.o[i]! ? "#26a69a66" : "#ef535066" })));
       const j = merged.t.length - 1;
       const k = m.t.indexOf(merged.t[j]!);

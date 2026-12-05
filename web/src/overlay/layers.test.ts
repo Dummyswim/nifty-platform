@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { type PlotLayer, bandFills, plotLayers, revealPlot, splitRuns } from "./layers";
+import { FLOW_COLORS, type PlotLayer, bandFills, barColors, plotLayers, revealPlot, splitRuns } from "./layers";
 
 const layer: PlotLayer = { key: "e:x", name: "x", kind: "step", color: "#fff", pane: "overlay", t: [0, 300, 600, 900, 1200], v: [null, 5, 6, null, 7], barSec: 300 };
 
@@ -21,6 +21,14 @@ test("hidden plots are not drawn", () => {
   const engine = { id: "e", plots: [{ name: "a", kind: "line", role: "neutral", pane: "overlay" }, { name: "b", kind: "line", role: "hidden", pane: "own" }] } as unknown as Parameters<typeof plotLayers>[0];
   const plots = { run_id: "r", timeframe: "5m", t: [0], series: { a: [1], b: [2] }, panel: null } as unknown as Parameters<typeof plotLayers>[1];
   expect(plotLayers(engine, plots, 300, {}).map((l) => l.name)).toEqual(["a"]);
+});
+
+test("color plots recolour candles instead of drawing a series", () => {
+  const engine = { id: "pine.flow_candles", plots: [{ name: "flow_color", kind: "color", role: "neutral", pane: "overlay" }, { name: "delta", kind: "hist", role: "neutral", pane: "own" }] } as unknown as Parameters<typeof plotLayers>[0];
+  const plots = { run_id: "r", timeframe: "5m", t: [0, 300, 600, 900], series: { flow_color: [1, null, 3, 9], delta: [5, 1, -2, 0] }, panel: null } as unknown as Parameters<typeof plotLayers>[1];
+  expect(plotLayers(engine, plots, 300, {}).map((l) => l.name)).toEqual(["delta"]);
+  const c = barColors(engine, plots);
+  expect([...c]).toEqual([[0, FLOW_COLORS[1]], [600, FLOW_COLORS[3]]]); // null and unknown codes: normal candle
 });
 
 describe("bandFills", () => {

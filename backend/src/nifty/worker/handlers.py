@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from nifty.db.backtests import BacktestError, resolve_input, run_backtest
+from nifty.db.fut_flow import fut_flow_for
 from nifty.db.fut_volume import fut_volume_for
 from nifty.db.runs import persist_run
 from nifty.engines.base import get_engine, load_builtin_engines
@@ -34,6 +35,8 @@ def engine_run(conn: Connection, payload: dict[str, Any]) -> str:
         payload.get("timeframe") or spec.cls.default_timeframe,
         instrument=ins, calendar=cal, source_id=snapshot_id,
         proxy_volume_1m=fut_volume_for(conn, ins, bars, cal),
+        fut_flow_1m=fut_flow_for(conn, ins, bars, cal) if getattr(spec.cls, "uses_fut_flow", False)
+        else None,
     )  # fmt: skip
     run_id = persist_run(conn, r)[0]
     if ins.instrument_type in ("CE", "PE"):
