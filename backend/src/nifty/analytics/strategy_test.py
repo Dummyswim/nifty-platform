@@ -109,9 +109,12 @@ def simulate(
     engine_id: str,
     instrument_id: str,
     hold_bars: int = 1,
+    min_stop: float | None = None,
+    skips: dict[str, int] | None = None,
 ) -> TradeRecord | None:
-    """One trade under an exit rule, or None (no next bar in the session, or the swing stop is too
-    wide)."""
+    """One trade under an exit rule, or None (no next bar in the session, the swing stop is too
+    wide, or tighter than `min_stop`: counted in `skips["min_stop"]`). With `min_stop` the fixed
+    stop is WIDENED to max(12, min_stop) (flag `widened_stop`), never the computed ones."""
     e = sig.i + 1
     end = _session_end(sess, sig.i)
     if e > end:
@@ -123,7 +126,8 @@ def simulate(
     if rule == "hold":
         stop, hold = None, hold_bars
     elif rule == "fixed":
-        stop, hold = entry - s * FIXED_STOP_PTS, FIXED_HOLD
+        d = FIXED_STOP_PTS if min_stop is None else max(FIXED_STOP_PTS, min_stop)
+        stop, hold = entry - s * d, FIXED_HOLD
     else:
         if not a or math.isnan(a) or a <= 0:
             return None
@@ -131,6 +135,10 @@ def simulate(
         ext = min(x.low for x in w) if s > 0 else max(x.high for x in w)
         risk = max(s * (entry - ext) + STOP_BUF_ATR * a, MIN_STOP_ATR * a)
         if risk > MAX_STOP_ATR * a:
+            return None
+        if min_stop is not None and risk < min_stop:
+            if skips is not None:
+                skips["min_stop"] = skips.get("min_stop", 0) + 1
             return None
         stop, hold = entry - s * risk, SWING_HOLD
     risk_pts = s * (entry - stop) if stop is not None else math.nan
@@ -166,6 +174,12 @@ def simulate(
                 mfe_pts=mfe,
                 bars_held=n,
                 execution_mode="conservative",
+                flags=[]
+                if stop is None
+                else [f"risk_pts={risk_pts:.2f}"]
+                + (
+                    ["widened_stop"] if rule == "fixed" and risk_pts > FIXED_STOP_PTS + 1e-9 else []
+                ),
             )
         best = max(best, bars[k].close) if s > 0 else min(best, bars[k].close)
         if rule == "trail" and stop is not None and s * (best - entry) >= TRAIL_AFTER_R * risk_pts:
@@ -312,6 +326,7 @@ def ladder_trades(
     zones: tuple[str, ...] = ("supply_target", "supply", "demand", "demand_target"),
     target: Literal["r", "next"] = "r", first_entry_min: int = 0,
     session_open: Callable[[date], datetime] | None = None, tag: str = "ladder",
+    min_stop: float | None = None, skips: dict[str, int] | None = None,
 ) -> list[TradeRecord]:  # fmt: skip
     """Vendor zone rules. A zone's first interaction (low <= top for demand, high >= bottom for
     supply) uses it up; it is a signal only if the previous close (the bar's open on a session's
@@ -352,6 +367,11 @@ def ladder_trades(
                     continue
                 side: Literal["long", "short"] = "long" if long else "short"
                 edge = bot if long else top
+                if min_stop is not None and i + 1 < len(bars) and sess[i + 1] == sess[i]:
+                    if abs(bars[i + 1].open - edge) < min_stop:
+                        if skips is not None:
+                            skips["min_stop"] = skips.get("min_stop", 0) + 1
+                        continue
                 if target == "r":
                     e = i + 1
                     if e >= len(bars) or sess[e] != sess[i]:
@@ -859,7 +879,7 @@ def candle_exit(
 
 def candle_plan(
     bars: Sequence[Bar], sess: list[date], i: int, side: Literal["long", "short"],
-    atr: Sequence[float], buf: Buffer,
+    atr: Sequence[float], buf: Buffer, min_stop: float | None = None,
 ) -> tuple[float, float] | str:  # fmt: skip
     """(entry, stop) for a signal on bar i, or the skip reason."""
     e = i + 1
@@ -873,6 +893,8 @@ def candle_plan(
     risk = entry - stop if side == "long" else stop - entry
     if risk < SCALP_MIN_R_PTS:
         return "r_below_3pts"
+    if min_stop is not None and risk < min_stop:
+        return "min_stop"
     if risk > SCALP_MAX_R_ATR * a:
         return "r_above_1atr"
     return entry, stop
@@ -883,6 +905,7 @@ def ladder_scalp_trades(
     cost: float, engine_id: str, instrument_id: str, *,
     trigger: Literal["touch", "reject"] = "touch", target: Literal["r1", "r2"] = "r1",
     zones: tuple[str, ...] = ("supply", "demand"), buf: Buffer = Buffer(), tag: str = "scalp",
+    min_stop: float | None = None,
 ) -> tuple[list[TradeRecord], dict[str, int]]:  # fmt: skip
     """C16b: daily ladder, first touch of each zone per day (T1 touch: low <= Demand top / high >=
     Supply bottom; T2 reject: touch and the bar closes back on the zone's near side, beyond its far
@@ -920,7 +943,7 @@ def ladder_scalp_trades(
                 skips["not_rejected"] = skips.get("not_rejected", 0) + 1
                 continue
             side: Literal["long", "short"] = "long" if long else "short"
-            plan = candle_plan(bars, sess, i, side, atr, buf)
+            plan = candle_plan(bars, sess, i, side, atr, buf, min_stop)
             if isinstance(plan, str):
                 skips[plan] = skips.get(plan, 0) + 1
                 continue
@@ -943,11 +966,11 @@ def ladder_scalp_trades(
 
 def candle_twin(
     bars: Sequence[Bar], sess: list[date], sig: Signal, real: TradeRecord, atr: Sequence[float],
-    buf: Buffer, target: str, cost: float, instrument_id: str,
+    buf: Buffer, target: str, cost: float, instrument_id: str, min_stop: float | None = None,
 ) -> TradeRecord | None:  # fmt: skip
     """Random twin: random bar and side, the same candle stop and skip rules, target 1.7R (r1) or
     the real trade's target distance (r2)."""
-    plan = candle_plan(bars, sess, sig.i, sig.side, atr, buf)
+    plan = candle_plan(bars, sess, sig.i, sig.side, atr, buf, min_stop)
     if isinstance(plan, str):
         return None
     entry, stop = plan
@@ -1034,4 +1057,164 @@ def render_scalp_markdown(runs: Sequence[dict[str, Any]]) -> str:
                 f"**{c['label']}**{conf}: {c['reason']} |"
             )
         lines.append("")
+    return "\n".join(lines)
+
+
+# ---- C18: pass rule v2 + minimum stop --------------------------------------------------------
+# v1 (`scorecard`, avg R >= +1.5R) is superseded but still reported: with a ~1.7R target it needs
+# ~95 % winners (C16b). v2 judges expectancy in R instead; the min stop keeps cost <= ~0.2R.
+V2_RULES = {"min_avg_r": 0.20, "min_profit_factor": 1.3, "max_random_share": MAX_RANDOM_SHARE,
+            "min_sessions": 60, "min_trades": 100, "min_eval_trades": MIN_EVAL_TRADES}  # fmt: skip
+MIN_STOP_PTS = 15.0  # 3-pt cost / 0.2R
+
+
+def risk_pts(t: TradeRecord) -> float | None:
+    for f in t.flags:
+        if f.startswith("risk_pts="):
+            return float(f.split("=")[1])
+    return None
+
+
+def verdict_v2(
+    trades: Sequence[TradeRecord], sessions: Sequence[date],
+    session_of: Callable[[datetime], date], random_share: float,
+) -> dict[str, Any]:  # fmt: skip
+    """All must hold: avg R >= +0.20 net of cost (every trade needs a stop, else `fail (no R)`),
+    profit factor > 1.3, random share < 0.05, net > 0 in dev AND in held-out (eval), >= 60
+    sessions, >= 100 trades and >= 30 held-out trades. `passed` is later labelled `candidate`
+    or `candidate + neighbours OK` (never proof)."""
+    R = V2_RULES
+    net = [t.net_pts for t in trades]
+    no_r = not trades or any(t.r_multiple is None or risk_pts(t) is None for t in trades)
+    rs = [t.r_multiple for t in trades if t.r_multiple is not None]
+    avg_r = math.nan if no_r else mean(rs)
+    wins, losses = sum(x for x in net if x > 0), -sum(x for x in net if x <= 0)
+    pf = wins / losses if losses > 0 else (math.inf if wins > 0 else math.nan)
+    assign = split_sessions(sorted(set(sessions)))
+    dev = [t.net_pts for t in trades if assign[session_of(t.entry_time)] == "dev"]
+    held = [t.net_pts for t in trades if assign[session_of(t.entry_time)] == "eval"]
+    n_sess = len(set(sessions))
+    rules = [
+        ("avg R >= +0.20 after cost", not no_r and avg_r >= R["min_avg_r"],
+         "n/a (no stop)" if no_r else f"{avg_r:+.2f}R"),
+        ("profit factor > 1.3", pf > R["min_profit_factor"], f"{pf:.2f}"),
+        ("better than random (p < 0.05)", random_share < R["max_random_share"],
+         "n/a" if random_share != random_share else f"{random_share:.2f}"),
+        ("net > 0 in dev", sum(dev) > 0, f"{sum(dev):+.0f} pts"),
+        ("net > 0 in held-out", sum(held) > 0, f"{sum(held):+.0f} pts"),
+        (">= 60 sessions, >= 100 trades, >= 30 held-out trades",
+         n_sess >= R["min_sessions"] and len(trades) >= R["min_trades"]
+         and len(held) >= R["min_eval_trades"], f"{n_sess} / {len(trades)} / {len(held)}"),
+    ]  # fmt: skip
+    passed = all(ok for _, ok, _ in rules)
+    if passed:
+        reason = "every rule met"
+    elif no_r:
+        reason = "no R (exit has no stop)"
+    else:
+        reason = "; ".join(n for n, ok, _ in rules if not ok)
+    return {
+        "passed": passed, "label": "pass" if passed else "fail", "reason": reason,
+        "rules": [{"name": n, "passed": ok, "detail": d} for n, ok, d in rules],
+        "avg_r": avg_r, "profit_factor": pf, "dev_net_pts": sum(dev),
+        "heldout_net_pts": sum(held), "heldout_trades": len(held),
+    }  # fmt: skip
+
+
+def rescore_row(
+    name: str, trades: Sequence[TradeRecord], skips: dict[str, int], sessions: Sequence[date],
+    session_of: Callable[[datetime], date], random_share: float, cost: float, **extra: Any,
+) -> dict[str, Any]:  # fmt: skip
+    """One report row: v1 (+1.5R `scorecard`) and v2 side by side, plus the cost share of R."""
+    v1 = scorecard(trades, sessions, session_of, random_share)
+    v2 = verdict_v2(trades, sessions, session_of, random_share)
+    stops = [r for t in trades if (r := risk_pts(t)) is not None]
+    avg_stop = _avg(stops)
+    st = scalp_stats(trades)
+    return {
+        "name": name, "n_trades": len(trades), "skips": dict(skips), "v1": v1, "v2": v2,
+        "random_share": random_share, "avg_stop_pts": avg_stop,
+        "cost_pct_r": 100 * cost / avg_stop if stops else math.nan,
+        "widened": sum("widened_stop" in t.flags for t in trades),
+        "avg_winner_r": st["avg_winner_r"], "avg_loser_r": st["avg_loser_r"],
+        "changed": (v1["label"] == "PASS") != v2["passed"], **extra,
+    }  # fmt: skip
+
+
+def label_candidates(
+    rows: Sequence[dict[str, Any]], neighbours: Callable[[dict[str, Any], dict[str, Any]], bool]
+) -> None:  # noqa: E501
+    """v2 passes become `candidate`, or `candidate + neighbours OK` when every neighbour row
+    (`neighbours(row, other)`) is net-positive (and at least one exists)."""
+    for x in rows:
+        if not x["v2"]["passed"]:
+            continue
+        nb = [y for y in rows if y is not x and neighbours(x, y)]
+        ok = bool(nb) and all((y["v1"]["avg_net_pts"] or 0) > 0 for y in nb)
+        x["v2"]["label"] = "candidate + neighbours OK" if ok else "candidate"
+
+
+def _rescore_table(rows: Sequence[dict[str, Any]], first_col: str) -> list[str]:
+    out = [
+        f"| {first_col} | Trades | Skipped (min-stop) | Win % | BE win % | Avg net | Avg R | "
+        "Avg stop | Cost % of R | Avg loser R | Avg winner R | PF | Max DD | Losing streak | "
+        "Beat random (p) | Dev / held-out net | v1 (+1.5R) | v2 | Changed |",
+        "|" + "---|" * 19,
+    ]
+    for x in rows:
+        v1, v2 = x["v1"], x["v2"]
+        p = x["random_share"]
+        beat = "n/a" if p != p else f"{'yes' if p < MAX_RANDOM_SHARE else 'no'} ({p:.2f})"
+        no_r = v2["avg_r"] != v2["avg_r"]
+
+        def rcol(v: float, no_r: bool = no_r) -> str:
+            return "n/a" if no_r else _f(v)
+
+        stop = _f(x["avg_stop_pts"], ".1f") + (f" ({x['widened']} widened)" if x["widened"] else "")
+        out.append(
+            f"| {x['name']} | {x['n_trades']} | {x['skips'].get('min_stop', 0)} | "
+            f"{_f(v1['win_pct'], '.0f')} | {_f(v1['breakeven_win_pct'], '.0f')} | "
+            f"{_f(v1['avg_net_pts'])} | {rcol(v2['avg_r'])} | {'n/a' if no_r else stop} | "
+            f"{'n/a' if no_r else _f(x['cost_pct_r'], '.0f') + ' %'} | "
+            f"{rcol(x['avg_loser_r'])} | {rcol(x['avg_winner_r'])} | "
+            f"{_f(v1['profit_factor'], '.2f')} | {_f(v1['max_drawdown_pts'], '.0f')} | "
+            f"{v1['longest_losing_streak']} | {beat} | "
+            f"{_f(v2['dev_net_pts'], '+.0f')} / {_f(v2['heldout_net_pts'], '+.0f')} | "
+            f"{v1['label']} | **{v2['label']}**: {v2['reason']} | "
+            f"{'**yes**' if x['changed'] else ''} |"
+        )
+    return out
+
+
+def render_rescore_markdown(r: dict[str, Any]) -> str:
+    rows = [x for t in r["tables"] for x in t["rows"]]
+    passes = [x for x in rows if x["v2"]["passed"]]
+    k = len(rows)
+    lines = [
+        f"# Strategy re-score (C18): {r['symbol']}",
+        "",
+        f"**Summary:** {k} versions tested; about {0.05 * k:.1f} could pass v2 by luck at the "
+        "5 % level. v2 passes: "
+        + (", ".join(f"{x['name']} ({x['v2']['label']})" for x in passes) if passes else "**none**")
+        + ".",
+        "",
+        f"Data: {r['sessions']} sessions, {r['first']} to {r['last']}; {r['cost_pts']:g} pts "
+        "round-trip cost per trade; entries at the next bar's open, flat by the session's last "
+        "bar; the random twin uses the same exits and min-stop.",
+        "",
+        "**v2 pass rule (all):** avg R >= +0.20 after cost (R = initial stop from the fill); "
+        "profit factor > 1.3; better than random entries (p < 0.05); net > 0 in dev and in "
+        "held-out; >= 60 sessions, >= 100 trades, >= 30 held-out trades. A pass is only a "
+        "*candidate*; *candidate + neighbours OK* when the same strategy on the adjacent "
+        "timeframe(s) and min-stop setting(s) is net-positive too. Exits without a stop have no R "
+        "and cannot pass. **v1** = the old rule (avg >= +1.5R etc.), superseded, shown for "
+        "comparison; **Changed** = pass status differs.",
+        "",
+        "**Minimum stop:** a computed stop (swing, trail, NVS's own, ladder) tighter than the "
+        "min-stop is skipped and counted; the fixed 12-pt stop is widened to max(12, min-stop) and "
+        "marked *widened*. Cost % of R = cost / average stop.",
+        "",
+    ]
+    for t in r["tables"]:
+        lines += [f"## {t['title']}", "", *_rescore_table(t["rows"], t["first_col"]), ""]
     return "\n".join(lines)

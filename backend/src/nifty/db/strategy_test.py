@@ -1,6 +1,6 @@
 """Runs the strategy test over the stored 1m bars of an index (see `nifty.analytics.strategy_test`)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -20,10 +20,12 @@ from nifty.analytics.strategy_test import (
     candle_twin,
     filter_row,
     judge,
+    label_candidates,
     ladder_scalp_trades,
     ladder_trades,
     ladder_twin,
     random_expectancies,
+    rescore_row,
     scalp_stats,
     scorecard,
     sessions_index,
@@ -55,9 +57,12 @@ def _twin(
 def run(
     conn: Connection, symbol: str, tf: str, cost: float, seed: int = 7,
     nvs_params: dict[str, Any] | None = None, collect: dict[str, Any] | None = None,
+    min_stop: float | None = None,
 ) -> dict[str, Any]:  # fmt: skip
     """`nvs_params` override NVS settings on top of the underlying's (e.g. {"use_rsi": false}).
-    `collect` (optional) receives `bars`, `sess` and each strategy's trades under `trades`."""
+    `collect` (optional) receives `bars`, `sess`, each strategy's trades under `trades` and its
+    skip counts under `skips`. `min_stop` (C18): computed stops tighter than it are skipped (NVS's
+    own trades too, by their initial stop), the fixed stop is widened to it."""
     load_builtin_engines()
     cal = Calendar.load()
     ins = find_instrument(conn, symbol)
@@ -85,16 +90,31 @@ def run(
     iid = ins.instrument_id
     bar = timedelta(minutes=TF_MIN[tf])
 
-    def sim(sig: Signal, rule: str, eid: str, hold: int = 1) -> TradeRecord | None:
-        return simulate(bars, sess, sig, rule, atr, cost, eid, iid, hold)  # type: ignore[arg-type]
+    def sim(
+        sig: Signal, rule: str, eid: str, hold: int = 1, skips: dict[str, int] | None = None
+    ) -> TradeRecord | None:
+        return simulate(bars, sess, sig, rule, atr, cost, eid, iid, hold, min_stop, skips)  # type: ignore[arg-type]
 
     results = []
     if collect is not None:
-        collect.update(bars=bars, sess=sess, ok=ok, ins=ins, cal=cal, trades={})
+        collect.update(bars=bars, sess=sess, ok=ok, ins=ins, cal=cal, trades={}, skips={})
     # NVS with its own exits; its random twin holds each random trade as long as the real one
-    own = [
-        t.model_copy(update={"cost_pts": cost, "net_pts": t.gross_pts - cost}) for t in nvs.trades
-    ]
+    # NVS's initial stop is its `nvs:<signal>:stop` overlay; R = net / (entry - initial stop)
+    init_stop = {o.id: o.p0 for o in nvs.overlays if o.id.endswith(":stop") and o.p0 is not None}
+    own: list[TradeRecord] = []
+    own_skips: dict[str, int] = {}
+    for nt in nvs.trades:
+        sl = init_stop.get(f"nvs:{(nt.signal_bar_start or nt.entry_time).isoformat()}:stop")
+        risk = abs(nt.entry_px - sl) if sl is not None else None
+        if min_stop is not None and risk is not None and risk < min_stop:
+            own_skips["min_stop"] = own_skips.get("min_stop", 0) + 1
+            continue
+        net = nt.gross_pts - cost
+        own.append(nt.model_copy(update={
+            "cost_pts": cost, "net_pts": net,
+            "r_multiple": net / risk if risk else None,
+            "flags": [*nt.flags, f"risk_pts={risk:.2f}"] if risk else nt.flags,
+        }))  # fmt: skip
     rand = random_expectancies(
         own, bars, sess, cal.session_date, lambda s, r: sim(s, "hold", "random", r.bars_held), seed
     )
@@ -103,6 +123,7 @@ def run(
     )
     if collect is not None:
         collect["trades"]["nvs (own exits)"] = (own, bar * 40)
+        collect["skips"]["nvs (own exits)"] = own_skips
     nvs_sig = [
         Signal(at[t.signal_bar_start], t.side) for t in nvs.trades if t.signal_bar_start in at
     ]
@@ -112,7 +133,8 @@ def run(
         ("balu zone held", zone_sig, "pine.balu_zone"),
     ):
         for rule in EXITS:
-            trades = [t for s in sigs if (t := sim(s, rule, eid)) is not None]
+            sk: dict[str, int] = {}
+            trades = [t for s in sigs if (t := sim(s, rule, eid, 1, sk)) is not None]
             rand = random_expectancies(
                 trades,
                 bars,
@@ -124,6 +146,7 @@ def run(
             hold = FIXED_HOLD if rule == "fixed" else SWING_HOLD
             if collect is not None:
                 collect["trades"][f"{name} + {rule} exit"] = (trades, bar * hold)
+                collect["skips"][f"{name} + {rule} exit"] = sk
             results.append(
                 judge(
                     f"{name} + {rule} exit",
@@ -163,8 +186,9 @@ LADDER_VARIANTS: list[tuple[str, dict[str, Any]]] = [
 
 
 def run_ladder(
-    conn: Connection, symbol: str, cost: float, seed: int = 7, tf: str = "3m"
-) -> dict[str, Any]:
+    conn: Connection, symbol: str, cost: float, seed: int = 7, tf: str = "3m",
+    min_stop: float | None = None,
+) -> dict[str, Any]:  # fmt: skip
     """Vendor zone rules on the ladder engine (`pine.ladder_zones`), see `ladder_trades`."""
     load_builtin_engines()
     cal = Calendar.load()
@@ -202,9 +226,11 @@ def run_ladder(
 
     results = []
     for name, kw in LADDER_VARIANTS:
+        sk: dict[str, int] = {}
         trades = ladder_trades(
-            bars, sess, ladders, cost, eid, iid, session_open=opened, tag=name, **kw
-        )
+            bars, sess, ladders, cost, eid, iid, session_open=opened, tag=name,
+            min_stop=min_stop, skips=sk, **kw,
+        )  # fmt: skip
         rand = random_expectancies(
             trades, bars, sess, cal.session_date,
             lambda s, r: ladder_twin(bars, sess, s, r, cost, iid), seed,
@@ -213,6 +239,7 @@ def run_ladder(
         res_j["scorecard"] = scorecard(
             trades, sess, cal.session_date, res_j["random_share_at_least_as_good"], gate["passed"]
         )
+        res_j.update(trades=trades, skips=sk, sess=sess)
         results.append(res_j)
     days = sorted(set(sess))
     with_ladder = len({cal.session_date(x.start) for x in ladders if x.tf == "1d"})
@@ -297,6 +324,7 @@ def run_ladder_scalp(
     targets: tuple[str, ...] = ("r1", "r2"),
     zones: tuple[str, ...] = ("inner", "all"),
     bufs: tuple[Buffer, ...] = (Buffer(2.0), Buffer(1.0), Buffer(0.0, 0.5)),
+    min_stop: float | None = None,
 ) -> list[dict[str, Any]]:
     """C16b grid: one row per tf x trigger x target x zones x buffer; the first buffer is the main
     one, the others are sensitivity rows. One result per timeframe."""
@@ -327,10 +355,12 @@ def run_ladder_scalp(
                         trades, skips = ladder_scalp_trades(
                             bars, sess, ladders, atr, cost, eid, iid, trigger=trig,  # type: ignore[arg-type]
                             target=tgt, zones=SCALP_ZONES[zs], buf=buf, tag=name,  # type: ignore[arg-type]
+                            min_stop=min_stop,
                         )  # fmt: skip
                         rand = random_expectancies(
                             trades, bars, sess, cal.session_date,
-                            partial(_scalp_twin, bars, sess, atr, buf, tgt, cost, iid), seed,
+                            partial(_scalp_twin, bars, sess, atr, buf, tgt, cost, iid, min_stop),
+                            seed,
                         )  # fmt: skip
                         j = judge(name, trades, bars, sess, cal.session_date,
                                   timedelta(hours=7), rand, seed)  # fmt: skip
@@ -340,7 +370,7 @@ def run_ladder_scalp(
                             "sensitivity": bi > 0, "n_trades": len(trades), "skips": skips,
                             "random_share": share, "random_avg_pts": j["random_avg_pts"],
                             "scorecard": scorecard(trades, sess, cal.session_date, share),
-                            "stats": scalp_stats(trades),
+                            "stats": scalp_stats(trades), "trades": trades, "sess": sess,
                         })  # fmt: skip
         days = sorted(set(sess))
         runs.append({
@@ -354,9 +384,9 @@ def run_ladder_scalp(
 
 def _scalp_twin(
     bars: Any, sess: Any, atr: Any, buf: Buffer, tgt: str, cost: float, iid: str,
-    s: Signal, r: TradeRecord,
+    min_stop: float | None, s: Signal, r: TradeRecord,
 ) -> TradeRecord | None:  # fmt: skip
-    return candle_twin(bars, sess, s, r, atr, buf, tgt, cost, iid)
+    return candle_twin(bars, sess, s, r, atr, buf, tgt, cost, iid, min_stop)
 
 
 def _confirm(runs: list[dict[str, Any]]) -> None:
@@ -370,3 +400,72 @@ def _confirm(runs: list[dict[str, Any]]) -> None:
             and (y["scorecard"]["avg_net_pts"] or 0) > 0
             for t, y in rows
         )
+
+
+RESCORE_TFS = ("3m", "5m", "15m")
+MIN_STOP_SWEEP = (10.0, 15.0, 20.0)
+
+
+def _adjacent(seq: Sequence[Any], a: Any, b: Any) -> bool:
+    return a in seq and b in seq and abs(seq.index(a) - seq.index(b)) == 1
+
+
+def run_rescore(
+    conn: Connection, symbol: str, cost: float, seed: int = 7, *,
+    tfs: tuple[str, ...] = RESCORE_TFS, min_stops: tuple[float, ...] = MIN_STOP_SWEEP,
+    ladder_min_stop: float = 15.0, ladder: bool = True,
+) -> dict[str, Any]:  # fmt: skip
+    """C18: NVS / Balu strategies x timeframe x min-stop under v1 and v2, plus the C16 / C16b
+    ladder rows at `ladder_min_stop`. One table per timeframe, then the ladder table."""
+    tables, nvs_rows, meta = [], [], {}
+    for tf in tfs:
+        rows = []
+        for ms in min_stops:
+            c: dict[str, Any] = {}
+            res = run(conn, symbol, tf, cost, seed, collect=c, min_stop=ms)
+            share = {x["name"]: x["random_share_at_least_as_good"] for x in res["strategies"]}
+            meta = res
+            for strat, (trades, _hold) in c["trades"].items():
+                rows.append(rescore_row(
+                    f"{strat} · min-stop {ms:g}", trades, c["skips"].get(strat, {}), c["sess"],
+                    c["cal"].session_date, share[strat], cost, strat=strat, tf=tf, min_stop=ms,
+                ))  # fmt: skip
+        rows.sort(key=lambda x: (x["strat"], x["min_stop"]))
+        nvs_rows += rows
+        tables.append({"title": f"NVS and Balu, {tf}", "first_col": "Strategy", "rows": rows})
+    ms_sorted, tf_list = sorted(min_stops), list(tfs)
+    label_candidates(
+        nvs_rows,
+        lambda x, y: y["strat"] == x["strat"]
+        and ((y["min_stop"] == x["min_stop"] and _adjacent(tf_list, x["tf"], y["tf"]))
+             or (y["tf"] == x["tf"] and _adjacent(ms_sorted, x["min_stop"], y["min_stop"]))),
+    )  # fmt: skip
+    if ladder:
+        tables.append(_ladder_rescore(conn, symbol, cost, seed, ladder_min_stop))
+    return {
+        "symbol": meta["symbol"], "cost_pts": cost, "sessions": meta["sessions"],
+        "first": meta["first"], "last": meta["last"], "tables": tables,
+    }  # fmt: skip
+
+
+def _ladder_rescore(
+    conn: Connection, symbol: str, cost: float, seed: int, ms: float
+) -> dict[str, Any]:
+    """C16 (3m, zone stop) and C16b main rows (1m/3m, candle stop, 2-pt buffer) at one min-stop."""
+    cal = Calendar.load()
+    rows = []
+    c16 = run_ladder(conn, symbol, cost, seed, min_stop=ms)
+    for s in c16["strategies"]:
+        rows.append(rescore_row(
+            f"C16 {s['name']} (3m)", s["trades"], s["skips"], s["sess"], cal.session_date,
+            s["random_share_at_least_as_good"], cost, key=None, tf="3m",
+        ))  # fmt: skip
+    for r in run_ladder_scalp(conn, symbol, cost, seed, bufs=(Buffer(2.0),), min_stop=ms):
+        for x in r["rows"]:
+            rows.append(rescore_row(
+                f"C16b {x['name']} ({r['timeframe']})", x["trades"], x["skips"], x["sess"],
+                cal.session_date, x["random_share"], cost, key=x["key"], tf=r["timeframe"],
+            ))  # fmt: skip
+    label_candidates(rows, lambda x, y: x["key"] is not None and y["key"] == x["key"])
+    return {"title": f"GTI ladder (C16 / C16b), min-stop {ms:g}", "first_col": "Version",
+            "rows": rows}  # fmt: skip

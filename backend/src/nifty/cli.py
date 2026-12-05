@@ -486,6 +486,21 @@ def _strategy_test(a: argparse.Namespace) -> int:
 
     with get_engine().connect() as c:
         nvs = json.loads(a.nvs_params) if a.nvs_params else None
+        if a.rescore:
+            from nifty.analytics.strategy_test import render_rescore_markdown
+
+            sweep = tuple(sorted({float(x) for x in a.min_stop_sweep.split(",")} | {a.min_stop}))
+            rr = strategy_test.run_rescore(
+                c, a.symbol, a.cost_pts, tfs=tuple(a.timeframes.split(",")), min_stops=sweep,
+                ladder_min_stop=a.min_stop,
+            )  # fmt: skip
+            md = render_rescore_markdown(rr)
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
         if a.zone_filter:
             from nifty.analytics.strategy_test import render_filter_markdown
 
@@ -523,7 +538,7 @@ def _strategy_test(a: argparse.Namespace) -> int:
             [strategy_test.run_ladder(c, a.symbol, a.cost_pts)]
             if a.ladder
             else [
-                strategy_test.run(c, a.symbol, tf, a.cost_pts, nvs_params=nvs)
+                strategy_test.run(c, a.symbol, tf, a.cost_pts, nvs_params=nvs, min_stop=a.min_stop)
                 for tf in a.timeframes.split(",")
             ]
         )
@@ -613,6 +628,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ladder", action="store_true", help="test the ladder zone rules (3m) instead")
     p.add_argument(
         "--zone-filter", action="store_true", help="NVS / Balu trades filtered by ladder zones"
+    )
+    # C18: minimum stop (computed stops tighter are skipped, the fixed stop is widened) + re-score
+    p.add_argument("--min-stop", type=float, default=15.0, help="minimum stop, points (C18)")
+    p.add_argument("--min-stop-sweep", default="10,15,20", help="min-stops for --rescore")
+    p.add_argument(
+        "--rescore", action="store_true", help="NVS / Balu (+ ladder) under pass rules v1 and v2"
     )
     # C16b (with --ladder): scalper candle stop on the ladder's first touches; comma lists = grid
     p.add_argument("--stop", choices=["zone", "candle"], default="zone", help="ladder stop rule")
