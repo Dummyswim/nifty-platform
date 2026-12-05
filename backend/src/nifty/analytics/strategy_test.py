@@ -14,6 +14,10 @@ Exit rules (ideas from hybrid.pine):
 - `swing`: stop beyond the last 5 bars' extreme + 0.1 ATR (at least 0.5 ATR); the trade is SKIPPED
   when that stop is wider than 1.5 ATR (never tightened to fit); time exit after 12 bars;
 - `trail`: `swing`, and once the trade is +1R the stop trails 1.2 ATR behind the best close.
+Ladder (`ladder_trades`, vendor rules, stated not proven): the first touch of a ladder zone,
+approached from outside, whose bar closes back on the zone's near side; stop = a close beyond the
+far edge (exit at the next open); target 1.7R or the next ladder level; one trade per zone per
+ladder; one position at a time.
 """
 
 import math
@@ -220,6 +224,164 @@ def monthly(
     ]
 
 
+LADDER_TARGET_R = 1.7
+
+
+@dataclass(frozen=True)
+class Ladder:
+    start: datetime  # first chart bar of the zone bar (the ladder exists from its open)
+    tf: str
+    anchor: float
+    zones: dict[str, tuple[float, float]]  # name -> (bottom, top)
+
+
+def _next_level(lad: Ladder, zone: str) -> float:
+    """Next ladder level towards the anchor: Target zone -> near edge of the weak zone, weak zone
+    -> the anchor (the open)."""
+    z = lad.zones
+    return {
+        "demand_target": z["demand"][0] if "demand" in z else lad.anchor,
+        "demand": lad.anchor,
+        "supply_target": z["supply"][1] if "supply" in z else lad.anchor,
+        "supply": lad.anchor,
+    }[zone]
+
+
+def ladder_exit(
+    bars: Sequence[Bar], sess: list[date], sig_i: int, side: Literal["long", "short"],
+    stop_edge: float, target: float, cost: float, engine_id: str, instrument_id: str, tag: str,
+) -> tuple[TradeRecord, int] | None:  # fmt: skip
+    """Entry at bars[sig_i + 1].open; target hit intrabar (a gap through it fills at the open);
+    stop = a CLOSE beyond `stop_edge`, filled at the next bar's open; flat at the session's last
+    close. Returns (trade, index of the exit bar) or None when there is no entry bar or no risk."""
+    e, end = sig_i + 1, _session_end(sess, sig_i)
+    if e > end:
+        return None
+    s = 1.0 if side == "long" else -1.0
+    entry = bars[e].open
+    risk = s * (entry - stop_edge)
+    if risk <= 0 or s * (target - entry) <= 0:
+        return None
+    mae = mfe = 0.0
+    k, px, reason = e, entry, ""
+    while True:
+        b = bars[k]
+        fav, adv = (b.high, b.low) if s > 0 else (b.low, b.high)
+        if k > e and s * (b.open - target) >= 0:
+            px, reason = b.open, "TARGET"
+        elif s * (fav - target) >= 0:
+            px, reason = target, "TARGET"
+        mfe = max(mfe, s * ((px if reason else fav) - entry))
+        mae = max(mae, s * (entry - adv)) if not reason else mae
+        if reason:
+            break
+        if s * (b.close - stop_edge) < 0:  # closed beyond the far edge
+            if k < end:
+                k, px, reason = k + 1, bars[k + 1].open, "STOP"
+            else:
+                px, reason = b.close, "EOD"
+            break
+        if k == end:
+            px, reason = b.close, "EOD"
+            break
+        k += 1
+    gross = s * (px - entry)
+    exit_time = bars[k].bar_start_utc if reason == "STOP" else bars[k].bar_end_utc
+    return (
+        TradeRecord(
+            trade_id=f"{engine_id}:{tag}:{bars[sig_i].bar_start_utc.isoformat()}",
+            engine_id=engine_id, instrument_id=instrument_id, side=side,
+            signal_bar_start=bars[sig_i].bar_start_utc, entry_time=bars[e].bar_start_utc,
+            entry_px=entry, exit_time=exit_time, exit_px=px, exit_reason=reason,
+            gross_pts=gross, cost_pts=cost, net_pts=gross - cost,
+            r_multiple=(gross - cost) / risk, mae_pts=mae, mfe_pts=mfe,
+            bars_held=k - e + 1, execution_mode="conservative",
+            flags=[f"risk_pts={risk:.2f}", f"target_pts={s * (target - entry):.2f}"],
+        ),
+        k,
+    )  # fmt: skip
+
+
+def ladder_trades(
+    bars: Sequence[Bar], sess: list[date], ladders: Sequence[Ladder], cost: float,
+    engine_id: str, instrument_id: str, *, tfs: tuple[str, ...] = ("1d",),
+    zones: tuple[str, ...] = ("supply_target", "supply", "demand", "demand_target"),
+    target: Literal["r", "next"] = "r", first_entry_min: int = 0,
+    session_open: Callable[[date], datetime] | None = None, tag: str = "ladder",
+) -> list[TradeRecord]:  # fmt: skip
+    """Vendor zone rules. A zone's first interaction (low <= top for demand, high >= bottom for
+    supply) uses it up; it is a signal only if the previous close (the bar's open on a session's
+    first bar) was outside the zone on the approach side and the bar closes on that side of the far
+    edge. Interactions before `first_entry_min` minutes after the open use the zone without a
+    trade. Signals while a position is open are skipped."""
+    by_start = sorted((x for x in ladders if x.tf in tfs), key=lambda x: x.start)
+    active: dict[str, tuple[Ladder, date]] = {}  # tf -> (ladder, session it started in)
+    used: set[tuple[str, datetime, str]] = set()
+    out: list[TradeRecord] = []
+    li, busy_until = 0, -1
+    for i, b in enumerate(bars):
+        while li < len(by_start) and by_start[li].start <= b.bar_start_utc:
+            active[by_start[li].tf] = (by_start[li], sess[i])
+            li += 1
+        prev = bars[i - 1].close if i and sess[i - 1] == sess[i] else b.open
+        early = session_open is not None and b.bar_start_utc < session_open(sess[i]) + timedelta(
+            minutes=first_entry_min
+        )
+        for tf in tfs:
+            got = active.get(tf)
+            if got is None or (tf != "1w" and got[1] != sess[i]):  # D/4H ladders end with the day
+                continue
+            lad = got[0]
+            for zn in zones:
+                key = (tf, lad.start, zn)
+                if key in used or zn not in lad.zones:
+                    continue
+                bot, top = lad.zones[zn]
+                long = zn.startswith("demand")
+                if not (b.low <= top if long else b.high >= bot):
+                    continue
+                used.add(key)
+                if early or i <= busy_until:
+                    continue
+                ok = (prev > top and b.close >= bot) if long else (prev < bot and b.close <= top)
+                if not ok:
+                    continue
+                side: Literal["long", "short"] = "long" if long else "short"
+                edge = bot if long else top
+                if target == "r":
+                    e = i + 1
+                    if e >= len(bars) or sess[e] != sess[i]:
+                        continue
+                    entry = bars[e].open
+                    tgt = entry + (1 if long else -1) * LADDER_TARGET_R * abs(entry - edge)
+                else:
+                    tgt = _next_level(lad, zn)
+                r = ladder_exit(bars, sess, i, side, edge, tgt, cost, engine_id, instrument_id,
+                                f"{tag}:{tf}:{zn}")  # fmt: skip
+                if r is not None:
+                    out.append(r[0])
+                    busy_until = r[1]
+    return out
+
+
+def ladder_twin(
+    bars: Sequence[Bar], sess: list[date], sig: Signal, real: TradeRecord, cost: float,
+    instrument_id: str,
+) -> TradeRecord | None:  # fmt: skip
+    """Random twin of a ladder trade: random bar and side, the real trade's risk and target
+    distances, the same close-based stop."""
+    fl = dict(f.split("=") for f in real.flags if "=" in f)
+    risk, tgt = float(fl["risk_pts"]), float(fl["target_pts"])
+    e = sig.i + 1
+    if e >= len(bars) or sess[e] != sess[sig.i]:
+        return None
+    s = 1.0 if sig.side == "long" else -1.0
+    entry = bars[e].open
+    r = ladder_exit(bars, sess, sig.i, sig.side, entry - s * risk, entry + s * tgt, cost,
+                    "random", instrument_id, "random")  # fmt: skip
+    return None if r is None else r[0]
+
+
 def judge(
     name: str,
     trades: Sequence[TradeRecord],
@@ -247,6 +409,9 @@ def judge(
         "win_pct": 100 * sum(x > 0 for x in net) / len(net) if net else math.nan,
         "avg_gross_pts": mean(t.gross_pts for t in trades) if trades else math.nan,
         "avg_net_pts": exp,
+        "avg_r": mean(rs)
+        if (rs := [t.r_multiple for t in trades if t.r_multiple is not None])
+        else math.nan,
         "random_avg_pts": mean(rand) if rand else math.nan,
         "random_share_at_least_as_good": beat,  # small (< 0.05) = unlikely to be luck
         "evaluation": ev,
@@ -326,6 +491,7 @@ def render_markdown(runs: Sequence[dict[str, Any]]) -> str:
     """Plain-language report of one or more `db.strategy_test.run` results (one per timeframe)."""
     tested = sum(len(r["strategies"]) for r in runs)
     head = runs[0]
+    note = head.get("note")
     lines = [
         f"# Strategy test: {head['symbol']} ({', '.join(r['timeframe'] for r in runs)})",
         "",
@@ -343,6 +509,7 @@ def render_markdown(runs: Sequence[dict[str, Any]]) -> str:
         "agrees, no single day carries it, >= 60 sessions, >= "
         f"{MIN_EVAL_TRADES} evaluation trades, and beating random entries.",
         "",
+        *([note, ""] if note else []),
         f"**{tested} strategy/timeframe combinations were tested**: with that many, about one can "
         "pass by chance, so a single CANDIDATE is a reason to keep watching, not to trade.",
         "",
@@ -351,9 +518,9 @@ def render_markdown(runs: Sequence[dict[str, Any]]) -> str:
         lines += [
             f"## {r['timeframe']}",
             "",
-            "| Strategy | Trades | Days | Win % | Avg gross | Avg net | Random | Random as good "
-            "| Eval (net, 95 % range) | Verdict |",
-            "|---|---|---|---|---|---|---|---|---|---|",
+            "| Strategy | Trades | Days | Win % | Avg gross | Avg net | Avg R | Random "
+            "| Random as good | Eval (net, 95 % range) | Verdict |",
+            "|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for s in r["strategies"]:
             e = s["evaluation"]["splits"]["eval"]
@@ -363,7 +530,8 @@ def render_markdown(runs: Sequence[dict[str, Any]]) -> str:
             lines.append(
                 f"| {s['name']} | {s['n_trades']} | {s['sessions_with_trades']} | "
                 f"{s['win_pct']:.0f} | "
-                f"{_n(s['avg_gross_pts'])} | {_n(s['avg_net_pts'])} | {_n(s['random_avg_pts'])} | "
+                f"{_n(s['avg_gross_pts'])} | {_n(s['avg_net_pts'])} | {_n(s.get('avg_r'))} | "
+                f"{_n(s['random_avg_pts'])} | "
                 f"{'n/a' if math.isnan(share) else f'{share:.2f}'} | {rng} | "
                 f"**{_LABEL[s['verdict']['verdict']]}**: {s['verdict']['reason']} |"
             )

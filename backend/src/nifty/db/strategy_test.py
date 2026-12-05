@@ -11,9 +11,12 @@ from nifty.analytics.strategy_test import (
     EXITS,
     FIXED_HOLD,
     SWING_HOLD,
+    Ladder,
     Signal,
     atr_series,
     judge,
+    ladder_trades,
+    ladder_twin,
     random_expectancies,
     sessions_index,
     simulate,
@@ -128,5 +131,77 @@ def run(
         "first": days[0].isoformat() if days else None,
         "last": days[-1].isoformat() if days else None,
         "bars": len(bars),
+        "strategies": results,
+    }
+
+
+LADDER_VARIANTS: list[tuple[str, dict[str, Any]]] = [
+    ("ladder D, target 1.7R", {}),
+    ("ladder D, target next level", {"target": "next"}),
+    ("ladder D + 4H, target 1.7R", {"tfs": ("1d", "4h")}),
+    ("ladder D, entries from 09:20, 1.7R", {"first_entry_min": 5}),
+    ("ladder D Supply/Demand only, 1.7R", {"zones": ("supply", "demand")}),
+    ("ladder D Targets only, 1.7R", {"zones": ("supply_target", "demand_target")}),
+]
+
+
+def run_ladder(
+    conn: Connection, symbol: str, cost: float, seed: int = 7, tf: str = "3m"
+) -> dict[str, Any]:
+    """Vendor zone rules on the ladder engine (`pine.ladder_zones`), see `ladder_trades`."""
+    load_builtin_engines()
+    cal = Calendar.load()
+    ins = find_instrument(conn, symbol)
+    if ins is None:
+        raise ValueError(f"unknown symbol {symbol!r}")
+    ok, _ = validate_bars(read_bars(conn, ins.instrument_id, "1m", None, None), cal)
+    eid = "pine.ladder_zones"
+    res = run_batch(eid, {"ladder_4h": True}, ok, tf, instrument=ins, calendar=cal)
+    bars = res.bars
+    sess = sessions_index(bars, cal.session_date)
+    ladders = [
+        Ladder(
+            e.bar_start_utc,
+            e.payload["tf"],
+            e.payload["anchor_pts"],
+            {k: (v[0], v[1]) for k, v in e.payload["zones"].items()},
+        )
+        for e in res.events
+        if e.event_type == "ladder"
+    ]
+    iid = ins.instrument_id
+
+    def opened(d: Any) -> Any:
+        return cal.session_bounds(d)[0]
+
+    results = []
+    for name, kw in LADDER_VARIANTS:
+        trades = ladder_trades(
+            bars, sess, ladders, cost, eid, iid, session_open=opened, tag=name, **kw
+        )
+        rand = random_expectancies(
+            trades, bars, sess, cal.session_date,
+            lambda s, r: ladder_twin(bars, sess, s, r, cost, iid), seed,
+        )  # fmt: skip
+        results.append(
+            judge(name, trades, bars, sess, cal.session_date, timedelta(hours=7), rand, seed)
+        )
+    days = sorted(set(sess))
+    with_ladder = len({cal.session_date(x.start) for x in ladders if x.tf == "1d"})
+    return {
+        "symbol": ins.tradingsymbol,
+        "instrument_id": iid,
+        "timeframe": tf,
+        "cost_pts": cost,
+        "seed": seed,
+        "sessions": len(days),
+        "first": days[0].isoformat() if days else None,
+        "last": days[-1].isoformat() if days else None,
+        "bars": len(bars),
+        "note": (
+            f"Ladder: {with_ladder} sessions have a daily ladder (the first ~20 sessions warm up "
+            "the ATR). Benchmark: +1.5R per trade after the 3-point cost. **Avg R** is net points "
+            "divided by the initial risk (entry to the zone's far edge)."
+        ),
         "strategies": results,
     }

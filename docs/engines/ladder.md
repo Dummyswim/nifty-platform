@@ -1,0 +1,38 @@
+# Ladder engine (`pine.ladder_zones`, C16)
+
+Rebuild of the vendor "GTI" zone ladder and pivot lines (user renamed it "ladder"). Evidence:
+`ladder-evidence.md` (scorecard), `ladder-notes.md` (§3, §11–13). The Pine draft in
+`reference/pine/ladder_replica_draft.pine` is a visual cross-check only.
+
+## What it draws
+- **Daily ladder** (always), optional **4H** (`ladder_4h`) and **weekly** (`ladder_weekly`): four
+  boxes per zone bar, fixed at its first bar (overlay `kind=zone`, id `ladder:<tf>:<start>:<zone>`,
+  text `D Supply Zone` …, `meta.tf`, targets dashed).
+- Step lines `daily_pivot` (previous session (H+L+C)/3), `weekly_pivot` (previous week (H+L+C)/3)
+  and `weekly_open` (this week's open; see below).
+- Events: `ladder` (tf, anchor_pts, atr_pts, sigma_pts, zones), `zone_touch` (tf, zone, side,
+  first_touch, bot, top: emitted when a bar starts overlapping a zone), `zone_close_beyond` (once per
+  zone: a close beyond the far edge). Panel: anchors, ATR/σ, zones, pivots.
+
+## Formula (pure, `zones.py`)
+```
+sigma = slope × ATR(n) of COMPLETED zone bars      D: n 20, slope 0.69 · W: 5, 0.68
+Supply/Demand        = open ± sigma/(2√2), width sigma/(4·1.618)
+Supply/Demand Target = open ± sigma,       width sigma/4
+```
+
+## Settled by data (Kite 1m, 133 sessions 2026-05-25 … 12-04)
+| Question | Answer | Evidence |
+|---|---|---|
+| ATR RMA vs SMA | **RMA (Wilder)**, current day excluded | worst edge error RMA 6.3 pts vs SMA 40 pts over 9 dated days (test `test_atr_method_rma_fits_measurements`) |
+| Anchor | first 1m bar's open | centre = open within 0.5–3.7 pts every dated day |
+| 6 Nov "outlier" | not an outlier | the brief's 24518.2 open was wrong; Kite's stored open is 24538.20, centre 24537.6 |
+| 4H σ | **daily** ATR (default `h4_daily_atr=true`) | 15 Oct 13:15: measured u≈74; daily-ATR u 73.1, 4H-ATR(20) u 54.5. One data point only |
+| Weekly gold line | **unclear**: fits this week's **open**, not last week's pivot | old screenshot steps 23,060 → 22,535 at Mon 5 Oct; week opens 23,064.9 / 22,532.4; prior-week pivots 23,216.8 / 22,573.2. So both are drawn |
+| Live warm-up | engine attr `warmup_sessions = 60` | RMA(20) seeded 60 sessions back is within ~3 pts of full history (21 sessions: up to 40 pts off) |
+
+## Strategy test (vendor rules; `nifty strategy-test --ladder`)
+3m, entry next open, stop = 3m close beyond the far edge (exit next open), target 1.7R or next
+level, one trade per zone per ladder, one position at a time, flat at the close, 3 pts cost, random
+twin with the same risk/target distances. Report: `docs/research/ladder-strategy-test.md`.
+Result on 133 sessions: **no variant establishes an edge** (avg ≈ 0R vs the +1.5R benchmark).

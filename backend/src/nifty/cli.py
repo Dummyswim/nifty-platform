@@ -486,10 +486,14 @@ def _strategy_test(a: argparse.Namespace) -> int:
 
     with get_engine().connect() as c:
         nvs = json.loads(a.nvs_params) if a.nvs_params else None
-        runs = [
-            strategy_test.run(c, a.symbol, tf, a.cost_pts, nvs_params=nvs)
-            for tf in a.timeframes.split(",")
-        ]
+        runs = (
+            [strategy_test.run_ladder(c, a.symbol, a.cost_pts)]
+            if a.ladder
+            else [
+                strategy_test.run(c, a.symbol, tf, a.cost_pts, nvs_params=nvs)
+                for tf in a.timeframes.split(",")
+            ]
+        )
     md = render_markdown(runs)
     if a.out:
         Path(a.out).write_text(md + "\n")
@@ -573,6 +577,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cost-pts", type=float, default=3.0, help="round-trip cost per trade, points")
     p.add_argument("--out", help="write the Markdown report here (default: print it)")
     p.add_argument("--nvs-params", help="NVS settings as JSON, e.g. '{\"use_rsi\": false}'")
+    p.add_argument("--ladder", action="store_true", help="test the ladder zone rules (3m) instead")
     args = ap.parse_args(argv)
     if args.cmd == "hash-password":
         pw = getpass.getpass("Password: ")

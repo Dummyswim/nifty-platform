@@ -173,13 +173,23 @@ class Pipeline:
                 {"i": feed.instrument.instrument_id},
             ).scalar()
             bars: list[Bar] = []
+            # an engine may need more sessions than the default (class attr `warmup_sessions`)
+            need = {
+                r.engine_id: max(
+                    WARMUP_SESSIONS,
+                    getattr(get_engine(r.engine_id, allow_unready=True).cls, "warmup_sessions", 0),
+                )
+                for r in feed.runs
+            }
+            starts: dict[int, datetime] = {}
             if last is not None:
                 first_day = self.cal.session_date(last)
-                for _ in range(WARMUP_SESSIONS - 1):
+                for n in range(1, max(need.values(), default=WARMUP_SESSIONS) + 1):
+                    starts[n] = self.cal.session_bounds(first_day)[0]
                     first_day -= timedelta(days=1)
                     while not self.cal.is_session_day(first_day):
                         first_day -= timedelta(days=1)
-                lo = self.cal.session_bounds(first_day)[0]
+                lo = starts[max(starts)]
                 bars = read_bars(c, feed.instrument.instrument_id, "1m", lo)
                 if self._fut(feed.instrument) is not None:
                     self.fut_vol.update(fut_volume_1m(c, lo, None, self.cal))
@@ -199,8 +209,10 @@ class Pipeline:
                 rid = ensure_live_run(c, run, feed.instrument.instrument_id)
                 feed.run_ids[run_label(run.engine_id, run.timeframe)] = rid
                 clear_live_outputs(c, rid)
+                since = starts.get(need[run.engine_id])
                 for b in bars:
-                    append_delta(c, rid, run.feed(b))
+                    if since is None or b.bar_start_utc >= since:
+                        append_delta(c, rid, run.feed(b))
             feed.runs = fresh
         log.info(
             "engines rebuilt for %s from %d stored 1m bars",
