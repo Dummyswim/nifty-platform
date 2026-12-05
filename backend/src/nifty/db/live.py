@@ -104,12 +104,14 @@ def insert_ticks(conn: Connection, rows: list[tuple[str, PacketTick, datetime]])
     conn.execute(
         text(
             "INSERT INTO ticks (instrument_id, ts_exchange, ts_received, ltp, volume_traded, oi, bid, "
-            "ask, bid_qty, ask_qty) VALUES (:i, :te, :tr, :ltp, :v, :oi, :b, :a, :bq, :aq)"
+            "ask, bid_qty, ask_qty, last_qty, total_buy_qty, total_sell_qty) "
+            "VALUES (:i, :te, :tr, :ltp, :v, :oi, :b, :a, :bq, :aq, :lq, :tb, :ts)"
         ),
         [
             {
                 "i": iid, "te": t.exchange_ts or t.last_ts or recv, "tr": recv, "ltp": t.ltp,
                 "v": t.volume, "oi": t.oi, "b": t.bid, "a": t.ask, "bq": t.bid_qty, "aq": t.ask_qty,
+                "lq": t.last_qty, "tb": t.total_buy_qty, "ts": t.total_sell_qty,
             }
             for iid, t, recv in rows
         ],
