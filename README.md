@@ -27,4 +27,5 @@ and you are redirected back; the token is stored encrypted. `make kite-smoke` ch
 
 ## Docs
 `docs/HANDOFF.md` (architecture, schema, API, wireframes, roadmap) · `docs/EVIDENCE.md` (what is verified)
-· `docs/STATE.md` (build log) · `docs/engines/` (engine notes, `PORTING.md`) · `docs/spec/` (decisions D01…).
+· `docs/STATE.md` (build log) · `docs/engines/` (engine notes, `PORTING.md`) · `docs/spec/` (decisions D01…)
+· `docs/guide/flow-vwap-guide.md` (plain-English guide to futures VWAP/MVWAP, flow candles and bubbles; untested setups).

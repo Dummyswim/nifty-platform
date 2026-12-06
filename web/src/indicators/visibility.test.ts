@@ -46,3 +46,12 @@ describe("indicator display switches", () => {
     expect(overlayFor("pine.nvs_scalper", el("nvs:t:stop"), {}, {})).not.toBeNull();
   });
 });
+
+describe("fut_vwap switches are independent", () => {
+  it("VWAP (with its TWAP fallback) and MVWAP hide separately", () => {
+    const vis = (ui: Record<string, unknown>) => ["vwap", "twap", "mvwap"].map((p) => plotVisible("pine.fut_vwap", p, ui, {}));
+    expect(vis({})).toEqual([true, true, true]);
+    expect(vis({ show_vwap: false })).toEqual([false, false, true]);
+    expect(vis({ show_mvwap: false })).toEqual([true, true, false]);
+  });
+});

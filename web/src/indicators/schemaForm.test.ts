@@ -49,3 +49,23 @@ test("run params exclude defaults and ui (stable job key; ui-only edits never re
   expect(paramsForRun(f, { ema_fast_len: 9, use_rsi: false, show_bands: false })).toEqual({ use_rsi: false });
   expect(paramsForRun(f, {})).toEqual({});
 });
+
+test("pine.fut_vwap shows separate VWAP and MVWAP switches; toggling them never re-runs the engine", () => {
+  // schema as served by /engines for pine.fut_vwap (C20/C21e)
+  const s = {
+    $defs: { FutVwapUi: { properties: {
+      show_vwap: { default: true, title: "Show VWAP (or TWAP fallback)", type: "boolean", "x-ui": true },
+      show_mvwap: { default: true, title: "Show MVWAP", type: "boolean", "x-ui": true },
+      show_panel: { default: false, title: "Show VWAP table", type: "boolean", "x-ui": true },
+    } } },
+    properties: {
+      ui: { $ref: "#/$defs/FutVwapUi", "x-ui": true },
+      mvwap_len: { default: 50, title: "MVWAP length (bars)", type: "integer" },
+      mvwap_reset: { default: "session", enum: ["session", "continuous"], title: "MVWAP reset", type: "string" },
+    },
+  } as unknown as Schema;
+  const f = fieldsFromSchema(s);
+  const sw = f.filter((x) => x.ui && x.kind === "boolean").map((x) => x.key);
+  expect(sw).toEqual(expect.arrayContaining(["show_vwap", "show_mvwap"]));
+  expect(paramsForRun(f, { mvwap_len: 50, show_vwap: false, show_mvwap: false })).toEqual({});
+});

@@ -1,7 +1,7 @@
 # STATE (≤150 lines; prune every session)
 
 next_chunk: DONE
-last_update: 2026-12-06 (C20-C21e)
+last_update: 2026-12-06 (C20-C21f)
 env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redis 8.0) · golden_tv=none · kite_creds=user-has (live verified 2026-11-23: login, profile, master, 1m candles)
 
 ## Chunks (status: pending | partial | done; partial needs resume_at)
@@ -24,6 +24,7 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 | C14 | done | research runs, statistics, verdict, Research page |
 | C15 | done | lockfile (`make lock`), security tests, backup, README, HANDOFF, EVIDENCE, PORTING |
 | C20 | done | display: `pine.fut_vwap` (per-minute NIFTY futures-volume VWAP, labelled TWAP fallback, MVWAP); ticks store last qty + total buy/sell qty (0010) |
+| C21f | done | user guide `docs/guide/flow-vwap-guide.md` (linked from README); VWAP/MVWAP switches confirmed separate (gear, live, TWAP under VWAP) + tests |
 | C21e | done | `pine.fut_vwap` `mvwap_reset` session (default: today's VWAP only, expanding to 50 then rolling, line breaks at the open) / continuous (old SMA) |
 | C21d | done | chart: step plots and VWAP lines break at a session change (no joiner); scroll-to-latest button (») in every pane and Replay; MVWAP diagonals explained (SMA ramp, no missing data) |
 | C21c | done | flow candle + bubble colours are display settings; strong selling default magenta #e040fb (black invisible on dark chart) |
