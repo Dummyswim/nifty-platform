@@ -1,5 +1,7 @@
 from datetime import date, datetime
 
+import pytest
+
 from nifty.options.suggest import Leg, decay_level, decay_per_hour, pick_strike, suggest
 from nifty.timeutil import IST
 
@@ -49,7 +51,7 @@ def test_decay_levels_use_the_3_point_cost() -> None:
 def test_decay_per_hour_weights_late_day_and_expiry_day() -> None:
     assert decay_per_hour(-6.25, 100, 0, MORNING, EXP) == 1.0
     late = datetime(2026, 12, 8, 14, 30, tzinfo=IST)
-    assert decay_per_hour(-6.25, 100, 0, late, EXP) == 1.25
+    assert decay_per_hour(-6.25, 100, 0, late, EXP) == pytest.approx(1.10)
     # expiry day, 2 h left, 40 of time value: at least 20 points an hour
     exp_day = datetime(2026, 12, 10, 13, 30, tzinfo=IST)
     assert decay_per_hour(-6.25, 50, 10, exp_day, EXP) == 20.0

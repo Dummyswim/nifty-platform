@@ -56,7 +56,7 @@ def pick_strike(
 
 def decay_per_hour(
     theta_day: float | None, premium: float, intrinsic: float, now: datetime, expiry: date,
-    session_hours: float = SESSION_HOURS, late_from: time = time(14, 0), late_mult: float = 1.25,
+    session_hours: float = SESSION_HOURS, late_from: time = time(14, 0), late_mult: float = 1.10,
 ) -> float | None:  # fmt: skip
     """Premium points likely lost per trading hour from time passing alone; None without theta."""
     if theta_day is None:
@@ -81,7 +81,7 @@ def decay_level(loss: float | None, amber_at: float = 1.0, red_at: float = 3.0) 
 def suggest(
     legs: Sequence[Leg], spot: float | None, now: datetime, expiry: date, target: float = 0.55,
     band: tuple[float, float] = (0.50, 0.60), amber_at: float = 1.0, red_at: float = 3.0,
-    late_mult: float = 1.25,
+    late_mult: float = 1.10,
 ) -> dict[str, Pick | None]:  # fmt: skip
     """{"CE": Pick | None, "PE": Pick | None}."""
     out: dict[str, Pick | None] = {}
