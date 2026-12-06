@@ -23,10 +23,11 @@ Neither engine trades. Both use NIFTY monthly futures data on an index chart (th
 ## `pine.fut_vwap`
 Contract by `fut_roll` (default `volume`). Each 1m bar of the chart bar adds its hlc3 weighted by that minute's futures volume; missing minutes are left out
 (counted in the panel); a session with no futures volume is TWAP, drawn as plot `twap`, not `vwap`.
-MVWAP = SMA(`mvwap_len`, 50) of the plotted value. On a 1m chart this equals NVS's VWAP; on 5m it differs
+MVWAP (C21e, user choice): `mvwap_reset="session"` (default) = mean of today's VWAP values only, expanding
+until `mvwap_len` (50) bars then rolling, line broken at each open; `"continuous"` = the old SMA(50) across sessions. On a 1m chart this equals NVS's VWAP; on 5m it differs
 (NVS weights the whole 5m bar's hlc3 by the 5m volume; up to ~20 pts early in a session on 2026-11-30..12-04).
 NVS is untouched.
-MVWAP note (C21d): after each session open the VWAP restarts at the new level, and a 50-bar SMA of that step
+MVWAP note (C21d, applies to `mvwap_reset="continuous"`): after each session open the VWAP restarts at the new level, and a 50-bar SMA of that step
 is a straight ramp for 50 bars (on 5m about 4 hours), e.g. 2 Dec 2026: VWAP 228 pts lower at the open, MVWAP
 25958 -> 25663. That is the formula, not missing data. The chart breaks the VWAP line at each session (no joiner).
 

@@ -85,7 +85,7 @@ def test_missing_minute_is_left_out_and_no_volume_falls_back_to_labelled_twap() 
 def test_session_reset_and_mvwap_is_sma_of_vwap() -> None:
     bars = index_1m(D1) + index_1m(D2)
     fv = vol(bars)
-    r = run(bars, fv, mvwap_len=3)
+    r = run(bars, fv, mvwap_len=3, mvwap_reset="continuous")  # old behaviour, unchanged
     vw = [float(p["vwap"] or 0.0) for _, p in r.plots]
     d2 = [b for b in bars if CAL.session_date(b.bar_start_utc) == D2][:5]
     first_d2 = sum(tp(b) * fv[b.bar_start_utc] for b in d2) / sum(fv[b.bar_start_utc] for b in d2)
@@ -93,6 +93,20 @@ def test_session_reset_and_mvwap_is_sma_of_vwap() -> None:
     assert r.plots[1][1]["mvwap"] is None and r.plots[2][1]["mvwap"] == pytest.approx(
         sum(vw[:3]) / 3
     )
+
+
+def test_session_mvwap_restarts_each_session_with_an_expanding_window() -> None:
+    bars = index_1m(D1) + index_1m(D2)
+    fv = vol(bars)
+    r = run(bars, fv, mvwap_len=3)  # default: session
+    vw = [float(p["vwap"] or 0.0) for _, p in r.plots]
+    mv = [p["mvwap"] for _, p in r.plots]
+    assert mv[0] == pytest.approx(vw[0]) and mv[1] == pytest.approx((vw[0] + vw[1]) / 2)
+    assert mv[4] == pytest.approx(sum(vw[2:5]) / 3)  # rolling once 3 bars exist
+    assert mv[6] == pytest.approx(vw[6])  # day 2 bar 1: nothing carried over from day 1
+    assert mv[7] == pytest.approx((vw[6] + vw[7]) / 2)
+    cont = run(bars, fv, mvwap_len=3, mvwap_reset="continuous")
+    assert cont.plots[6][1]["mvwap"] == pytest.approx(sum(vw[4:7]) / 3)  # spans the open
 
 
 def test_on_1m_it_equals_nvs_vwap() -> None:
@@ -112,6 +126,6 @@ def test_no_lookahead_and_restart_matches_batch() -> None:
     full = run(bars, fv)
     part = run(bars[:40], fv)
     assert part.plots == full.plots[: len(part.plots)]
-    rs = run_with_restart("pine.fut_vwap", {}, bars, "5m", cut=5, instrument=INDEX, calendar=CAL,
+    rs = run_with_restart("pine.fut_vwap", {}, bars, "5m", cut=8, instrument=INDEX, calendar=CAL,
                           proxy_volume_1m=fv)  # fmt: skip
     assert rs.plots == full.plots

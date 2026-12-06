@@ -20,7 +20,7 @@ export interface PlotLayer {
 const THIN = new Set(["buy_near", "buy_far", "sell_near", "sell_far"]);
 
 /** plots + engine PlotSpecs -> drawable layers. `ui` colour overrides are `color_<role>` keys. */
-export function plotLayers(engine: Engine, plots: Plots, barSec: number, ui: Record<string, unknown>): PlotLayer[] {
+export function plotLayers(engine: Engine, plots: Plots, barSec: number, ui: Record<string, unknown>, params: Record<string, unknown> = {}): PlotLayer[] {
   const overrides: Record<string, string> = {};
   for (const [k, v] of Object.entries(ui)) if (k.startsWith("color_") && typeof v === "string") overrides[k.slice(6)] = v;
   return (engine.plots ?? [])
@@ -35,7 +35,8 @@ export function plotLayers(engine: Engine, plots: Plots, barSec: number, ui: Rec
       t: plots.t,
       v: plots.series[s.name]!,
       barSec,
-      sessionBreak: s.kind === "step" || s.role === "vwap",
+      // fut_vwap's MVWAP restarts each session unless `mvwap_reset` is "continuous"
+      sessionBreak: s.kind === "step" || s.role === "vwap" || (engine.id === "pine.fut_vwap" && s.name === "mvwap" && params.mvwap_reset !== "continuous"),
     }));
 }
 

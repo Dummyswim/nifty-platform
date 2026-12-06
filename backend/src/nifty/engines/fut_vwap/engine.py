@@ -1,5 +1,8 @@
 """Engine `pine.fut_vwap` (C20, display only): session VWAP of the index weighted by NIFTY
-futures volume minute by minute, and MVWAP = SMA of that VWAP.
+futures volume minute by minute, and MVWAP = SMA of that VWAP. `mvwap_reset="session"` (default)
+averages today's VWAP values only (expanding until `mvwap_len` bars, then rolling); "continuous"
+is the plain SMA across sessions, which ramps in a straight line for `mvwap_len` bars after each
+session open.
 
 Each 1m bar inside the chart bar adds its own hlc3 weighted by the same minute's futures volume
 (`ctx.proxy_volume`; contract = the busiest stored NIFTY monthly future of the session). A minute
@@ -9,6 +12,7 @@ NVS keeps its own VWAP (whole chart bar weighted by the bar's futures volume); t
 touch it.
 """
 
+import math
 from typing import Any, Literal
 
 from pydantic import Field
@@ -30,6 +34,9 @@ class FutVwapUi(UiParams):
 
 class FutVwapParams(EngineParams):
     mvwap_len: int = Field(50, ge=1, title="MVWAP length (bars)")
+    mvwap_reset: Literal["session", "continuous"] = Field(
+        "session", title="MVWAP restarts each session (session) or runs across days (continuous)"
+    )
     # which NIFTY future weights a session (nifty.db.fut_volume): volume = switch to next month
     # once it traded more the previous session; nearest = nearest expiry (as NVS)
     fut_roll: Literal["volume", "nearest"] = Field("volume", title="Futures roll rule")
@@ -52,6 +59,7 @@ class FutVwap:
         self.p, self.ctx = params, ctx
         self.vw = pk.SessionVwap()
         self.sma = pk.Sma(params.mvwap_len)
+        self.today: list[float] = []  # session mode: today's last <= mvwap_len VWAP values
         self.session: str | None = None
         self.mv = NaN
 
@@ -68,11 +76,16 @@ class FutVwap:
         if sdate != self.session:
             self.session = sdate
             self.vw.reset()
+            self.today = []
         mins = self._minutes(bar) or [bar]  # chart-tf input (no aux buffer): the bar itself
         for m in mins:
             self.vw.add((m.high + m.low + m.close) / 3, self.ctx.proxy_volume(m))
         v = self.vw.value
-        self.mv = self.sma.update(v)
+        if self.p.mvwap_reset == "session":
+            self.today = [*self.today, v][-self.p.mvwap_len :]
+            self.mv = math.fsum(self.today) / len(self.today)
+        else:
+            self.mv = self.sma.update(v)
         w = self.vw.weighted
         return EngineOutput(
             plots={"vwap": v if w else NaN, "twap": NaN if w else v, "mvwap": self.mv}
@@ -89,13 +102,14 @@ class FutVwap:
 
     def snapshot(self) -> dict[str, Any]:
         return {"vw": self.vw.state(), "sma": self.sma.state(), "session": self.session,
-                "mv": pk.enc([self.mv])[0]}  # fmt: skip
+                "mv": pk.enc([self.mv])[0], "today": list(self.today)}  # fmt: skip
 
     def restore(self, snap: dict[str, Any]) -> None:
         self.vw.load(snap["vw"])
         self.sma.load(snap["sma"])
         self.session = snap["session"]
         self.mv = pk.dec([snap["mv"]])[0]
+        self.today = list(snap["today"])
 
     def panel(self) -> dict[str, Any] | None:
         if self.session is None:
@@ -110,8 +124,8 @@ class FutVwap:
         rows = [
             ("Anchor", anchor, role),
             ("VWAP / TWAP", "n/a" if vw.n == 0 else f"{vw.value:.2f}", "neutral"),
-            (f"MVWAP ({self.p.mvwap_len})", "n/a" if self.mv != self.mv else f"{self.mv:.2f}",
-             "neutral"),
+            (f"MVWAP ({self.p.mvwap_len}, {self.p.mvwap_reset})",
+             "n/a" if self.mv != self.mv else f"{self.mv:.2f}", "neutral"),
             ("Minutes without fut vol", miss, "neutral"),
         ]  # fmt: skip
         return {"rows": [{"label": a, "value": b, "role": c} for a, b, c in rows]}

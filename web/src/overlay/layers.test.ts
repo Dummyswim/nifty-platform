@@ -33,6 +33,14 @@ test("step plots and VWAP lines are marked for session breaks", () => {
   expect(plotLayers(engine, plots, 300, {}).map((l) => [l.name, l.sessionBreak])).toEqual([["vwap", true], ["ema", false], ["piv", true]]);
 });
 
+test("fut_vwap MVWAP breaks at sessions unless continuous", () => {
+  const engine = { id: "pine.fut_vwap", plots: [{ name: "mvwap", kind: "line", role: "info", pane: "overlay" }] } as unknown as Parameters<typeof plotLayers>[0];
+  const plots = { run_id: "r", timeframe: "5m", t: [0], series: { mvwap: [1] }, panel: null } as unknown as Parameters<typeof plotLayers>[1];
+  expect(plotLayers(engine, plots, 300, {}, {})[0]!.sessionBreak).toBe(true); // default: session
+  expect(plotLayers(engine, plots, 300, {}, { mvwap_reset: "session" })[0]!.sessionBreak).toBe(true);
+  expect(plotLayers(engine, plots, 300, {}, { mvwap_reset: "continuous" })[0]!.sessionBreak).toBe(false);
+});
+
 test("hidden plots are not drawn", () => {
   const engine = { id: "e", plots: [{ name: "a", kind: "line", role: "neutral", pane: "overlay" }, { name: "b", kind: "line", role: "hidden", pane: "own" }] } as unknown as Parameters<typeof plotLayers>[0];
   const plots = { run_id: "r", timeframe: "5m", t: [0], series: { a: [1], b: [2] }, panel: null } as unknown as Parameters<typeof plotLayers>[1];

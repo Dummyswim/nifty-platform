@@ -123,7 +123,7 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
       plotsById[e.id] = plots;
       const ev = outs[i * 3 + 1]?.data as EventsOut | undefined;
       if (ev) eventsById[e.id] = ev;
-      layers.push(...plotLayers(e, plots, TF_SEC[(engineTf(e, chartTf)) as Tf] ?? 300, state[e.id]!.ui).filter((l) => plotVisible(e.id, l.name, state[e.id]!.ui, state[e.id]!.params)));
+      layers.push(...plotLayers(e, plots, TF_SEC[(engineTf(e, chartTf)) as Tf] ?? 300, state[e.id]!.ui, state[e.id]!.params).filter((l) => plotVisible(e.id, l.name, state[e.id]!.ui, state[e.id]!.params)));
       // candle colours apply only when the run is on the chart's own timeframe (times match the candles)
       if (engineTf(e, chartTf) === chartTf && plotVisible(e.id, "flow_color", state[e.id]!.ui, state[e.id]!.params))
         barColors(e, plots, state[e.id]!.ui).forEach((c, t) => candleColors.set(t, c));
