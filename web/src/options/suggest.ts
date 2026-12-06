@@ -46,7 +46,7 @@ export function meltLevel(side: 1 | -1, s: SuggestOut | undefined): "amber" | "r
   return lv === "amber" || lv === "red" ? lv : null;
 }
 
-export const MELT_TEXT = "Premium melting fast: exit quickly or skip";
+export const MELT_TEXT = "Losing value fast today: take profit quickly or skip";
 export const TIP =
-  "This option moves about half a point for every point Nifty moves, so it follows the move without costing too much. " +
-  "Later in the day and on expiry day it loses value faster just from time passing.";
+  "Why this one: it rises about ₹0.5 for every 1 point Nifty moves your way, and it is not too costly. " +
+  "Late in the day and on expiry day it loses value faster, even if Nifty does not move.";

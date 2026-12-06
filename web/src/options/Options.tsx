@@ -98,7 +98,7 @@ export default function Options() {
                 return (
                 <tr key={r.strike} className={`${r.atm ? "atm" : ""} ${r.strike === strike ? "picked" : ""} ${sugg.length ? "suggested" : ""}`} data-testid={r.atm ? "atm-row" : undefined} data-strike={r.strike}>
                   <Cell s={r.ce} onOpen={setOpen} selected={open === r.ce?.contract_id} />
-                  <th>{r.strike}{r.atm ? " ATM" : ""}{sugg.map((x) => <span key={x} className="sugg-tag" data-testid={`suggested-${x}`} title="Moves about half a point for every point Nifty moves">Suggested {x}</span>)}</th>
+                  <th>{r.strike}{r.atm ? " ATM" : ""}{sugg.map((x) => <span key={x} className="sugg-tag" data-testid={`suggested-${x}`} title="Rises about ₹0.5 for every 1 point Nifty moves your way">Buy this {x}</span>)}</th>
                   <Cell s={r.pe} onOpen={setOpen} selected={open === r.pe?.contract_id} />
                 </tr>
                 );

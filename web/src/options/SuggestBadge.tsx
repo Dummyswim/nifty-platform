@@ -21,7 +21,7 @@ export function SuggestBadge({ on, underlying, nvs, balu }: { on: boolean; under
   return (
     <div className="buy-hint" data-testid="buy-hint" data-side={sig.side === 1 ? "long" : "short"} title={TIP}>
       <button className="ghost buy-hint-x" aria-label="Dismiss" title="Dismiss" onClick={() => setDismissed(sig.id)}>×</button>
-      <div className="buy-hint-main">{text ?? (q.isLoading ? "Finding an option…" : `No ${sig.side === 1 ? "CE" : "PE"} price to suggest yet`)}</div>
+      <div className="buy-hint-main">{text ?? (q.isLoading ? "Finding an option…" : `No ${sig.side === 1 ? "CE" : "PE"} to suggest yet`)}</div>
       {text && melt && <div className={`buy-hint-melt ${melt}`} data-testid="buy-hint-melt">{MELT_TEXT}</div>}
     </div>
   );
@@ -43,7 +43,7 @@ export function SuggestToggle() {
     onSettled: () => qc.invalidateQueries({ queryKey: ["prefs"] }),
   });
   return (
-    <label className="ctx-toggle" title="On an NVS or Balu buy/sell signal (Live), show which option to buy and its rough price">
+    <label className="ctx-toggle" title="On an NVS or Balu signal (Live): shows which CE or PE to buy and about what it costs">
       <input type="checkbox" role="switch" data-testid="buy-hint-toggle" checked={prefs.data?.[PREF] !== false} onChange={(e) => save.mutate(e.target.checked)} aria-label="Toggle what to buy" />
       <span>What to buy on a signal</span>
     </label>
