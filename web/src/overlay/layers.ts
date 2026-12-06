@@ -13,6 +13,8 @@ export interface PlotLayer {
   t: number[]; // engine bar start
   v: (number | null)[];
   barSec: number; // engine timeframe seconds: a point is known once its bar closed
+  /** break the drawn line where a new session changes the value (step plots, session VWAP) */
+  sessionBreak: boolean;
 }
 
 const THIN = new Set(["buy_near", "buy_far", "sell_near", "sell_far"]);
@@ -33,6 +35,7 @@ export function plotLayers(engine: Engine, plots: Plots, barSec: number, ui: Rec
       t: plots.t,
       v: plots.series[s.name]!,
       barSec,
+      sessionBreak: s.kind === "step" || s.role === "vwap",
     }));
 }
 
@@ -92,16 +95,32 @@ export function revealPlot(l: PlotLayer, cursor: number | null): { time: number;
   return out;
 }
 
+/** Time gap (s) between two points that marks a new session for `sessionBreak` layers: longer than
+ *  any intraday gap; undefined (never break) for daily and longer bars. */
+export function sessionGapSec(barSec: number): number | undefined {
+  return barSec >= 86400 ? undefined : Math.max(4 * 3600, 2 * barSec);
+}
+
 /** Contiguous runs of valued points. Step lines are drawn one series per run: lightweight-charts
- *  connects a stepped line across gaps, while a trade's stop/target must stop with the trade. */
-export function splitRuns(points: { time: number; value?: number }[]): { time: number; value: number }[][] {
+ *  connects a stepped line across gaps, while a trade's stop/target must stop with the trade.
+ *  `gapSec`: also break where two points are further apart (a new session) and the value changes,
+ *  so a session-reset line (VWAP, daily pivot) gets no joiner from the previous session; a value
+ *  that carries over (weekly pivot) stays one line. */
+export function splitRuns(points: { time: number; value?: number }[], gapSec?: number): { time: number; value: number }[][] {
   const runs: { time: number; value: number }[][] = [];
   let cur: { time: number; value: number }[] = [];
   for (const p of points) {
     if (p.value === undefined) {
       if (cur.length) runs.push(cur);
       cur = [];
-    } else cur.push({ time: p.time, value: p.value });
+      continue;
+    }
+    const last = cur[cur.length - 1];
+    if (last && gapSec !== undefined && p.time - last.time > gapSec && p.value !== last.value) {
+      runs.push(cur);
+      cur = [];
+    }
+    cur.push({ time: p.time, value: p.value });
   }
   if (cur.length) runs.push(cur);
   return runs;

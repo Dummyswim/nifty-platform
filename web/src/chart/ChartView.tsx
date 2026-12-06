@@ -24,7 +24,8 @@ import {
   bucketTime, fmtIst, hitTest, logicalToTime, mergeCols, movePoints, tickLabel, timeToLogical,
 } from "./geometry";
 import { type DrawItem, DrawingsPrimitive } from "./primitives";
-import { type PlotLayer, bandFills, revealPlot, splitRuns } from "../overlay/layers";
+import { type PlotLayer, bandFills, revealPlot, sessionGapSec, splitRuns } from "../overlay/layers";
+import { latestOffscreen } from "./scrollLatest";
 import { type El, pickOverlays } from "../overlay/pick";
 import { FillPrimitive } from "../overlay/fill";
 import { OverlayPrimitive } from "../overlay/primitive";
@@ -119,6 +120,16 @@ export function ChartView({
   const [legend, setLegend] = useState<Legend | null>(null);
   const [error, setError] = useState("");
   const [entries, setEntries] = useState(0); // entry markers revealed at the cursor
+  // "scroll to latest bar" button: right inset = price axis width
+  const [latest, setLatest] = useState<{ show: boolean; right: number; top: number }>({ show: false, right: 60, top: 0 });
+  const checkLatest = useCallback(() => {
+    const chart = chartRef.current, series = candleRef.current;
+    if (!chart || !series) return;
+    const show = latestOffscreen(chart.timeScale().getVisibleLogicalRange()?.to ?? null, series.data().length);
+    const right = chart.priceScale("right").width() + 8;
+    const top = Math.max(0, (chart.panes()[0]?.getHeight() ?? 0) - 36); // bottom of the price pane
+    setLatest((l) => (l.show === show && l.right === right && l.top === top ? l : { show, right, top }));
+  }, []);
   const [selected, setSelected] = useState<string | null>(null);
   const edits = useRef(new Map<string, TP[]>()); // live (unsaved) points while dragging
   const draft = useRef<DrawItem | null>(null);
@@ -168,7 +179,9 @@ export function ChartView({
       setLegend({ t: p.time as number, o: d.open, h: d.high, l: d.low, c: d.close, v: i >= 0 ? cols.current.v[i]! : 0 });
     };
     chart.subscribeCrosshairMove(onMove);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(checkLatest);
     return () => {
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(checkLatest);
       chart.unsubscribeCrosshairMove(onMove);
       chart.remove();
       plotSeries.current.clear();
@@ -318,6 +331,8 @@ export function ChartView({
     refresh();
   }, [liveBars?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(checkLatest, [nBars, cursor, checkLatest]);
+
   // engine plots as series (line/step/hist/area; overlay pane or own pane). Step plots are drawn as
   // one series per contiguous run so a trade's stop/target does not connect to the next trade's.
   useEffect(() => {
@@ -331,7 +346,9 @@ export function ChartView({
     const have = new Set(cols.current.t);
     for (const p of plots) {
       const pts = revealPlot(p, cursor).filter((q) => have.has(q.time));
-      if (p.kind === "step") splitRuns(pts).forEach((run, i) => wanted.set(`${p.key}#${i}`, { p, data: run }));
+      // step plots and session-anchored lines (VWAP) also break where a new session changes the value,
+      // so no vertical/diagonal joiner is drawn from yesterday's last value
+      if (p.kind === "step" || p.sessionBreak) splitRuns(pts, p.sessionBreak ? sessionGapSec(p.barSec) : undefined).forEach((run, i) => wanted.set(`${p.key}#${i}`, { p, data: run }));
       else wanted.set(p.key, { p, data: pts });
     }
     for (const [k, s] of map) if (!wanted.has(k)) { chart.removeSeries(s); map.delete(k); }
@@ -533,6 +550,19 @@ export function ChartView({
           </span>
         )}
       </div>
+      {latest.show && (
+        <button
+          type="button"
+          className="scroll-latest"
+          data-testid="scroll-latest"
+          title="Scroll to the latest bar"
+          aria-label="Scroll to the latest bar"
+          style={{ right: latest.right, top: latest.top }}
+          onClick={() => chartRef.current?.timeScale().scrollToRealTime()}
+        >
+          »
+        </button>
+      )}
       {error && <p className="chart-error" role="alert">{error}</p>}
     </div>
   );

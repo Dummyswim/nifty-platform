@@ -26,6 +26,9 @@ Contract by `fut_roll` (default `volume`). Each 1m bar of the chart bar adds its
 MVWAP = SMA(`mvwap_len`, 50) of the plotted value. On a 1m chart this equals NVS's VWAP; on 5m it differs
 (NVS weights the whole 5m bar's hlc3 by the 5m volume; up to ~20 pts early in a session on 2026-11-30..12-04).
 NVS is untouched.
+MVWAP note (C21d): after each session open the VWAP restarts at the new level, and a 50-bar SMA of that step
+is a straight ramp for 50 bars (on 5m about 4 hours), e.g. 2 Dec 2026: VWAP 228 pts lower at the open, MVWAP
+25958 -> 25663. That is the formula, not missing data. The chart breaks the VWAP line at each session (no joiner).
 
 ## Buy/sell classification (`nifty.marketdata.flow`)
 Volume of a tick = rise of the day's cumulative volume since the previous tick (the day's first tick is a

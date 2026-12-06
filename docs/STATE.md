@@ -1,7 +1,7 @@
 # STATE (≤150 lines; prune every session)
 
 next_chunk: DONE
-last_update: 2026-12-05 (C20, C21, C21b, C21c)
+last_update: 2026-12-06 (C20, C21, C21b, C21c, C21d)
 env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redis 8.0) · golden_tv=none · kite_creds=user-has (live verified 2026-11-23: login, profile, master, 1m candles)
 
 ## Chunks (status: pending | partial | done; partial needs resume_at)
@@ -24,6 +24,7 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 | C14 | done | research runs, statistics, verdict, Research page |
 | C15 | done | lockfile (`make lock`), security tests, backup, README, HANDOFF, EVIDENCE, PORTING |
 | C20 | done | display: `pine.fut_vwap` (per-minute NIFTY futures-volume VWAP, labelled TWAP fallback, MVWAP); ticks store last qty + total buy/sell qty (0010) |
+| C21d | done | chart: step plots and VWAP lines break at a session change (no joiner); scroll-to-latest button (») in every pane and Replay; MVWAP diagonals explained (SMA ramp, no missing data) |
 | C21c | done | flow candle + bubble colours are display settings; strong selling default magenta #e040fb (black invisible on dark chart) |
 | C21b | done | collector records next-month NIFTY future; `fut_roll` param (volume default) on fut_vwap/flow_candles; NVS pinned to nearest month (byte-identical) |
 | C21 | done | display: `pine.flow_candles` buyer/seller candle colours + volume bubbles from futures ticks (PROVISIONAL rules) |
@@ -162,6 +163,8 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 - C20/C21b roll rule: `nifty.db.fut_volume` rules `nearest` (NVS, any engine without `fut_roll`; replaces "busiest stored contract of the session", identical while only one contract was stored) and `volume` (fut_vwap / flow_candles default: next month once it traded more on the previous session). Collector records the next-month NIFTY future (`FeedPlan.next_future`, `next_month_future`), `Pipeline.use_fut_volume(ins, roll)`, per-roll `fut_vols`/`fut_flows`, index bars wait for every weighting future in use. NVS not refactored onto `SessionVwap` (same reason); verified NVS 1m/3m/5m/15m plots, trades, events and panel byte-identical before/after on 2026-11-02..12-04 and oracle parity unchanged (15/15, 14/15).
 - C21 yellow: brief says |volume z|; ladder-notes §12.3 says |delta z|. Param `yellow_src` (default `volume` as briefed). Candle direction = the index chart bar's; flow = futures. Flow runs only on chart-timeframe engine runs (colours need matching times).
 
+- C21d (user request, no prompt file): `splitRuns(points, gapSec)` + `sessionGapSec(barSec)` (> max(4 h, 2 bars), off for >= 1d): step plots and role `vwap` lines (`PlotLayer.sessionBreak`) start a new series where a session gap changes the value (NVS's VWAP line too; display only). `chart/scrollLatest.ts latestOffscreen(rangeTo, nBars)`; button `data-testid=scroll-latest` calls `timeScale().scrollToRealTime()`.
+
 ## Open issues / ASKs
 - Futures volume history starts 2026-11-25 (main DB), so backtests before that date are TWAP. Backtest ids do not include the futures data: if futures bars for a past window are added/revised later, a cached backtest is not recomputed.
 - `fixtures/options_demo` stamps its option bars at wall-clock now: off-session when tests run in the evening, so resampling them (5m) raises "outside session". Real recorded bars are in session (collector drops off-session ticks). Likely cause of the intermittent `test_options_api` failure; fixture not changed yet.
@@ -185,6 +188,8 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 
 - C16 open: 4H slope/length rests on one measurement; the weekly gold line (pivot vs week open) needs a dated screenshot with the price axis. Ladder: ±4 zone gate 7/8 (3 Nov off up to 6.3, ladder shifted; ASK whether to accept). Strategy test (133 sessions, 3m, 3 pts, user rules): all 6 variants EDGE NOT ESTABLISHED, avg -0.06..+0.04R vs the +1.5R benchmark (a +1.5R average is nearly unreachable with a 1.7R target: ASK what the benchmark means). Zones as a filter on NVS/Balu (`strategy-test --zone-filter`, `run_zone_filter`, `zone_ok`, `filter_lift`, `filter_row`; `run(collect=…)` exposes the trades): 42 tests, no LIFT. Volume-delta candle test (C17) blocked: 5 sessions of futures 1m volume (needs ~60, ~Mar 2027). User: stop GTI/ladder work unless the candles help; ladder is display only. C16b scalper candle stop: 48 rows, no pass (46 FAIL), so ladder is display-only. C18 re-score (`docs/research/strategy-rescore.md`): 85 versions, 0 pass v2, 0 verdict changes v1 -> v2; C19 classic setups 108 versions, 0 pass (only prev-day REJECT + swing beats random on 5m and 15m, but 22-45 trades and dev ~0 / held-out carries it: watch, not trade; C19b on 739 sessions: the 3m/15m versions fall to ~0R and 5m min-stop 20 is the closest miss: +0.18R, PF 1.47, 113 trades, p 0.05, both halves positive, fails only +0.20R, but neighbours are weak, so one of ~5 lucky passes expected from 108 tests); cost share of R: NVS own stops 7-17 %, Balu swing/trail 7-14 %, fixed exits 25/20/15 % by construction (`docs/research/ladder-strategy-test.md`). Candles/bubbles/GHST signals/money flow = later chunk (C17, needs futures volume).
 - C21b: volume roll only acts once next-month data is recorded (from the next collector run); first real switch expected before the 29 Dec 2026 expiry. Flow colours/bubbles are PROVISIONAL and exist only for sessions the collector recorded ticks (dev 2026-11-30..12-04); test as signals at ~60 sessions (~Mar 2027). Engine runs are cached by snapshot/params: ticks added later for a past window are not picked up by a cached run.
+
+- C21d ASK: MVWAP = SMA(50) of a VWAP that resets each session, so after each session open it ramps in a straight line for 50 bars (2 Dec: VWAP -228 pts at the open, MVWAP 25958 -> 25663 over 50 bars). No missing data (30 Nov-4 Dec all VWAP, max bar-to-bar MVWAP step 6.3 pts). Keep, or add a per-session MVWAP option?
 
 ## Facts discovered (environment, data, Kite; keep short)
 - Oracle conventions (twin `vwap_scalper.py`): `entry_ts` = FILL bar start (signal at the previous close); `exit_ts` = bar start of the bar that exited (EOD/SESSION_END stamped at the signalling bar start, emulator stamps bar END); `resample` is session-anchored at 09:15 and KEEPS a trailing partial bucket (we drop it: only finalized bars reach engines; 11-16 14:45 bar, no trade affected). Twin trade prices are fill-anchored and unrounded; Pine anchors to the signal close and rounds to mintick.

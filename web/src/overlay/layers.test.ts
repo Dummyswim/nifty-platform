@@ -1,7 +1,7 @@
 import { describe, expect, it, test } from "vitest";
-import { FLOW_COLORS, type PlotLayer, bandFills, barColors, plotLayers, revealPlot, splitRuns } from "./layers";
+import { FLOW_COLORS, type PlotLayer, bandFills, barColors, plotLayers, revealPlot, sessionGapSec, splitRuns } from "./layers";
 
-const layer: PlotLayer = { key: "e:x", name: "x", kind: "step", color: "#fff", pane: "overlay", t: [0, 300, 600, 900, 1200], v: [null, 5, 6, null, 7], barSec: 300 };
+const layer: PlotLayer = { key: "e:x", name: "x", kind: "step", color: "#fff", pane: "overlay", t: [0, 300, 600, 900, 1200], v: [null, 5, 6, null, 7], barSec: 300, sessionBreak: true };
 
 test("plot points are known once their bar closed; nulls are gaps", () => {
   expect(revealPlot(layer, null)).toHaveLength(5);
@@ -15,6 +15,22 @@ test("step plots split into one run per trade", () => {
     [{ time: 1200, value: 7 }],
   ]);
   expect(splitRuns([])).toEqual([]);
+});
+
+test("session-reset lines break at the overnight gap, carried-over values do not", () => {
+  const day = 86400, gap = sessionGapSec(300)!;
+  const pts = [{ time: 0, value: 10 }, { time: 300, value: 11 }, { time: day, value: 20 }, { time: day + 300, value: 21 }, { time: 2 * day, value: 21 }];
+  expect(splitRuns(pts, gap).map((r) => r.map((p) => p.time))).toEqual([[0, 300], [day, day + 300, 2 * day]]);
+  expect(splitRuns(pts)).toHaveLength(1); // no gap rule: one run, as before
+  expect(splitRuns([{ time: 0, value: 1 }, { time: 300, value: 2 }], gap)).toHaveLength(1); // intraday change: joined
+  expect(sessionGapSec(86400)).toBeUndefined();
+  expect(sessionGapSec(3600)).toBe(4 * 3600);
+});
+
+test("step plots and VWAP lines are marked for session breaks", () => {
+  const engine = { id: "e", plots: [{ name: "vwap", kind: "line", role: "vwap", pane: "overlay" }, { name: "ema", kind: "line", role: "ema_fast", pane: "overlay" }, { name: "piv", kind: "step", role: "info", pane: "overlay" }] } as unknown as Parameters<typeof plotLayers>[0];
+  const plots = { run_id: "r", timeframe: "5m", t: [0], series: { vwap: [1], ema: [2], piv: [3] }, panel: null } as unknown as Parameters<typeof plotLayers>[1];
+  expect(plotLayers(engine, plots, 300, {}).map((l) => [l.name, l.sessionBreak])).toEqual([["vwap", true], ["ema", false], ["piv", true]]);
 });
 
 test("hidden plots are not drawn", () => {
@@ -36,7 +52,7 @@ test("color plots recolour candles instead of drawing a series", () => {
 });
 
 describe("bandFills", () => {
-  const layer = (name: string, v: (number | null)[]): PlotLayer => ({ key: `e:${name}`, name, kind: "line", color: "#1b9e4b33", pane: "overlay", t: [60, 120, 180, 240], v, barSec: 60 });
+  const layer = (name: string, v: (number | null)[]): PlotLayer => ({ key: `e:${name}`, name, kind: "line", color: "#1b9e4b33", pane: "overlay", t: [60, 120, 180, 240], v, barSec: 60, sessionBreak: false });
   it("pairs near/far edges into shaded runs, split on gaps and kept to candle times", () => {
     const f = bandFills([layer("buy_near", [1, 2, null, 4]), layer("buy_far", [3, 5, 6, 7])], null, new Set([60, 120, 180, 240]));
     expect(f).toHaveLength(1);
