@@ -11,6 +11,7 @@ from nifty.context.series import DayInputs, OptSeries, atm_side_iv, choose_expir
 from nifty.context.vol import realised_vol
 from nifty.db.chart import get_prefs
 from nifty.db.session_closes import official_closes
+from nifty.options.bs import iv_spot, parity_forward, years_to_expiry
 from nifty.timeutil import IST, Calendar
 
 _SESSION_DAY = "CAST(b.bar_start_utc AT TIME ZONE 'Asia/Kolkata' AS date)"
@@ -201,19 +202,28 @@ def _session_atm_iv(
         return {}
     closes = _option_closes(conn, ids, d, now)
     spot = _closes(conn, spot_id, *_bounds(d), now)
+    by_min: dict[bool, dict[datetime, dict[float, float]]] = {
+        True: defaultdict(dict), False: defaultdict(dict)
+    }  # fmt: skip
+    for i in ids:
+        k, call, _ = rec[i]
+        for m, c in closes.get(i, {}).items():
+            by_min[call][m][k] = c
+    # the same option-implied forward as the context series: pairs from the same 1m bar
+    s_iv: dict[datetime, float] = {}
+    for m, s in spot.items():
+        ce, pe = by_min[True].get(m, {}), by_min[False].get(m, {})
+        t = years_to_expiry(expiry, m + _BAR)
+        pairs = [(k, ce[k], pe[k]) for k in ce.keys() & pe.keys()]
+        s_iv[m] = iv_spot(s, parity_forward(pairs, s, r, t), r, t)[0]
     out: dict[bool, float] = {}
     for is_call in (True, False):
-        by_min: dict[datetime, dict[float, float]] = defaultdict(dict)
-        for i in ids:
-            k, call, _ = rec[i]
-            if call == is_call:
-                for m, c in closes.get(i, {}).items():
-                    by_min[m][k] = c
+        side = by_min[is_call]
         ivs = [
             iv
             for m, s in spot.items()
-            if m in by_min
-            and (iv := atm_side_iv(s, by_min[m], expiry, m + _BAR, r, is_call)) is not None
+            if m in side
+            and (iv := atm_side_iv(s, side[m], expiry, m + _BAR, r, is_call, s_iv[m])) is not None
         ]
         if ivs:
             out[is_call] = median(ivs)

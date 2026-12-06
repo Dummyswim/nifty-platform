@@ -5,9 +5,17 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from nifty.api.options_routes import _forward_spot
 from nifty.contracts import Instrument, TradeRecord
 from nifty.contracts.units import Inr, Prem, UnitMismatch
-from nifty.options.bs import bs, effective_today, implied_vol, years_to_expiry
+from nifty.options.bs import (
+    bs,
+    effective_today,
+    implied_vol,
+    iv_spot,
+    parity_forward,
+    years_to_expiry,
+)
 from nifty.options.chain import (
     DEFAULT_OFFSETS,
     STRIKE_TYPES,
@@ -313,3 +321,64 @@ def test_planner_without_listed_contracts_does_nothing() -> None:
 
     assert WindowPlanner([], [E1]).update(25_000.0) is None
     assert WindowPlanner(book(), []).update(25_000.0) is None
+
+
+# ---- put-call parity forward (C22) -----------------------------------------------------------------
+def _parity_pairs(
+    fwd: float, t: float, r: float, ivs: dict[float, float]
+) -> list[tuple[float, float, float]]:
+    s = fwd * math.exp(-r * t)  # q = 0 Black-Scholes on S' == Black-76 on F
+    out = []
+    for k, iv in ivs.items():
+        c, p = bs(s, k, t, r, iv, True), bs(s, k, t, r, iv, False)
+        assert c is not None and p is not None
+        out.append((k, c.price, p.price))
+    return out
+
+
+def test_parity_forward_recovers_known_forward() -> None:
+    t, r = 5 / 365, 0.065
+    pairs = _parity_pairs(25_660.0, t, r, {25_550.0: 0.17, 25_600.0: 0.16, 25_650.0: 0.155})
+    f = parity_forward(pairs, 25_600.0, r, t)
+    assert f == pytest.approx(25_660.0, abs=1e-6)
+    s_iv, proxy = iv_spot(25_600.0, f, r, t)
+    assert not proxy and s_iv == pytest.approx(25_660.0 * math.exp(-r * t))
+    # CE and PE IV agree at a strike once priced with the forward; off spot they split
+    k, c, p = pairs[1]
+    assert implied_vol(c, s_iv, k, t, r, True) == pytest.approx(0.16, abs=1e-5)
+    assert implied_vol(p, s_iv, k, t, r, False) == pytest.approx(0.16, abs=1e-5)
+    ce_spot, pe_spot = (
+        implied_vol(c, 25_600.0, k, t, r, True),
+        implied_vol(p, 25_600.0, k, t, r, False),
+    )
+    assert ce_spot is not None and pe_spot is not None and ce_spot - pe_spot > 0.02
+
+
+def test_parity_forward_uses_nearest_three_and_handles_empty() -> None:
+    t, r = 5 / 365, 0.065
+    pairs = _parity_pairs(
+        25_600.0, t, r, {k: 0.16 for k in (25_500.0, 25_550.0, 25_600.0, 25_650.0)}
+    )
+    far = (26_500.0, 1.0, 999.0)  # broken far strike: never among the nearest three
+    assert parity_forward([*pairs, far], 25_590.0, r, t) == pytest.approx(25_600.0, abs=1e-6)
+    assert parity_forward([], 25_600.0, r, t) is None
+    assert iv_spot(25_600.0, None, r, t) == (25_600.0, True)
+
+
+def test_chain_forward_needs_legs_traded_together() -> None:
+    now = datetime(2026, 12, 3, 6, 0, tzinfo=UTC)
+    exp = date(2026, 12, 8)
+    t, r = years_to_expiry(exp, now), 0.065
+    ((k, c, p),) = _parity_pairs(25_660.0, t, r, {25_650.0: 0.16})
+    ins = [Instrument(instrument_id=f"x{ot}", provider="kite", exchange="NFO", tradingsymbol=f"x{ot}", instrument_type=ot,
+                      underlying="NIFTY", expiry=exp, strike=k, option_type=ot, lot_size=65,
+                      tick_size=0.05) for ot in ("CE", "PE")]  # fmt: skip
+    ticks = {
+        "xCE": {"ltp": c, "ts_exchange": now},
+        "xPE": {"ltp": p, "ts_exchange": now - timedelta(seconds=30)},
+    }
+    s_iv, proxy = _forward_spot(ins, ticks, 25_600.0, r, exp, now, 60.0)
+    assert not proxy and s_iv == pytest.approx(25_660.0 * math.exp(-r * t))
+    ticks["xPE"]["ts_exchange"] = now - timedelta(seconds=90)  # legs not from the same moment
+    assert _forward_spot(ins, ticks, 25_600.0, r, exp, now, 60.0) == (25_600.0, True)
+    assert _forward_spot(ins, ticks, 25_600.0, None, exp, now, 60.0) == (25_600.0, True)

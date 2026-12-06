@@ -129,6 +129,13 @@ The `NO BIAS (...)` wording in the table below is the old form of these suffixes
 
 Why "RICH" is a warning for buyers: an overpriced option already bakes in a big move. When the
 excitement cools, its price drops even if the market doesn't move against you ("IV crush").
+
+**How IV is worked out (since C22).** Each minute the box first finds the price the options
+themselves imply for NIFTY: for the 3 strikes nearest spot, strike + (call − put), adjusted for
+interest. IVs are then calculated against that price, not against the NIFTY 50 spot value. Before
+this, call and put IV at the same strike could differ by 3–7 points, which made the OI+IV score
+stick at ±1.00 for whole days (3 Dec 2026: +1.00 all day while the market fell). Now the two
+agree to within about 0.1 point, and the CE/PE CHEAP/FAIR/RICH verdicts read the same level.
 Overpriced options are usually overpriced **because** many people are buying them.
 
 ### Move line — `Gap +192 · Intraday +161 / ±255 · 63 % · room 94`
@@ -165,6 +172,8 @@ Walls are the biggest single strike per side. They change slowly and are not the
 |---|---|
 | `writing since first tick` | Yesterday's closing values weren't available for some strikes, so today's selling is measured from today's first minute instead |
 | `expiry day: next weekly` | On expiry day the box reads the next week's options (expiring ones behave erratically) |
+| `IV from spot (no CE/PE pair)` | No strike had a fresh call and put price at the same moment, so IVs this minute are worked out from spot instead of the option-implied price (less exact) |
+| `filter and raw OI disagree` | OI+IV and Raw OI point opposite ways, both at 0.5 or more. Either options are being **bought** on one side (raw OI counts them as selling; the IV filter does not), or the data is off. Treat both lines with caution |
 
 ---
 

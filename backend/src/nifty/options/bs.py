@@ -4,8 +4,10 @@ Conventions: T in years (calendar, 365 d) to 15:30 IST of the expiry; theta is p
 vega is per 1 volatility point (0.01); rates and vols are decimals."""
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from statistics import median
 
 from nifty.timeutil import IST
 
@@ -77,6 +79,26 @@ def implied_vol(
         else:
             hi = mid
     return 0.5 * (lo + hi)
+
+
+def parity_forward(
+    pairs: Sequence[tuple[float, float, float]], spot: float, r: float, t: float, n: int = 3
+) -> float | None:  # fmt: skip
+    """Option-implied forward: median of K + (C - P)·e^{rT} over the `n` strikes nearest `spot`.
+    `pairs` = (strike, call price, put price), both fresh at the same moment. None when empty."""
+    near = sorted(pairs, key=lambda x: (abs(x[0] - spot), x[0]))[:n]
+    if not near:
+        return None
+    g = math.exp(r * t)
+    return median(k + (c - p) * g for k, c, p in near)
+
+
+def iv_spot(spot: float, forward: float | None, r: float, t: float) -> tuple[float, bool]:
+    """(underlying to price IV with, is_proxy). With a forward: F·e^{-rT}, so Black-Scholes with
+    q = 0 equals Black-76 on F; without one: `spot` (proxy)."""
+    if forward is None:
+        return spot, True
+    return forward * math.exp(-r * t), False
 
 
 def effective_today(now: datetime) -> date:

@@ -1,5 +1,6 @@
 """Context API on a seeded nifty_test: NIFTY spot, INDIA VIX history and a falling session where
-puts are written (OI up, IV easing) and calls are bought (OI up, IV rising)."""
+puts are written below 26000 (OI up, IV easing there) and calls are bought from 26000 up (OI up,
+IV rising there). IV varies by strike, never by side, so put-call parity holds (C22)."""
 
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Connection, Engine, text
 
 from nifty.api import context_routes
+from nifty.context.vol import interp_iv
 from nifty.contracts import Bar, Instrument
 from nifty.db.bars import upsert_bars
 from nifty.db.chart import set_pref
@@ -24,6 +26,7 @@ DAY = date(2026, 11, 26)  # Thursday, a weekday session
 PRIOR = [date(2026, 11, 25), date(2026, 11, 24), date(2026, 11, 23)]  # newest first
 EXPIRY = date(2026, 12, 1)  # weekly (Tuesday)
 STRIKES = [25_850.0 + 50 * i for i in range(7)]  # ATM 26000 +- 3 steps
+SPLIT = 25_950.0  # today: puts written at and below, calls bought above
 SPOT_ID, VIX_ID = "kite:NSE:NIFTY 50", "kite:NSE:INDIA VIX"
 R, SIGMA = 0.065, 0.15
 RECV = datetime(2026, 11, 26, 12, tzinfo=UTC)
@@ -79,12 +82,15 @@ def seed(conn: Connection) -> None:
                 for ot in ("CE", "PE"):
                     sigma = SIGMA
                     if sd == DAY:
-                        sigma = 0.16 + 0.0002 * i if ot == "CE" else SIGMA - 0.0001 * i
+                        sigma = SIGMA - 0.0001 * i if k <= SPLIT else 0.16 + 0.0002 * i
                     g = bs(s, k, t, R, sigma, ot == "CE")
                     assert g is not None
                     bars.append(_bar(_cid(k, ot), m, g.price))
-                    if sd == DAY:  # OI up on both sides; only the puts' IV eases
-                        oi = 100_000 + (1_000 if ot == "CE" else 500) * i
+                    if sd == DAY:  # put OI up where IV eases, call OI up where IV rises
+                        if ot == "CE":
+                            oi = 100_000 + 1_000 * i if k > SPLIT else 90_000
+                        else:
+                            oi = 100_000 + 500 * i if k <= SPLIT else 100_000
                     elif sd == PRIOR[0]:
                         oi = 90_000 if ot == "CE" else 100_000
                     else:
@@ -131,14 +137,22 @@ def test_context_bias_on_seeded_day(seeded: Any) -> None:
     assert len(s) == 60 and all(x["t"] < now for x in s)
     last = s[-1]
     assert last["na_reason"] is None and last["vix_rank"] == 100.0 and last["vix_high"] is True
-    assert last["pe"]["verdict"] == "FAIR" and last["pe"]["iv"] == pytest.approx(14.41, abs=0.1)
+    # ATM IV interpolated at spot 25970.5 between 25950 (easing) and 26000 (rising)
+    atm_iv = interp_iv(25_970.5, (25_950.0, 14.41), (26_000.0, 17.18))
+    assert last["pe"]["verdict"] == "FAIR" and last["pe"]["iv"] == pytest.approx(atm_iv, abs=0.1)
     assert body["writing"] == "iv" and all(x["writing"] == "iv" for x in s)
     assert all(x["w_day"] == 1.0 for x in s[1:])  # put writing only: calls were bought
     assert last["ce"]["own_iv"] == pytest.approx(15.0, abs=0.1)  # 3 prior sessions with bars
     assert last["rv"] is not None and body["params"]["band_pct"] == 10
-    assert all(x["flags"] == [] for x in s) and body["notes"] == []
-    # equal OI on every strike: the walls are the strike nearest spot 25970.5
-    assert last["call_wall"] == {"strike": 25950.0, "oi": 159_000.0, "edge": False}
+    # calls bought: raw OI reads them as call writing, so the two rules disagree while the raw
+    # score is <= -0.5 (early, every call strike in play), and agree enough later
+    oi = _get(c, writing="oi")["series"]
+    flagged = [x["flags"] == ["filter and raw OI disagree"] for x in s]
+    want = [x["w_day"] >= 0.5 and y["w_day"] <= -0.5 for x, y in zip(s, oi, strict=True)]
+    assert flagged == want
+    assert any(flagged) and last["flags"] == [] and body["notes"] == []
+    # equal OI on each side's strikes: the walls are the strikes nearest spot 25970.5
+    assert last["call_wall"] == {"strike": 26000.0, "oi": 159_000.0, "edge": False}
     assert last["put_wall"] == {"strike": 25950.0, "oi": 129_500.0, "edge": False}
     exp, move = last["exp_move_pts"], last["intraday_move_pts"]
     assert move is not None and last["gap_pts"] is not None
@@ -155,7 +169,8 @@ def test_context_oi_rule_differs_on_seeded_day(seeded: Any) -> None:
     assert oi["params"]["writing"] == "oi" and iv["params"]["writing"] == "iv"
     last = oi["series"][-1]
     d_ce, d_pe = 10_000 + 1_000 * 59.0, 500 * 59.0  # CE prev OI 90k, PE 100k
-    assert (last["oi_ce"], last["oi_pe"]) == (6 * d_ce, 6 * d_pe)  # ATM 25950: 25850..26100
+    # ATM 25950: 25850..26100; calls 26000..26100, puts 25850..25950
+    assert (last["oi_ce"], last["oi_pe"]) == (3 * d_ce, 3 * d_pe)
     assert last["w_day"] == pytest.approx((d_pe - d_ce) / (d_pe + d_ce))
     assert last["bias"] == "BEARISH" and iv["series"][-1]["bias"] != "BEARISH"
     assert _get(c) == iv  # the cache keeps the two rules apart

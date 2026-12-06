@@ -14,7 +14,15 @@ from nifty.db import chart
 from nifty.db import options as dbo
 from nifty.db.instruments import get_instrument, option_instruments
 from nifty.db.session import get_engine
-from nifty.options.bs import LABEL, bs, effective_today, implied_vol, years_to_expiry
+from nifty.options.bs import (
+    LABEL,
+    bs,
+    effective_today,
+    implied_vol,
+    iv_spot,
+    parity_forward,
+    years_to_expiry,
+)  # fmt: skip
 from nifty.options.chain import (
     DEFAULT_OFFSETS,
     STRIKE_TYPES,
@@ -111,8 +119,30 @@ def expiries(underlying: str = "NIFTY") -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _forward_spot(
+    ins: list[Instrument], ticks: dict[str, dict[str, Any]], spot_px: float | None, r: float | None,
+    exp: date, now: datetime, max_gap_s: float,
+) -> tuple[float | None, bool]:  # fmt: skip
+    """(underlying for IV, is_proxy): put-call parity forward from CE/PE last prices traded within
+    `max_gap_s` of each other (as the context series); spot when no such pair."""
+    if spot_px is None or r is None:
+        return spot_px, True
+    t = years_to_expiry(exp, now)
+    legs: dict[float, dict[str, dict[str, Any]]] = {}
+    for o in ins:
+        tk = ticks.get(o.instrument_id)
+        if o.strike is not None and o.option_type in ("CE", "PE") and tk and tk.get("ltp"):
+            legs.setdefault(o.strike, {})[o.option_type] = tk
+    pairs = [
+        (k, lg["CE"]["ltp"], lg["PE"]["ltp"]) for k, lg in legs.items() if len(lg) == 2
+        and abs((lg["CE"]["ts_exchange"] - lg["PE"]["ts_exchange"]).total_seconds()) <= max_gap_s
+    ]  # fmt: skip
+    return iv_spot(spot_px, parity_forward(pairs, spot_px, r, t), r, t)
+
+
 def _side(c: Instrument | None, tick: dict[str, Any] | None, cov: bool, spot_px: float | None,
-          r: float | None, exp: date, now: datetime, is_call: bool) -> Side | None:  # fmt: skip
+          r: float | None, exp: date, now: datetime, is_call: bool,
+          proxy: bool = True) -> Side | None:  # fmt: skip
     if c is None:
         return None
     s = Side(contract_id=c.instrument_id, recorded=cov)
@@ -139,7 +169,8 @@ def _side(c: Instrument | None, tick: dict[str, Any] | None, cov: bool, spot_px:
                 g.theta_day,
                 g.vega_1pct,
             )
-            s.greeks, s.greeks_note = "computed", LABEL
+            fwd = "forward: spot (proxy)" if proxy else "forward: CE/PE parity"
+            s.greeks, s.greeks_note = "computed", f"{LABEL}; {fwd}"
     return s
 
 
@@ -172,6 +203,9 @@ def chain(expiry: date, underlying: str = "NIFTY", width: int = Query(10, ge=1, 
     strikes = sorted({o.strike for o in ins if o.strike is not None})
     step = strike_step(strikes)
     spot_px = sp[0] if sp else None
+    gap = prefs.get("options.max_stale_s")
+    max_gap_s = float(gap) if isinstance(gap, (int, float)) and not isinstance(gap, bool) else 60.0
+    s_iv, proxy = _forward_spot(ins, ticks, spot_px, r, expiry, now, max_gap_s)
     a = atm(spot_px, strikes) if spot_px is not None else None
     centre = a if a is not None else (strikes[len(strikes) // 2] if strikes else 0.0)
     shown = sorted(strikes, key=lambda k: abs(k - centre))[: 2 * width + 1]
@@ -187,11 +221,12 @@ def chain(expiry: date, underlying: str = "NIFTY", width: int = Query(10, ge=1, 
             o,
             ticks.get(o.instrument_id),
             o.instrument_id in recorded,
-            spot_px,
+            s_iv,
             r,
             expiry,
             now,
             ot == "CE",
+            proxy,
         )
 
     rows = [Row(strike=k, atm=(k == a), ce=side(k, "CE"), pe=side(k, "PE")) for k in sorted(shown)]
