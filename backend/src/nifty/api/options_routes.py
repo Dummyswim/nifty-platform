@@ -31,6 +31,8 @@ from nifty.options.chain import (
     strike_for,
     strike_step,
 )
+from nifty.options.suggest import Leg
+from nifty.options.suggest import suggest as suggest_picks
 from nifty.timeutil import Calendar
 from nifty.underlyings import UNDERLYINGS
 
@@ -70,6 +72,15 @@ class Row(BaseModel):
     pe: Side | None = None
 
 
+class SuggestPick(BaseModel):
+    strike: float
+    premium: float
+    loss_per_hour_prem: float | None = Field(
+        None, description="computed: premium points lost per trading hour from time alone"
+    )
+    level: str = Field(description="ok | amber | red | n/a (vs the 3-point cost)")
+
+
 class ChainOut(BaseModel):
     underlying: str
     expiry: date
@@ -80,6 +91,18 @@ class ChainOut(BaseModel):
     r_set: bool
     picks: dict[str, dict[str, float | None]] = Field(description="strike type -> {CE, PE} strike")
     rows: list[Row]
+    suggest: dict[str, SuggestPick | None] = Field(
+        default_factory=dict, description="CE/PE: strike nearest half-point move per Nifty point"
+    )
+    note: str | None = None
+
+
+class SuggestOut(BaseModel):
+    underlying: str
+    expiry: date | None = None
+    spot: float | None = None
+    ce: SuggestPick | None = None
+    pe: SuggestPick | None = None
     note: str | None = None
 
 
@@ -236,11 +259,39 @@ def chain(expiry: date, underlying: str = "NIFTY", width: int = Query(10, ge=1, 
             t: {ot: strike_for(t, ot, a, step, strikes, offsets) for ot in ("CE", "PE")}
             for t in STRIKE_TYPES
         }
+    legs = [
+        Leg(r_.strike, ot, sd.last, sd.delta, sd.theta_day)
+        for r_ in rows
+        for ot, sd in (("CE", r_.ce), ("PE", r_.pe))
+        if sd is not None
+    ]
+    sug = {
+        k: None if v is None else SuggestPick(
+            strike=v.strike, premium=v.premium, loss_per_hour_prem=v.loss_per_hour_prem,
+            level=v.level,
+        )
+        for k, v in suggest_picks(legs, spot_px, now, expiry).items()
+    }  # fmt: skip
     note = None if sp else f"no spot: no {UNDERLYINGS[underlying].index_symbol} bars stored yet"
     return ChainOut(
         underlying=underlying, expiry=expiry, spot=spot_px,
         spot_age_s=None if sp is None else round((now - sp[1]).total_seconds(), 1),
-        atm=a, step=step, r_set=r is not None, picks=picks, rows=rows, note=note,
+        atm=a, step=step, r_set=r is not None, picks=picks, rows=rows, suggest=sug, note=note,
+    )  # fmt: skip
+
+
+@router.get("/suggest", response_model=SuggestOut)
+def suggest(underlying: str = "NIFTY") -> SuggestOut:
+    """The chart badge: the current weekly expiry's suggested CE/PE (see options/suggest.py)."""
+    _known(underlying)
+    exp = expiries(underlying)["kinds"]["current weekly"]
+    if exp is None:
+        return SuggestOut(underlying=underlying, note="no listed expiry")
+    ch = chain(exp, underlying, width=10)
+    note = None if ch.r_set else "set r in Settings" if ch.spot else ch.note
+    return SuggestOut(
+        underlying=underlying, expiry=exp, spot=ch.spot, ce=ch.suggest.get("CE"),
+        pe=ch.suggest.get("PE"), note=note,
     )  # fmt: skip
 
 

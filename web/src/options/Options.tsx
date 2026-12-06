@@ -93,13 +93,16 @@ export default function Options() {
           <table className="chain" data-testid="chain">
             <thead><tr><th colSpan={3}>CALL (CE)</th><th>Strike</th><th colSpan={3}>PUT (PE)</th></tr><tr><th>Last</th><th>Bid / Ask</th><th>OI</th><th /><th>Last</th><th>Bid / Ask</th><th>OI</th></tr></thead>
             <tbody>
-              {c.rows.map((r) => (
-                <tr key={r.strike} className={`${r.atm ? "atm" : ""} ${r.strike === strike ? "picked" : ""}`} data-testid={r.atm ? "atm-row" : undefined} data-strike={r.strike}>
+              {c.rows.map((r) => {
+                const sugg = (["CE", "PE"] as const).filter((x) => c.suggest?.[x]?.strike === r.strike);
+                return (
+                <tr key={r.strike} className={`${r.atm ? "atm" : ""} ${r.strike === strike ? "picked" : ""} ${sugg.length ? "suggested" : ""}`} data-testid={r.atm ? "atm-row" : undefined} data-strike={r.strike}>
                   <Cell s={r.ce} onOpen={setOpen} selected={open === r.ce?.contract_id} />
-                  <th>{r.strike}{r.atm ? " ATM" : ""}</th>
+                  <th>{r.strike}{r.atm ? " ATM" : ""}{sugg.map((x) => <span key={x} className="sugg-tag" data-testid={`suggested-${x}`} title="Moves about half a point for every point Nifty moves">Suggested {x}</span>)}</th>
                   <Cell s={r.pe} onOpen={setOpen} selected={open === r.pe?.contract_id} />
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </>

@@ -14,6 +14,8 @@ import { useZoneAlerts } from "../indicators/useZoneAlerts";
 import type { OHLC } from "../indicators/openingRange";
 import { OR_TFS, useOpeningRange } from "../indicators/useOpeningRange";
 import { OpeningRangeToggle } from "../indicators/OpeningRangeToggle";
+import { SuggestBadge, SuggestToggle } from "../options/SuggestBadge";
+import { PREF as BUY_HINT_PREF } from "../options/suggest";
 import { canWriteIndicators, underlyingOf, useUnderlyings, useUnderlyingsState } from "../underlyings";
 import { banner } from "../live/messages";
 import { useLiveStream } from "../live/useLiveStream";
@@ -98,6 +100,8 @@ export function ChartPane(p: ChartPaneProps) {
   // opening-range lines (index panes, 1m-15m) and 15m breakout pop-ups on the active pane
   const orOn = p.pane.kind === "index" && OR_TFS.includes(tf) && prefs.data?.["chart.show_or"] !== false;
   const orEls = useOpeningRange({ on: orOn, alerts: p.active && (p.live || playing), bars, tf, symbol, live: p.live, cursor });
+  // "what to buy" badge on the latest NVS / Balu signal (index panes, Live: it quotes today's option price)
+  const hintOn = p.live && p.pane.kind === "index" && prefs.data?.[BUY_HINT_PREF] !== false;
   const overlays = useMemo(() => [...ind.overlays, ...orEls, ...(myFocus?.extra ?? [])], [ind.overlays, orEls, myFocus]);
   const livePlots = useMemo(() => withForming(ind.layers, p.live ? sub.forming : null), [ind.layers, sub.forming, p.live]);
   const note = nBars < 0 ? null : paneNote(p.pane.kind, nBars);
@@ -155,6 +159,7 @@ export function ChartPane(p: ChartPaneProps) {
           ]}
         />
       )}
+      <SuggestBadge on={hintOn} underlying={underlyingOf(p.pane, underlyings, inst)?.name ?? "NIFTY"} nvs={ind.eventsById["pine.nvs_scalper"]} balu={ind.eventsById["pine.balu_zone"]} />
       {note && <div className="pane-note" data-testid="pane-note">{p.pane.label ?? symbol}: {note}. Option charts show only what the live collector recorded.</div>}
       {p.active && p.live && p.bannerSlot && createPortal(
         <div className={`banner ${bn.level}`} role="status" data-testid="live-banner" data-state={sub.state ?? ""}>
@@ -166,7 +171,7 @@ export function ChartPane(p: ChartPaneProps) {
       {p.active && p.sidebarSlot && createPortal(
         <div className="side">
           {niftyIndex && <><ContextToggle writing="iv" /><ContextToggle writing="oi" /></>}
-          {p.pane.kind === "index" && <OpeningRangeToggle />}
+          {p.pane.kind === "index" && <><OpeningRangeToggle /><SuggestToggle /></>}
           <IndicatorPanel engines={ind.engines} state={ind.state} status={ind.status} update={ind.update} writable={writable} failed={uState.failed} />
         </div>,
         p.sidebarSlot,

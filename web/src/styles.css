@@ -163,3 +163,9 @@ table.chain { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8
 .notif-drawer { display: flex; flex-direction: column; gap: 8px; }
 .notif-drawer header { margin-bottom: 4px; } .notif-drawer header span { display: flex; gap: 4px; }
 .notif-meta { margin-top: 4px; font-size: 10px; }
+.buy-hint { position: absolute; top: 34px; right: 72px; z-index: 4; max-width: 280px; padding: 6px 26px 6px 10px; font-size: 13px; line-height: 1.4; background: #121724e6; border: 1px solid var(--line); border-left: 3px solid #26a69a; border-radius: 8px; cursor: help; }
+.buy-hint[data-side="short"] { border-left-color: #ef5350; }
+.buy-hint-main { font-weight: 600; }
+.buy-hint-melt { font-size: 12px; margin-top: 2px; } .buy-hint-melt.amber { color: #f5a623; } .buy-hint-melt.red { color: #ff5252; }
+.buy-hint-x { position: absolute; top: 2px; right: 4px; padding: 0 4px; line-height: 1.2; cursor: pointer; }
+.chain tr.suggested { background: #16302b; } .chain .sugg-tag { margin-left: 4px; padding: 0 4px; font-size: 10px; border-radius: 4px; background: #26a69a33; color: #6fd3c6; }

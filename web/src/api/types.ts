@@ -595,6 +595,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/options/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggest
+         * @description The chart badge: the current weekly expiry's suggested CE/PE (see options/suggest.py).
+         */
+        get: operations["suggest_api_v1_options_suggest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/options/contract-bars": {
         parameters: {
             query?: never;
@@ -886,6 +906,13 @@ export interface components {
             };
             /** Rows */
             rows: components["schemas"]["Row"][];
+            /**
+             * Suggest
+             * @description CE/PE: strike nearest half-point move per Nifty point
+             */
+            suggest?: {
+                [key: string]: components["schemas"]["SuggestPick"] | null;
+            };
             /** Note */
             note?: string | null;
         };
@@ -1650,6 +1677,36 @@ export interface components {
             status?: string | null;
             /** Result Ref */
             result_ref?: string | null;
+        };
+        /** SuggestOut */
+        SuggestOut: {
+            /** Underlying */
+            underlying: string;
+            /** Expiry */
+            expiry?: string | null;
+            /** Spot */
+            spot?: number | null;
+            ce?: components["schemas"]["SuggestPick"] | null;
+            pe?: components["schemas"]["SuggestPick"] | null;
+            /** Note */
+            note?: string | null;
+        };
+        /** SuggestPick */
+        SuggestPick: {
+            /** Strike */
+            strike: number;
+            /** Premium */
+            premium: number;
+            /**
+             * Loss Per Hour Prem
+             * @description computed: premium points lost per trading hour from time alone
+             */
+            loss_per_hour_prem?: number | null;
+            /**
+             * Level
+             * @description ok | amber | red | n/a (vs the 3-point cost)
+             */
+            level: string;
         };
         /** TradeRecord */
         TradeRecord: {
@@ -2876,6 +2933,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChainOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_api_v1_options_suggest_get: {
+        parameters: {
+            query?: {
+                underlying?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestOut"];
                 };
             };
             /** @description Validation Error */

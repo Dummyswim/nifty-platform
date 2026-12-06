@@ -22,6 +22,7 @@ export type LoginUrlOut = components["schemas"]["LoginUrlOut"];
 export type ExpiriesOut = components["schemas"]["ExpiriesOut"];
 export type ChainOut = components["schemas"]["ChainOut"];
 export type ChainSide = components["schemas"]["Side"];
+export type SuggestOut = components["schemas"]["SuggestOut"];
 export type ContractBarsOut = components["schemas"]["ContractBarsOut"];
 export type ResearchIn = components["schemas"]["ResearchIn"];
 export type ResearchRow = components["schemas"]["ResearchRow"];
