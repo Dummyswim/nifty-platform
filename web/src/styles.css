@@ -143,6 +143,9 @@ table.chain { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8
 .ctx-head { color: var(--muted); cursor: pointer; user-select: none; }
 .ctx-head::before { content: "▾ "; } [data-collapsed="1"] > .ctx-head::before { content: "▸ "; } .ctx-head:hover { color: inherit; } .ctx-na { color: var(--muted); font-style: italic; }
 .ctx-flags { color: var(--muted); font-size: 10px; }
+.ctx-state { font-weight: 600; }
+.ctx-state[data-state="BULLISH"] { color: #26a69a; } .ctx-state[data-state="BEARISH"] { color: #ef5350; } .ctx-state[data-state="CONFLICT"] { color: #ffb74d; }
+.ctx-watch { color: var(--muted); }
 
 .tool-rail { width: 38px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; background: var(--panel); border-right: 1px solid var(--line); }
 .tool-rail button { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; background: transparent; border: 0; color: var(--muted, inherit); }

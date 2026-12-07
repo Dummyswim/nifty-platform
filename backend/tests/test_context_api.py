@@ -287,3 +287,25 @@ def test_context_default_is_last_session_with_nifty_bars(csv_only: TestClient) -
 def test_context_csv_only_explicit_non_session_day(csv_only: TestClient) -> None:
     body = _get(csv_only, date="2026-11-21")
     assert body["series"] == [] and body["notes"] == ["no session data for 2026-11-21"]
+
+
+def test_context_state_on_seeded_day(seeded: Any) -> None:
+    # falling day, puts written (OI+IV leans UP), no futures volume (VWAP n/a): price DOWN from
+    # 09:30 on prev close + range, so OI+IV makes a CONFLICT; with Raw OI only it is BEARISH
+    c, _ = seeded
+    r = c.get("/api/v1/context/state", params={"date": DAY.isoformat()})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["rules"] == ["iv", "oi"] and body["state_hold"] == 10
+    s = body["series"]
+    assert len(s) == 60 and all(x["vwap"] is None and x["checks"]["vwap"] is None for x in s)
+    last = s[-1]
+    assert last["price_trend"] == "DOWN" and last["raw_state"] == "CONFLICT"
+    assert last["conflict_rules"] == ["iv"] and last["state"] == "CONFLICT"
+    assert last["leans"] == {"iv": 1, "oi": -1} and last["w_open"]["oi"] is not None
+    assert any(w.startswith("BEARISH if OI+IV score falls below +0.50") for w in last["watch"])
+    oi_only = c.get("/api/v1/context/state", params={"date": DAY.isoformat(), "rules": "oi"}).json()
+    assert oi_only["rules"] == ["oi"] and oi_only["series"][-1]["state"] == "BEARISH"
+    assert c.get("/api/v1/context/state", params={"underlying": "SENSEX"}).status_code == 404
+    empty = c.get("/api/v1/context/state", params={"date": "2026-11-28"}).json()
+    assert empty["series"] == [] and empty["notes"]

@@ -1,7 +1,7 @@
 # STATE (≤150 lines; prune every session)
 
-next_chunk: C23
-last_update: 2026-12-06 (C22; pruned: full history in `docs/STATE-archive.md`)
+next_chunk: DONE (no C24 prompt; next work needs a new chunk prompt)
+last_update: 2026-12-06 (C23; full history in `docs/STATE-archive.md`)
 env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redis 8.0) · golden_tv=none · kite_creds=user-has (live verified 2026-11-23: login, profile, master, 1m candles)
 
 ## Chunks (status: pending | partial | done; partial needs resume_at)
@@ -16,7 +16,7 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 | C21–C21f | done | flow candles + bubbles (PROVISIONAL), next-month future + volume roll, colour settings, session breaks, MVWAP per session, flow/VWAP guide |
 | C22 | done | IV against the put-call parity forward (context legs, ATM IV/verdicts, prev-close baseline, own-IV history, Options chain); flags `IV from spot (no CE/PE pair)`, `filter and raw OI disagree` |
 | BV3 | done | Balu v3 phase 1 `research.balu_v3` (branch `balu-v3`): PDH/PDL/ORH/ORL sweep-and-reclaim at a Balu zone, next-candle confirm, stop beyond wick, target next fresh level, >= 1.5R after 3 pts; NO TRADE reasons; report `docs/research/balu-v3-phase1.md` |
-| C23 | pending | price-first state, conflict, "watch for", state-change pop-ups (prompt `prompts/C23-price-trend-conflict.md`) |
+| C23 | done | price-first state (BULLISH/BEARISH/CONFLICT/NO CLEAR DIRECTION), price checks, watch lines, 10-min hold pop-ups, bell "(forming)", per-rule pop-ups opt-in |
 
 ## Interfaces (index; full one-line specs per module in `docs/STATE-archive.md` → Interfaces)
 - Core: `nifty.config.get_settings`, `nifty.db.session.get_engine`, `nifty.timeutil` (Calendar, IST), `nifty.contracts` (Bar, Instrument, units), `nifty.db.bars` (upsert/read/snapshot), CLI `nifty.cli` (import-csv, bars, snapshot, run-engine, backtest, parity, kite-*, strategy-test, set-tick-size, demo-replay).
@@ -24,6 +24,7 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 - Data: Kite client (read-only allowlist), collector `python -m nifty.collector` (NIFTY 50, SENSEX, INDIA VIX, front + next-month NIFTY future, option window), WS `/ws/v1/stream`, `session_closes` (official closes), `db.fut_volume.fut_contracts(roll nearest|volume)`, `db.fut_flow.fut_flow_1m`.
 - Options: `nifty.options.bs` (`bs`, `implied_vol`, `years_to_expiry`, `parity_forward`, `iv_spot`), `chain`, `window`, `paper`, `suggest`; API `/api/v1/options/{expiries,chain,contract-bars,suggest}`; `api.options_routes._forward_spot`.
 - Market context (C17-era branches + C22): `nifty.context` = `params.ContextParams` (prefs `context`, `context.iv`, `context.oi`), `vol`, `writing` (`score_iv`, `score_oi`, `raw_oi`, `one_sided`), `series` (`DayInputs`, `OptSeries`, `State`, `build_series(inp, p) -> (expiry, [State], notes)`, `_Fwd`, `atm_side_iv(..., s_iv)`, flags `FLAG_*`, `DISAGREE_MIN`); `db.context.load_day/session_for`; GET `/api/v1/context?underlying=NIFTY&date=&writing=iv|oi` (cached by last closed minute + prefs). Web `web/src/context/` (`ContextBox`, `alerts.ts` ruleLevel/alertText/step, `ContextAlerts`, `popups.ts`, `notifications.ts` + `NotificationBell`, `pick.ts`, `useMarketContext`). Guide `docs/guide/market-context-guide.md`.
+- State (C23): `context.trend` (`TrendInputs`, `build_trend(inp, scores, w_open, w_min, p, w_exit)`, `price_trend`, `lean`, `raw_state`, `buildup`, `watch_lines`), params `trend_pc_band` 5, `trend_vwap_band` 3, `state_hold` 10; `db.context.load_trend`; GET `/api/v1/context/state?underlying=NIFTY&date=&rules=iv,oi` → `StateSeriesOut`. Web `context/state.ts` (`useMarketState`, `stateAlert`, `bellStep`, `BELL_MIN` 3), `ContextBox` `trend` prop, `RulePopupsToggle` (pref `context.rule_popups`, default off).
 - Futures VWAP (for C23): `pinekit.SessionVwap(add(tp, w|None), value)`; `pine.fut_vwap` weights hlc3 by the chosen future's 1m volume (`fut_roll` volume default); loader `db.fut_volume`.
 - Analytics: `analytics.metrics`, `analytics.research` (splits, bootstrap, verdict), `analytics.strategy_test` (`verdict_v2`, `session_vwap`, …), `db.strategy_test`.
 - Web: pages Chart (multi-pane `ChartPane`/`SplitLayout`), Backtests, Research, Analytics, Options, Settings; zustand `src/store.ts`; prefs via `/api/v1/prefs`; e2e `make e2e` (`web/e2e/smoke.spec.ts`, `zp-panes.spec.ts`).
@@ -39,9 +40,11 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 
 - Balu v3: R = (target - entry - cost) / (entry - stop), checked at the confirm close; the test trades it from the next open (opens past the stop/target are skipped). v2.2 rows in its report use a candle stop +-2 pts and a target netting exactly +1.5R.
 
+- C23: (1) VWAP check = index close vs the `pine.fut_vwap` line (index hlc3 weighted by futures 1m volume), not the future vs its own VWAP; n/a without futures volume. (2) "From 09:15" score shown for Raw OI only (OI+IV measured from 09:15 jumps to ±1). (3) Seller leans use hysteresis (enter `w_min`, exit `w_exit`). (4) No state before 09:30 (range not formed). (5) Bell logs raw changes that last `BELL_MIN` 3 min, not every change (38–62/day otherwise). (6) Extra `rules` query param so the state follows the enabled rule lines. 1–4 Dec: pop-ups 4/4/6/3, bell 6/13/6/10 per day.
+
 ## Open issues / ASKs (resolved and historical ones in `docs/STATE-archive.md` → Open issues)
 - Futures 1m volume / ticks / option OI exist only from 2026-11-26 (main) / 11-29 (dev): VWAP is TWAP before that; flow, futures OI and option-score ideas need ~60 recorded sessions (~Mar 2027) before testing as signals. Kite serves no minute history or OI for expired contracts.
-- Market-context research (2026-12-05/06, scratch scripts, data export `data/exports/nifty_2026-12-01_04/` untracked): price-trend label right 53–58 % over the next 30–60 min on 100 sessions (TWAP proxy), ~12 raw flips/day; a 10-min hold leaves ~3/day, accuracy after a pop-up ~51–54 % at any hold. Describes, does not predict.
+- Market-context research (2026-12-05/06, scratch scripts, data export `data/exports/nifty_2026-12-01_04/` untracked): price-trend label right 53–58 % over the next 30–60 min on 100 sessions (TWAP proxy), ~12 raw flips/day; a 10-min hold leaves ~3/day, accuracy after a pop-up ~51–54 % at any hold. Describes, does not predict. PCR and advance/decline: not used; untested (A/D needs constituent minute data and a dated constituent list).
 - C22: OI+IV ≈ Raw OI on most minutes now (filter acts per strike); whether OI+IV adds anything is untested. 15m score flips ±1 within minutes (C23 does not use it).
 - C21b: volume roll first real switch expected before the 29 Dec 2026 expiry. Engine runs are cached by snapshot/params: ticks added later for a past window are not picked up by a cached run.
 - Intermittent `test_options_api::test_contract_bars_have_volume_oi_and_coverage_flags` (fixture stamps option bars at wall-clock now; off-session in the evening). Passes on re-run.

@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api/client";
-import type { ContextOut, ContextState } from "../api/schemas";
+import type { ContextOut, ContextState, StateSeriesOut } from "../api/schemas";
 import { collapsedLine, hhmm, moveLine, ruleLine, RULE_LABEL, vixLine, wallsLine } from "./format";
 import { ruleLevel } from "./alerts";
 import { boxView } from "./pick";
+import { conflictSuffix, pickTrend, priceLine, sellersLine, STATE_LABEL, stateLine } from "./state";
 import type { ContextWriting } from "./useMarketContext";
 
 const TOGGLE: Record<ContextWriting, { pref: string; label: string }> = {
@@ -25,9 +26,11 @@ function writeCollapsed(pane: number, on: boolean) {
 
 const dirAttr = (s: ContextState, wMin: number) => { const d = ruleLevel(s, wMin).dir; return d > 0 ? "up" : d < 0 ? "down" : "flat"; };
 
-/** One box for the enabled writing rules: shared lines from the iv state if present, else oi; one line per rule. */
-export function ContextBox({ paneIndex, rules, cursor }: { paneIndex: number; rules: ContextRule[]; cursor: number | null }) {
+/** One box for the enabled writing rules: the price-first state (C23) on top, then shared lines from
+ * the iv state if present, else oi; one line per rule. */
+export function ContextBox({ paneIndex, rules, cursor, trend }: { paneIndex: number; rules: ContextRule[]; cursor: number | null; trend?: { data?: StateSeriesOut; error?: unknown } }) {
   const [collapsed, setCollapsed] = useState(() => readCollapsed(paneIndex));
+  const ts = trend?.data && !trend.error ? pickTrend(trend.data.series, cursor) : null;
   const views = rules.map((r) => ({ writing: r.writing, ...boxView(r.data, cursor, r.error), wMin: (r.data?.params.w_min as number | undefined) ?? (r.writing === "iv" ? 0.5 : 0.25) }));
   const shared = views.find((v) => v.state) ?? views[0];
   const s = shared?.state ?? null;
@@ -48,20 +51,28 @@ export function ContextBox({ paneIndex, rules, cursor }: { paneIndex: number; ru
   const bias = (v: (typeof views)[number]) => v.state?.bias ?? "NONE";
   const attrs = Object.fromEntries(views.map((v) => [`data-bias-${v.writing}`, bias(v)]));
   return (
-    <div className="context-box" data-testid="context-box" data-na={na ? "1" : undefined} data-collapsed={collapsed ? "1" : undefined} {...attrs}>
+    <div className="context-box" data-testid="context-box" data-na={na ? "1" : undefined} data-collapsed={collapsed ? "1" : undefined} data-state={ts?.state} {...attrs}>
       <div className="ctx-head" data-testid="ctx-head" role="button" tabIndex={0} title={collapsed ? "Expand" : "Collapse"} onClick={toggle}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}>
         {collapsed
-          ? collapsedLine(views.map((v) => [v.writing, bias(v)]), s?.room_left_pts, s?.late)
+          ? `${ts ? `${STATE_LABEL[ts.state] ?? ts.state} · ` : ""}${collapsedLine(views.map((v) => [v.writing, bias(v)]), s?.room_left_pts, s?.late)}`
           : `Market context${s ? ` ${hhmm(s.t)}` : ""}`}
       </div>
       {!collapsed && (
         <>
+          {ts && (
+            <>
+              <div className="ctx-state" data-testid="ctx-state" data-state={ts.state} data-raw={ts.raw_state}>{stateLine(ts)}</div>
+              <div data-testid="ctx-price">{priceLine(ts)}</div>
+              {sellersLine(ts) && <div data-testid="ctx-sellers">{sellersLine(ts)}</div>}
+              {ts.watch.map((w) => <div key={w} className="ctx-watch" data-testid="ctx-watch">Watch: {w}</div>)}
+            </>
+          )}
           {shared?.note && <div className="ctx-na">{shared.note}</div>}
           {rows.map((r) => <div key={r}>{r}</div>)}
           {views.map((v) => (
             <div key={v.writing} className="ctx-rule" data-testid={`ctx-rule-${v.writing}`} data-bias={bias(v)} data-dir={v.state && !v.note ? dirAttr(v.state, v.wMin) : undefined}>
-              {v.state && !v.note ? ruleLine(v.writing, v.state, v.wMin) : `${RULE_LABEL[v.writing]} ${v.note === shared.note ? "n/a" : v.note}`}
+              {v.state && !v.note ? ruleLine(v.writing, v.state, v.wMin) + conflictSuffix(ts, v.writing) : `${RULE_LABEL[v.writing]} ${v.note === shared.note ? "n/a" : v.note}`}
             </div>
           ))}
           {flags.length > 0 && <div className="ctx-flags">{flags.join(" · ")}</div>}
@@ -74,6 +85,16 @@ export function ContextBox({ paneIndex, rules, cursor }: { paneIndex: number; ru
 /** Sidebar switch for pref `context.show_iv` / `context.show_oi` (default on). */
 export function ContextToggle({ writing }: { writing: ContextWriting }) {
   const { pref, label } = TOGGLE[writing];
+  return <PrefToggle pref={pref} defaultOn label={`Market context: ${label}`} aria={`Toggle market context ${label}`} />;
+}
+
+/** Sidebar switch for the old per-rule pop-ups (pref `context.rule_popups`, default off). */
+export function RulePopupsToggle() {
+  return <PrefToggle pref="context.rule_popups" defaultOn={false} label="Market context: per-rule pop-ups" aria="Toggle per-rule pop-ups" />;
+}
+
+/** One boolean pref as a switch; `defaultOn` = value while the pref is unset. */
+function PrefToggle({ pref, defaultOn, label, aria }: { pref: string; defaultOn: boolean; label: string; aria: string }) {
   const qc = useQueryClient();
   const prefs = useQuery({ queryKey: ["prefs"], queryFn: () => api<Record<string, unknown>>("/prefs") });
   const save = useMutation({
@@ -90,8 +111,8 @@ export function ContextToggle({ writing }: { writing: ContextWriting }) {
   });
   return (
     <label className="ctx-toggle">
-      <input type="checkbox" role="switch" checked={prefs.data?.[pref] !== false} onChange={(e) => save.mutate(e.target.checked)} aria-label={`Toggle market context ${label}`} />
-      <span>Market context: {label}</span>
+      <input type="checkbox" role="switch" checked={defaultOn ? prefs.data?.[pref] !== false : prefs.data?.[pref] === true} onChange={(e) => save.mutate(e.target.checked)} aria-label={aria} />
+      <span>{label}</span>
     </label>
   );
 }

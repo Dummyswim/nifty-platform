@@ -215,14 +215,15 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   const head = page.getByTestId("ctx-head");
   await head.click();
   await expect(ctx).toHaveAttribute("data-collapsed", "1");
-  await expect(head).toHaveText("– NONE (IV) · – NONE (OI) · room n/a");
+  await expect(head).toHaveText(/– NONE \(IV\) · – NONE \(OI\) · room n\/a$/); // a price state may lead
   await expect(ruleIv).toHaveCount(0);
   await head.click();
   await expect(ctx).not.toHaveAttribute("data-collapsed", /.*/);
   await expect(ruleIv).toBeVisible();
 
-  // pop-up alerts (context API mocked): the first Live poll sets the baseline silently, a later one moves
-  // OI+IV from "no clear side" to borderline after the cool-down and raises exactly one pop-up
+  // pop-up alerts (context APIs mocked): per-rule pop-ups are off by default (C23); the first Live poll of
+  // the price-first state sets the baseline silently, a later one confirms BEARISH after the cool-down and
+  // raises exactly one pop-up; the rule line still shows the OI+IV level
   const T0 = 1764488400; // 2025-11-30 07:40 UTC
   const livePolls: Record<string, number> = {};
   const mockCtx = async (route: import("@playwright/test").Route) => {
@@ -236,12 +237,32 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
     };
     await route.fulfill({ json: { underlying: "NIFTY", writing, date: null, expiry: null, params: { w_min: writing === "iv" ? 0.5 : 0.25 }, series: [state], notes: [] } });
   };
+  let statePolls = 0;
+  const mockState = async (route: import("@playwright/test").Route) => {
+    const url = new URL(route.request().url());
+    const n = url.searchParams.has("date") ? 0 : ++statePolls;
+    const t = T0 + n * 300;
+    const st = n > 1 ? "BEARISH" : "NO_CLEAR_DIRECTION";
+    const s = {
+      t, spot: 25_595, prev_close: 25_670, range_high: 25_820, range_low: 25_723, vwap: 25_690,
+      checks: { prev_close: -1, range: -1, vwap: n > 1 ? -1 : 1 }, price_trend: n > 1 ? "DOWN" : "MIXED",
+      raw_state: st, raw_since: t, state: st, state_since: t, scores: { iv: 0.1, oi: 0.1 }, leans: { iv: 0, oi: 0 },
+      conflict_rules: [], w_open: { oi: -0.2 }, fut_px_chg_pts: null, fut_oi_chg: null, fut_build: null,
+      watch: ["CONFLICT if OI+IV score rises to +0.50 or higher (now +0.10)"],
+    };
+    await route.fulfill({ json: { underlying: "NIFTY", date: null, rules: ["iv", "oi"], state_hold: 10, w_min: { iv: 0.5, oi: 0.25 }, series: [s], notes: [] } });
+  };
   await page.route("**/api/v1/context?*", mockCtx);
+  await page.route("**/api/v1/context/state?*", mockState);
   await page.getByTestId("mode-live").click();
-  const alert = page.locator('[data-testid="ctx-alert"][data-rule="iv"]');
+  await expect(page.getByLabel("Toggle per-rule pop-ups")).not.toBeChecked();
+  const alert = page.locator('[data-testid="ctx-alert"][data-rule="state"]');
   await expect(alert).toHaveCount(1, { timeout: 40_000 });
-  await expect(alert).toHaveAttribute("data-level", "borderline");
-  await expect(alert).toContainText("Leaning UP");
+  await expect(alert).toHaveAttribute("data-level", "BEARISH");
+  await expect(alert).toContainText("BEARISH");
+  await expect(page.getByTestId("ctx-state")).toContainText("▼ BEARISH · since");
+  await expect(page.getByTestId("ctx-price")).toContainText("Price ▼ DOWN: below VWAP 25,690");
+  await expect(page.getByTestId("ctx-watch")).toContainText("Watch: CONFLICT if OI+IV score");
   await expect(page.getByTestId("ctx-rule-iv")).toContainText("▲ UP 0.45 · borderline");
   await expect(page.locator('[data-testid="ctx-alert"]')).toHaveCount(1);
   await alert.getByRole("button", { name: "Close alert" }).click();
@@ -260,7 +281,7 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await page.getByTestId("notif-bell").click();
   const items = page.getByTestId("notif-item");
   await expect(items).toHaveCount(2);
-  await expect(items.nth(0)).toContainText("Leaning UP");
+  await expect(items.nth(0)).toContainText("BEARISH");
   await expect(items.nth(1)).toContainText("Older note");
   await expect(items.nth(1)).toContainText("Replay");
   await expect(page.getByTestId("notif-count")).toHaveCount(0); // opening marks them seen
@@ -273,6 +294,7 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await page.getByRole("button", { name: "Close notifications" }).click();
   await page.getByTestId("mode-history").click();
   await page.unroute("**/api/v1/context?*", mockCtx);
+  await page.unroute("**/api/v1/context/state?*", mockState);
 
   // analytics page renders its charts
   await page.getByRole("button", { name: "Analytics", exact: true }).click();

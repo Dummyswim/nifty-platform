@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api/client";
 import type { DrawingData, DrawingKind, DrawingOut, InstrumentOut } from "../api/schemas";
-import { ContextBox, ContextToggle } from "../context/ContextBox";
+import { ContextBox, ContextToggle, RulePopupsToggle } from "../context/ContextBox";
 import { contextDate } from "../context/pick";
+import { useMarketState } from "../context/state";
 import { useMarketContext } from "../context/useMarketContext";
 import { EnginePanel } from "../indicators/EnginePanel";
 import { IndicatorPanel } from "../indicators/IndicatorPanel";
@@ -62,6 +63,7 @@ export function ChartPane(p: ChartPaneProps) {
   const istDate = contextDate(p.live, cursor, lastBarT);
   const mctxIv = useMarketContext("NIFTY", p.live, istDate, "iv", showIv);
   const mctxOi = useMarketContext("NIFTY", p.live, istDate, "oi", showOi);
+  const mstate = useMarketState(p.live, istDate, [...(showIv ? ["iv" as const] : []), ...(showOi ? ["oi" as const] : [])], showIv || showOi);
   const [ver, setVer] = useState(0); // bumped by the stream when engine outputs changed
   // option contracts: the collector runs no engines for them, so Live re-runs the History path per finalized bar
   const [finalized, setFinalized] = useState(0);
@@ -153,6 +155,7 @@ export function ChartPane(p: ChartPaneProps) {
           key={p.index}
           paneIndex={p.index}
           cursor={cursor}
+          trend={mstate}
           rules={[
             ...(showIv ? [{ writing: "iv" as const, ...mctxIv }] : []),
             ...(showOi ? [{ writing: "oi" as const, ...mctxOi }] : []),
@@ -170,7 +173,7 @@ export function ChartPane(p: ChartPaneProps) {
       )}
       {p.active && p.sidebarSlot && createPortal(
         <div className="side">
-          {niftyIndex && <><ContextToggle writing="iv" /><ContextToggle writing="oi" /></>}
+          {niftyIndex && <><ContextToggle writing="iv" /><ContextToggle writing="oi" /><RulePopupsToggle /></>}
           {p.pane.kind === "index" && <><OpeningRangeToggle /><SuggestToggle /></>}
           <IndicatorPanel engines={ind.engines} state={ind.state} status={ind.status} update={ind.update} writable={writable} failed={uState.failed} />
         </div>,

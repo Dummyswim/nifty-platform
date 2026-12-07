@@ -31,4 +31,6 @@ export type LabelOut = components["schemas"]["LabelOut"];
 export type ContextOut = components["schemas"]["ContextOut"];
 export type ContextState = components["schemas"]["StateOut"];
 export type ContextSide = components["schemas"]["SideOut"];
+export type StateSeriesOut = components["schemas"]["StateSeriesOut"];
+export type TrendState = components["schemas"]["TrendStateOut"];
 export type UnderlyingOut = components["schemas"]["UnderlyingOut"];

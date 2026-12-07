@@ -202,3 +202,55 @@ sellers.
 5. Where are the walls? Don't buy calls right under the CE wall, or puts right above the PE wall,
    expecting a big run through it.
 6. Use the chart (zones, levels) for entry and stop. The box gives direction, not entry.
+
+---
+
+## 8. State, conflicts and what to watch (top line of the box)
+
+The first line of the box now reads **price first**, then the sellers.
+
+```
+▼ BEARISH · since 10:52
+Price ▼ DOWN: below VWAP 25,690 · below range 25,723 · below prev close 25,670
+Sellers: OI+IV – +0.07 · Raw OI – +0.07 · from 09:15 −0.05 · futures short buildup
+Watch: CONFLICT if Raw OI score rises to +0.25 or higher (now +0.07) · …
+```
+
+**Price checks.** Each one says above (+1), below (−1) or at (0):
+
+| Check | Above / below means |
+|---|---|
+| prev close | more than 5 pts away from yesterday's official close |
+| range | outside the 09:15–09:29 high/low (counts from 09:30) |
+| VWAP | more than 3 pts away from the futures-volume VWAP line (n/a without futures volume) |
+
+Ups minus downs ≥ 2 → price **UP**, ≤ −2 → **DOWN**, otherwise **MIXED**.
+
+**States**
+
+| State | When | What it tells you |
+|---|---|---|
+| `▲ BULLISH` / `▼ BEARISH` | price UP/DOWN and no seller score leans the other way | chart and sellers don't disagree |
+| `⚠ CONFLICT · stand aside` | price one way, a seller score (≥ its lean level) the other | they disagree: don't buy either side |
+| `– NO CLEAR DIRECTION · stand aside` | price MIXED, or before 09:30 | nothing to follow |
+
+A seller score never makes a state on its own: price decides the direction.
+
+**Holding and alerts.** A new state is shown only after it has lasted **10 minutes** (pref
+`context` → `state_hold`, 1–30). Until then the line shows `→ BEARISH (new, 3 min)`. Pop-ups fire only on a confirmed
+change (5-min cool-down). The bell also logs a change that lasted 3 minutes, marked "(forming)".
+Per-rule pop-ups (the old ones) are off by default: switch on "per-rule pop-ups" in the sidebar.
+
+**Watch lines** say what would change the state. They use the same rules as above, written out in words. They are
+conditions, not forecasts.
+
+**How good is it? Plainly: it describes, it does not predict.**
+- On 100 past sessions, the price label (UP/DOWN) matched the next 30–60 minutes 53–58 % of the
+  time. That is barely better than a coin.
+- With the 10-minute hold: median 3 confirmed changes a day (5 with a 5-minute hold). Accuracy after a
+  pop-up was ~51–54 % at any hold length.
+- 1–4 Dec 2026: 4 / 4 / 6 / 3 pop-ups a day. On 3 Dec (falling from the open) the box shows
+  CONFLICT at 10:00, then BEARISH for most of the day; before this change it said "lean UP".
+
+Use it to stay out of the way of the obvious move and to notice disagreement. Don't use it as an entry
+signal.

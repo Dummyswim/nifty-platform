@@ -8,8 +8,10 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from nifty.context.series import DayInputs, OptSeries, atm_side_iv, choose_expiry
+from nifty.context.trend import TrendInputs
 from nifty.context.vol import realised_vol
 from nifty.db.chart import get_prefs
+from nifty.db.fut_volume import fut_contracts, fut_volume_1m
 from nifty.db.session_closes import official_closes
 from nifty.options.bs import iv_spot, parity_forward, years_to_expiry
 from nifty.timeutil import IST, Calendar
@@ -355,3 +357,57 @@ def session_for(conn: Connection, cal: Calendar, day: date | None, now: datetime
             return d
         hi = _bounds(d)[0]
     return None
+
+
+def _ohlc(
+    conn: Connection, iid: str, lo: datetime, hi: datetime, now: datetime
+) -> dict[datetime, tuple[float, float, float, float]]:
+    """1m OHLC (latest revision) keyed by bar start, bars in [lo, hi) that ended by now."""
+    rows = conn.execute(
+        text(
+            "SELECT DISTINCT ON (bar_start_utc) bar_start_utc, open, high, low, close FROM bars "
+            "WHERE instrument_id = :i AND timeframe = '1m' AND bar_start_utc >= :lo "
+            "AND bar_start_utc < :hi AND bar_end_utc <= :now ORDER BY bar_start_utc, revision DESC"
+        ),
+        {"i": iid, "lo": lo, "hi": hi, "now": now},
+    )
+    return {r[0]: (float(r[1]), float(r[2]), float(r[3]), float(r[4])) for r in rows}
+
+
+def _minute_oi(
+    conn: Connection, iid: str, lo: datetime, hi: datetime, now: datetime
+) -> dict[datetime, float]:
+    """Last OI seen in each minute's ticks (minute start UTC), ticks before now."""
+    rows = conn.execute(
+        text(
+            "SELECT date_trunc('minute', ts_exchange) AS m, "
+            "(array_agg(oi ORDER BY ts_exchange DESC))[1] FROM ticks "
+            "WHERE instrument_id = :i AND oi IS NOT NULL AND ts_exchange >= :lo "
+            "AND ts_exchange < :hi AND ts_exchange < :now GROUP BY 1"
+        ),
+        {"i": iid, "lo": lo, "hi": hi, "now": now},
+    )
+    return {r[0]: float(r[1]) for r in rows}
+
+
+def load_trend(conn: Connection, day: date, now: datetime, prev_close: float | None) -> TrendInputs:
+    """C23 price-state inputs for one session: NIFTY 50 1m OHLC, the volume-roll NIFTY future's
+    1m volume / closes / OI (same contract as `pine.fut_vwap`), closed data only."""
+    spot_id = _index_id(conn, "NIFTY 50", day)
+    lo, hi = _bounds(day)
+    ohlc = _ohlc(conn, spot_id, lo, hi, now) if spot_id else {}
+    cal = Calendar.load()
+    fut_vol = {
+        k: v for k, v in fut_volume_1m(conn, lo, hi, cal, "volume").items() if k + _BAR <= now
+    }
+    fut = fut_contracts(conn, lo, hi, cal, "volume").get(day)
+    fut_close = _closes(conn, fut, lo, hi, now) if fut else {}
+    fut_oi = _minute_oi(conn, fut, lo, hi, now) if fut else {}
+    return TrendInputs(
+        minutes=sorted(ohlc),
+        ohlc=ohlc,
+        fut_vol=fut_vol,
+        prev_close=prev_close,
+        fut_close=fut_close,
+        fut_oi=fut_oi,
+    )
