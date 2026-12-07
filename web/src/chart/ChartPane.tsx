@@ -4,8 +4,8 @@ import { createPortal } from "react-dom";
 import { api } from "../api/client";
 import type { DrawingData, DrawingKind, DrawingOut, InstrumentOut } from "../api/schemas";
 import { ContextBox, ContextToggle, RulePopupsToggle } from "../context/ContextBox";
-import { contextDate } from "../context/pick";
-import { useMarketState } from "../context/state";
+import { boxView, contextDate } from "../context/pick";
+import { optionLine, pickTrend, useMarketState } from "../context/state";
 import { useMarketContext } from "../context/useMarketContext";
 import { EnginePanel } from "../indicators/EnginePanel";
 import { IndicatorPanel } from "../indicators/IndicatorPanel";
@@ -26,7 +26,7 @@ import { useUi } from "../store";
 import { ChartView, type Tool } from "./ChartView";
 import type { Quote } from "./quote";
 import type { PaneState } from "./layout";
-import { paneNote } from "./optionPane";
+import { optionSide, paneNote } from "./optionPane";
 
 export interface ChartPaneProps {
   index: number;
@@ -57,13 +57,18 @@ export function ChartPane(p: ChartPaneProps) {
   const iid = inst?.instrument_id;
   const prefs = useQuery({ queryKey: ["prefs"], queryFn: () => api<Record<string, unknown>>("/prefs") });
   const niftyIndex = p.pane.kind === "index" && inst?.tradingsymbol === "NIFTY 50";
-  const showIv = niftyIndex && prefs.data?.["context.show_iv"] !== false;
-  const showOi = niftyIndex && prefs.data?.["context.show_oi"] !== false;
+  const ctxIv = prefs.data?.["context.show_iv"] !== false;
+  const ctxOi = prefs.data?.["context.show_oi"] !== false;
+  const showIv = niftyIndex && ctxIv;
+  const showOi = niftyIndex && ctxOi;
+  // a NIFTY option pane gets one line: NIFTY's state and this option's IV
+  const optSide = p.pane.kind === "option" ? optionSide(inst?.instrument_type, symbol) : null;
+  const optLine = !!optSide && (p.pane.underlying ?? inst?.underlying) === "NIFTY" && (ctxIv || ctxOi);
   const [lastBarT, setLastBarT] = useState<number | null>(null);
   const istDate = contextDate(p.live, cursor, lastBarT);
-  const mctxIv = useMarketContext("NIFTY", p.live, istDate, "iv", showIv);
-  const mctxOi = useMarketContext("NIFTY", p.live, istDate, "oi", showOi);
-  const mstate = useMarketState(p.live, istDate, [...(showIv ? ["iv" as const] : []), ...(showOi ? ["oi" as const] : [])], showIv || showOi);
+  const mctxIv = useMarketContext("NIFTY", p.live, istDate, "iv", showIv || (optLine && ctxIv));
+  const mctxOi = useMarketContext("NIFTY", p.live, istDate, "oi", showOi || (optLine && !ctxIv));
+  const mstate = useMarketState(p.live, istDate, [...(ctxIv ? ["iv" as const] : []), ...(ctxOi ? ["oi" as const] : [])], showIv || showOi || optLine);
   const [ver, setVer] = useState(0); // bumped by the stream when engine outputs changed
   // option contracts: the collector runs no engines for them, so Live re-runs the History path per finalized bar
   const [finalized, setFinalized] = useState(0);
@@ -162,6 +167,13 @@ export function ChartPane(p: ChartPaneProps) {
           ]}
         />
       )}
+      {optLine && optSide && (() => {
+        const ts = mstate.data && !mstate.error ? pickTrend(mstate.data.series, cursor) : null;
+        const c = ctxIv ? mctxIv : mctxOi;
+        const cs = boxView(c.data, cursor, c.error).state;
+        const line = optionLine(ts, optSide, optSide === "CE" ? cs?.ce : cs?.pe);
+        return line && <div className="context-box ctx-state" data-testid="option-context" data-state={ts?.state}>{line}</div>;
+      })()}
       <SuggestBadge on={hintOn} underlying={underlyingOf(p.pane, underlyings, inst)?.name ?? "NIFTY"} nvs={ind.eventsById["pine.nvs_scalper"]} balu={ind.eventsById["pine.balu_zone"]} v3={ind.eventsById["research.balu_v3"]} />
       {note && <div className="pane-note" data-testid="pane-note">{p.pane.label ?? symbol}: {note}. Option charts show only what the live collector recorded.</div>}
       {p.active && p.live && p.bannerSlot && createPortal(

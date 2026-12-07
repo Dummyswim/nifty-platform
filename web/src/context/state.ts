@@ -97,6 +97,20 @@ export function bellStep(prev: BellSeen | undefined, s: TrendState): { next: Bel
 }
 
 /** State at the replay cursor: as `pickState` (a state keyed by bar start is known at bar end). */
+/** One line for a NIFTY option pane: `NIFTY ▲ BULLISH · favours CE · CE IV 17.0 RICH`. The state is
+ * NIFTY's (C23, display only); a direction "favours" the option on its side, else "against". */
+export function optionLine(s: TrendState | null, side: "CE" | "PE", iv?: { iv?: number | null; verdict?: string | null }): string | null {
+  if (!s) return null;
+  const parts = [`NIFTY ${ARROW[s.state] ?? ""} ${STATE_LABEL[s.state] ?? s.state}`];
+  if (s.state === "BULLISH" || s.state === "BEARISH") {
+    const fav = s.state === "BULLISH" ? "CE" : "PE";
+    parts.push(fav === side ? `favours ${side}` : `against this ${side}`);
+  } else parts.push("stand aside");
+  if (s.raw_state !== s.state) parts.push(`→ ${STATE_LABEL[s.raw_state] ?? s.raw_state} (new, ${rawMinutes(s)} min)`);
+  if (iv?.iv != null) parts.push(`${side} IV ${iv.iv.toFixed(1)}${iv.verdict ? ` ${iv.verdict}` : ""}`);
+  return parts.join(" · ");
+}
+
 export function pickTrend(series: TrendState[], cursor: number | null): TrendState | null {
   if (cursor === null) return series[series.length - 1] ?? null;
   let found: TrendState | null = null;

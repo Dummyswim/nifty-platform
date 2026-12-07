@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrendState } from "../api/schemas";
-import { bellStep, BELL_MIN, conflictSuffix, pickTrend, priceLine, sellersLine, stateAlert, stateLine } from "./state";
+import { bellStep, BELL_MIN, conflictSuffix, optionLine, pickTrend, priceLine, sellersLine, stateAlert, stateLine } from "./state";
 
 const T = 1764735000; // 2025-12-03 04:10 UTC = 09:40 IST
 
@@ -65,5 +65,20 @@ describe("bell and cursor", () => {
     expect(pickTrend(s, null)?.t).toBe(T + 60);
     expect(pickTrend(s, T + 60)?.t).toBe(T);
     expect(pickTrend(s, T + 30)).toBeNull();
+  });
+});
+
+describe("option pane line", () => {
+  const bull = st({ state: "BULLISH", raw_state: "BULLISH" });
+  it("a direction favours its own side and is against the other", () => {
+    expect(optionLine(bull, "CE", { iv: 17.04, verdict: "RICH" })).toBe("NIFTY ▲ BULLISH · favours CE · CE IV 17.0 RICH");
+    expect(optionLine(bull, "PE")).toBe("NIFTY ▲ BULLISH · against this PE");
+    expect(optionLine(st({ state: "BEARISH", raw_state: "BEARISH" }), "PE")).toBe("NIFTY ▼ BEARISH · favours PE");
+  });
+  it("no direction or conflict: stand aside, with a forming state", () => {
+    expect(optionLine(st({ state: "NO_CLEAR_DIRECTION", raw_state: "BEARISH" }), "PE", { iv: 17, verdict: null }))
+      .toBe("NIFTY – NO CLEAR DIRECTION · stand aside · → BEARISH (new, 3 min) · PE IV 17.0");
+    expect(optionLine(st(), "CE")).toBe("NIFTY ⚠ CONFLICT · stand aside");
+    expect(optionLine(null, "CE")).toBeNull();
   });
 });

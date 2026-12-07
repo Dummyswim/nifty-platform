@@ -97,7 +97,7 @@ def test_bearish_day_checks_range_and_hold() -> None:
     assert y["state"] == "BEARISH" and y["state_since"] == x["t"] and y["raw_since"] == x["t"]
     # one line: when it confirms and the nearest price move that stops it (VWAP ~8 pts away)
     assert len(x["watch"]) == 1
-    assert x["watch"][0].startswith("BEARISH confirms at 09:40 unless price comes back to VWAP")
+    assert x["watch"] == ["BEARISH confirms at 09:40 unless price gets back above VWAP 26,042"]
 
 
 def test_short_runs_never_confirm() -> None:
@@ -128,18 +128,20 @@ def test_watch_is_one_line_per_state() -> None:
     s = build_trend(day(falling), {"oi": scores_of(lambda i: -0.1)}, {}, {"oi": 0.25}, P)
     x = s[idx(10, 0)]
     assert x["state"] == "BEARISH" and x["raw_state"] == "BEARISH"
-    # spot 26,005: VWAP (~26,028) is nearer than the range high 26,051 or prev close 26,100
+    # spot 26,005, below all three: crossing VWAP (~26,028) alone leaves only one check DOWN
     (w,) = x["watch"]
-    assert w.startswith("NO CLEAR DIRECTION if price goes above VWAP 26,02")
+    assert w.startswith("NO CLEAR DIRECTION if price gets above VWAP 26,02")
     assert w.endswith(" · CONFLICT if sellers turn UP") and "prev close" not in w
+    # spot on VWAP and inside the range, below prev close: one level per side, nearer side first
     (mixed,) = build_trend(day(lambda i: 26_000.0), {}, {}, {}, P)[idx(10, 0)]["watch"]
-    assert mixed.startswith("BULLISH if price gets above 2 of VWAP 26,000, range high 26,001")
-    assert "; BEARISH if below 2 of VWAP 26,000, range low 25,999, prev close 26,100" in mixed
+    assert mixed == (
+        "BEARISH if price drops below VWAP 26,000 · BULLISH if price gets above prev close 26,100"
+    )
     up = scores_of(lambda i: 0.8)
     (lean,) = build_trend(day(lambda i: 26_000.0), {"iv": up}, {}, {"iv": 0.5}, P)[idx(10, 0)][
         "watch"
     ]
-    assert lean.endswith("; sellers lean UP, so BEARISH would show CONFLICT")
+    assert lean.endswith(" · sellers lean UP, so BEARISH would show CONFLICT")
 
 
 def test_watch_before_0930_names_the_time_not_met_checks() -> None:

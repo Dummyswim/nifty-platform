@@ -12,3 +12,9 @@ export function contractLabel(underlying: string, expiry: string, strike: number
 export function paneNote(kind: PaneState["kind"], bars: number): string | null {
   return kind === "option" && bars === 0 ? "no recorded bars" : null;
 }
+
+/** CE / PE of an option pane: the instrument type, else the symbol's suffix. */
+export function optionSide(type: string | null | undefined, symbol: string): "CE" | "PE" | null {
+  const t = type === "CE" || type === "PE" ? type : /(CE|PE)$/.exec(symbol.trim())?.[1];
+  return t === "CE" || t === "PE" ? t : null;
+}
