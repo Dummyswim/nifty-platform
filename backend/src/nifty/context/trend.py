@@ -123,8 +123,9 @@ def _lvl(x: float) -> str:
     return f"{x:,.0f}"
 
 
-def _break_moves(st: TrendState, d: int) -> list[str]:
-    """Each single check move that takes the trend in direction d to MIXED (exact rule)."""
+def _break_moves(st: TrendState, d: int) -> list[tuple[float, str]]:
+    """Each single check move that takes the trend in direction d to MIXED (exact rule), with the
+    points price must move for it."""
     c = st["checks"]
     vals: dict[str, int] = {
         k: v
@@ -133,86 +134,104 @@ def _break_moves(st: TrendState, d: int) -> list[str]:
     }
     s_d = sum(v * d for v in vals.values())
     up = d > 0
-    out: list[str] = []
+    spot = st["spot"]
+    out: list[tuple[float, str]] = []
     for k, v in vals.items():
         for target in (0, -d):
             if target == v or s_d - v * d + target * d >= 2:
                 continue
             if k == "prev_close" and st["prev_close"] is not None:
                 ref = _lvl(st["prev_close"])
-                out.append(
+                out.append((
+                    abs(spot - st["prev_close"]),
                     f"falls back to prev close {ref}"
                     if target == 0 and up
                     else f"rises back to prev close {ref}"
                     if target == 0
-                    else f"goes {'below' if up else 'above'} prev close {ref}"
-                )
+                    else f"goes {'below' if up else 'above'} prev close {ref}",
+                ))  # fmt: skip
             elif k == "range" and st["range_high"] is not None and st["range_low"] is not None:
-                hi, lo = _lvl(st["range_high"]), _lvl(st["range_low"])
-                out.append(
-                    f"returns inside the opening range {lo}–{hi}"
-                    if target == 0
-                    else f"breaks the range {'low ' + lo if up else 'high ' + hi}"
-                )
+                rh, rl = st["range_high"], st["range_low"]
+                hi, lo = _lvl(rh), _lvl(rl)
+                if target == 0:  # back inside: to the edge on this side
+                    out.append((spot - rh if up else rl - spot,
+                                f"returns inside the opening range {lo}–{hi}"))  # fmt: skip
+                else:  # through the far edge
+                    far = "low " + lo if up else "high " + hi
+                    out.append((spot - rl if up else rh - spot, f"breaks the range {far}"))
             elif k == "vwap" and st["vwap"] is not None:
-                out.append(
+                out.append((
+                    abs(spot - st["vwap"]),
                     f"comes back to VWAP {_lvl(st['vwap'])}"
                     if target == 0
-                    else f"goes {'below' if up else 'above'} VWAP {_lvl(st['vwap'])}"
-                )
+                    else f"goes {'below' if up else 'above'} VWAP {_lvl(st['vwap'])}",
+                ))  # fmt: skip
             break  # the smallest move of this check is enough
     if s_d == 3:  # all three that way: two checks coming back level also ends it
-        level = []
+        level: list[tuple[float, str]] = []
         if st["vwap"] is not None:
-            level.append(f"VWAP {_lvl(st['vwap'])}")
+            level.append((abs(spot - st["vwap"]), f"VWAP {_lvl(st['vwap'])}"))
         if st["range_high"] is not None and st["range_low"] is not None:
-            level.append(f"inside the range {_lvl(st['range_low'])}–{_lvl(st['range_high'])}")
+            edge = st["range_high"] if up else st["range_low"]
+            level.append((abs(spot - edge), f"inside the range {_lvl(st['range_low'])}–"
+                                            f"{_lvl(st['range_high'])}"))  # fmt: skip
         if st["prev_close"] is not None:
-            level.append(f"prev close {_lvl(st['prev_close'])}")
-        out.append("comes back to two of: " + " · ".join(level))
+            level.append((abs(spot - st["prev_close"]), f"prev close {_lvl(st['prev_close'])}"))
+        level.sort()
+        if len(level) >= 2:  # the second-nearest level is how far price must go
+            out.append((level[1][0], "comes back to " + " and ".join(t for _, t in level[:2])))
     return out
 
 
-def _needs(st: TrendState, d: int) -> str:
-    """What a direction needs from price: at least 2 checks that way and none against."""
-    w = "above" if d > 0 else "below"
+def _nearest(st: TrendState, d: int) -> str | None:
+    """The price move that ends direction d soonest (fewest points)."""
+    moves = _break_moves(st, d)
+    return min(moves)[1] if moves else None
+
+
+def _levels(st: TrendState, d: int) -> str:
+    """The three price levels a direction is checked against."""
     parts = []
     if st["vwap"] is not None:
-        parts.append(f"{w} VWAP {_lvl(st['vwap'])}")
+        parts.append(f"VWAP {_lvl(st['vwap'])}")
     if st["range_high"] is not None and st["range_low"] is not None:
         edge = st["range_high"] if d > 0 else st["range_low"]
-        parts.append(f"{w} range {'high' if d > 0 else 'low'} {_lvl(edge)}")
+        parts.append(f"range {'high' if d > 0 else 'low'} {_lvl(edge)}")
     if st["prev_close"] is not None:
-        parts.append(f"{w} prev close {_lvl(st['prev_close'])}")
-    return " · ".join(parts)
+        parts.append(f"prev close {_lvl(st['prev_close'])}")
+    return ", ".join(parts)
 
 
 def watch_lines(st: TrendState, w_min: Mapping[str, float], hold: int) -> list[str]:
-    """Exact conditions of this state machine that would change the raw state (never entries,
-    targets or setups). Levels are the current ones."""
-    out: list[str] = []
+    """One line: the next condition of this state machine that changes the state on show (never
+    entries, targets or setups). Price moves name only the nearest level. Levels are current."""
     raw = st["raw_state"]
-    if raw != st["state"]:
-        # confirmed at the close of the hold-th minute of the run
-        at = datetime.fromtimestamp(st["raw_since"], UTC) + timedelta(minutes=hold)
-        out.append(f"{STATE_LABEL[raw]} confirms at {to_ist(at).strftime('%H:%M')} if it holds")
     if st["price_trend"] == "n/a":
-        out.append("Price checks n/a (missing previous close or VWAP data)")
-        return out
+        return ["Price checks n/a (missing previous close or VWAP data)"]
     if to_ist(datetime.fromtimestamp(st["t"], UTC)).time() < RANGE_END:
         # before 09:30 no price check can set a direction: say so, not conditions already met
-        lean = {"UP": " · price now leans UP", "DOWN": " · price now leans DOWN"}
-        out.append("No direction before 09:30 (opening range)" + lean.get(st["price_trend"], ""))
-        return out
-    if raw == "NO_CLEAR_DIRECTION":
-        for d, name, opp in ((1, "BULLISH", "DOWN"), (-1, "BEARISH", "UP")):
-            out.append(
-                f"{name} needs at least 2 of: {_needs(st, d)}, none against, "
-                f"and no rule leaning {opp}"
-            )
-        return out
+        leaning = {"UP": " · price now leans UP", "DOWN": " · price now leans DOWN"}
+        return ["No direction before 09:30 (opening range)" + leaning.get(st["price_trend"], "")]
     d = 1 if st["price_trend"] == "UP" else -1
-    direction = "BULLISH" if d > 0 else "BEARISH"
+    if raw != st["state"]:  # a new state is forming: when it confirms and what stops it
+        at = datetime.fromtimestamp(st["raw_since"], UTC) + timedelta(minutes=hold)
+        head = f"{STATE_LABEL[raw]} confirms at {to_ist(at).strftime('%H:%M')}"
+        near = _nearest(st, d) if raw in ("BULLISH", "BEARISH") else None
+        if near:
+            return [f"{head} unless price {near}"]
+        if raw == "CONFLICT":
+            return [f"{head} if sellers stay {'DOWN' if d > 0 else 'UP'}"]
+        return [f"{head} if it holds"]
+    if raw == "NO_CLEAR_DIRECTION":
+        line = (
+            f"BULLISH if price gets above 2 of {_levels(st, 1)} (none below); "
+            f"BEARISH if below 2 of {_levels(st, -1)} (none above)"
+        )
+        sl = next((v for v in st["leans"].values() if v), 0)
+        if sl:  # options never set a direction; a lean turns the opposite move into CONFLICT
+            side, other = ("UP", "BEARISH") if sl > 0 else ("DOWN", "BULLISH")
+            line += f"; sellers lean {side}, so {other} would show CONFLICT"
+        return [line]
     if raw == "CONFLICT":
         rel = [
             f"{RULE_LABEL[r]} score {'rises above' if d > 0 else 'falls below'} "
@@ -220,20 +239,13 @@ def watch_lines(st: TrendState, w_min: Mapping[str, float], hold: int) -> list[s
             for r in st["conflict_rules"]
             if st["scores"].get(r) is not None
         ]
-        if rel:
-            out.append(f"{direction} if " + (" and ".join(rel)))
-    else:
-        for r, v in st["leans"].items():
-            sc = st["scores"].get(r)
-            if v != -d and sc is not None:
-                out.append(
-                    f"CONFLICT if {RULE_LABEL[r]} score {'falls to' if d > 0 else 'rises to'} "
-                    f"{-d * w_min[r]:+.2f} or {'lower' if d > 0 else 'higher'} (now {sc:+.2f})"
-                )
-    moves = _break_moves(st, d)
-    if moves:
-        out.append("NO CLEAR DIRECTION if price " + " or ".join(moves))
-    return out
+        direction = "BULLISH" if d > 0 else "BEARISH"
+        return [f"{direction} if " + " and ".join(rel)] if rel else []
+    near = _nearest(st, d)
+    line = f"NO CLEAR DIRECTION if price {near}" if near else ""
+    if any(v != -d for v in st["leans"].values()):  # some rule could still turn against price
+        line += f"{' · ' if line else ''}CONFLICT if sellers turn {'DOWN' if d > 0 else 'UP'}"
+    return [line] if line else []
 
 
 def _at(d: Mapping[datetime, float], keys: list[datetime], m: datetime) -> float | None:

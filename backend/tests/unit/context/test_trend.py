@@ -95,7 +95,9 @@ def test_bearish_day_checks_range_and_hold() -> None:
     assert s[idx(9, 38)]["state"] == "NO_CLEAR_DIRECTION"
     y = s[idx(9, 39)]
     assert y["state"] == "BEARISH" and y["state_since"] == x["t"] and y["raw_since"] == x["t"]
-    assert "BEARISH confirms at 09:40 if it holds" in x["watch"]
+    # one line: when it confirms and the nearest price move that stops it (VWAP ~8 pts away)
+    assert len(x["watch"]) == 1
+    assert x["watch"][0].startswith("BEARISH confirms at 09:40 unless price comes back to VWAP")
 
 
 def test_short_runs_never_confirm() -> None:
@@ -117,20 +119,27 @@ def test_conflict_and_options_never_override_price() -> None:
     assert (
         x["raw_state"] == "CONFLICT" and x["conflict_rules"] == ["iv"] and x["leans"] == {"iv": 1}
     )
-    assert any(w.startswith("BEARISH if OI+IV score falls below +0.50") for w in x["watch"])
+    assert x["watch"] == ["BEARISH if OI+IV score falls below +0.50 (now +0.80)"]
     flat = build_trend(day(lambda i: 26_000.0), {"iv": up_sellers}, {}, {"iv": 0.5}, P)
     assert all(y["raw_state"] == "NO_CLEAR_DIRECTION" for y in flat)  # a lean alone: no direction
 
 
-def test_watch_lines_per_state() -> None:
+def test_watch_is_one_line_per_state() -> None:
     s = build_trend(day(falling), {"oi": scores_of(lambda i: -0.1)}, {}, {"oi": 0.25}, P)
-    w = s[idx(10, 0)]["watch"]
-    assert "CONFLICT if Raw OI score rises to +0.25 or higher (now -0.10)" in w
-    price = next(x for x in w if x.startswith("NO CLEAR DIRECTION if price"))
-    assert "goes above prev close 26,100" in price and "comes back to two of:" in price
-    mixed = build_trend(day(lambda i: 26_000.0), {}, {}, {}, P)[idx(10, 0)]["watch"]
-    assert any(x.startswith("BULLISH needs at least 2 of: above VWAP") for x in mixed)
-    assert any(x.startswith("BEARISH needs at least 2 of: below VWAP") for x in mixed)
+    x = s[idx(10, 0)]
+    assert x["state"] == "BEARISH" and x["raw_state"] == "BEARISH"
+    # spot 26,005: VWAP (~26,028) is nearer than the range high 26,051 or prev close 26,100
+    (w,) = x["watch"]
+    assert w.startswith("NO CLEAR DIRECTION if price goes above VWAP 26,02")
+    assert w.endswith(" · CONFLICT if sellers turn UP") and "prev close" not in w
+    (mixed,) = build_trend(day(lambda i: 26_000.0), {}, {}, {}, P)[idx(10, 0)]["watch"]
+    assert mixed.startswith("BULLISH if price gets above 2 of VWAP 26,000, range high 26,001")
+    assert "; BEARISH if below 2 of VWAP 26,000, range low 25,999, prev close 26,100" in mixed
+    up = scores_of(lambda i: 0.8)
+    (lean,) = build_trend(day(lambda i: 26_000.0), {"iv": up}, {}, {"iv": 0.5}, P)[idx(10, 0)][
+        "watch"
+    ]
+    assert lean.endswith("; sellers lean UP, so BEARISH would show CONFLICT")
 
 
 def test_watch_before_0930_names_the_time_not_met_checks() -> None:
