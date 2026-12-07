@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { EngineOut } from "../api/schemas";
-import { engineTf } from "./useIndicators";
+import { chartRunFrom, engineTf } from "./useIndicators";
+
+describe("chart run window", () => {
+  it("one year back, by the IST date", () => {
+    expect(chartRunFrom(Date.UTC(2026, 11, 7, 4, 0))).toBe("2025-12-07");
+    expect(chartRunFrom(Date.UTC(2026, 11, 6, 20, 0))).toBe("2025-12-07"); // 01:30 IST on 7 Dec
+  });
+});
 
 const eng = (id: string, tf = "5m") => ({ id, default_timeframe: tf }) as EngineOut;
 

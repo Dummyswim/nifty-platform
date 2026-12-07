@@ -30,7 +30,7 @@ from nifty.db.live import (
     write_status,
 )
 from nifty.engines.base import get_engine, load_builtin_engines
-from nifty.engines.live import LiveRun, live_timeframes, run_label
+from nifty.engines.live import LiveDelta, LiveRun, live_timeframes, run_label
 from nifty.marketdata.flow import FlowClassifier, FlowTick
 from nifty.timeutil import Calendar, utcnow
 
@@ -255,9 +255,17 @@ class Pipeline:
                 feed.run_ids[run_label(run.engine_id, run.timeframe)] = rid
                 clear_live_outputs(c, rid)
                 since = starts.get(need[run.engine_id])
+                # one write per run: per-bar writes re-counted the run's plot points every bar
+                merged = LiveDelta()
                 for b in bars:
                     if since is None or b.bar_start_utc >= since:
-                        append_delta(c, rid, run.feed(b))
+                        d = run.feed(b)
+                        merged.plots += d.plots
+                        merged.events += d.events
+                        merged.overlays += d.overlays
+                        if d.panel is not None:
+                            merged.panel = d.panel
+                append_delta(c, rid, merged)
             feed.runs = fresh
         log.info(
             "engines rebuilt for %s from %d stored 1m bars",
