@@ -23,6 +23,13 @@ export function ruleLevel(s: ContextState, wMin: number): { level: Level; dir: D
   return { level: a >= 0.8 * wMin && a < wMin ? "borderline" : "none", dir: sgn };
 }
 
+/** Direction a box line shows: none while the score is under the borderline (0.8 x cut-off),
+ * so a weak score does not read UP/DOWN while the Sellers line says no side. */
+export function shownDir(s: ContextState, wMin: number): Dir {
+  const { level, dir } = ruleLevel(s, wMin);
+  return level === "signal" || Math.abs(s.w_day ?? 0) >= 0.8 * wMin ? dir : 0;
+}
+
 export const dirLabel = (dir: Dir): string => (dir > 0 ? "▲ UP" : dir < 0 ? "▼ DOWN" : "—");
 
 /** Box-line suffix after the score; empty when the existing text already says it. */

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api } from "../api/client";
 import type { ContextOut, ContextState, StateSeriesOut } from "../api/schemas";
 import { collapsedLine, hhmm, moveLine, ruleLine, RULE_LABEL, vixLine, wallsLine } from "./format";
-import { ruleLevel } from "./alerts";
+import { shownDir } from "./alerts";
 import { boxView } from "./pick";
 import { conflictSuffix, pickTrend, priceLine, sellersLine, STATE_LABEL, stateLine } from "./state";
 import type { ContextWriting } from "./useMarketContext";
@@ -24,7 +24,7 @@ function writeCollapsed(pane: number, on: boolean) {
   try { if (on) localStorage.setItem(storeKey(pane), "1"); else localStorage.removeItem(storeKey(pane)); } catch { /* convenience only */ }
 }
 
-const dirAttr = (s: ContextState, wMin: number) => { const d = ruleLevel(s, wMin).dir; return d > 0 ? "up" : d < 0 ? "down" : "flat"; };
+const dirAttr = (s: ContextState, wMin: number) => { const d = shownDir(s, wMin); return d > 0 ? "up" : d < 0 ? "down" : "flat"; };
 
 /** One box for the enabled writing rules: the price-first state (C23) on top, then shared lines from
  * the iv state if present, else oi; one line per rule. */

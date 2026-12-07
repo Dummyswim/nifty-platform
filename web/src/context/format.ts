@@ -1,5 +1,5 @@
 import type { ContextSide, ContextState } from "../api/schemas";
-import { dirLabel, ruleLevel, shortState } from "./alerts";
+import { dirLabel, ruleLevel, shortState, shownDir } from "./alerts";
 import type { ContextWriting } from "./useMarketContext";
 
 type Wall = NonNullable<ContextState["call_wall"]>;
@@ -54,7 +54,7 @@ export function ruleLine(writing: ContextWriting, s: ContextState, wMin: number)
     return parts.join(" ");
   }
   const lv = ruleLevel(s, wMin);
-  parts.push(dirLabel(lv.dir), signed(Math.abs(s.w_day), 2));
+  parts.push(dirLabel(shownDir(s, wMin)), signed(Math.abs(s.w_day), 2));
   if (signal) parts.push(signal);
   else {
     const st = shortState(lv.level, s);

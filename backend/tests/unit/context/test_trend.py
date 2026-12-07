@@ -133,6 +133,14 @@ def test_watch_lines_per_state() -> None:
     assert any(x.startswith("BEARISH needs at least 2 of: below VWAP") for x in mixed)
 
 
+def test_watch_before_0930_names_the_time_not_met_checks() -> None:
+    x = build_trend(day(lambda i: 26_050.0 - 20 * i), {}, {}, {}, P)[idx(9, 20)]
+    assert x["price_trend"] == "DOWN" and x["raw_state"] == "NO_CLEAR_DIRECTION"
+    assert x["watch"] == ["No direction before 09:30 (opening range) · price now leans DOWN"]
+    flat = build_trend(day(lambda i: 26_000.0), {}, {}, {}, P)[idx(9, 20)]["watch"]
+    assert flat == ["No direction before 09:30 (opening range)"]
+
+
 def test_vwap_na_without_futures_volume() -> None:
     s = build_trend(day(falling, vol=False), {}, {}, {}, P)
     x = s[idx(10, 0)]

@@ -199,14 +199,17 @@ def watch_lines(st: TrendState, w_min: Mapping[str, float], hold: int) -> list[s
     if st["price_trend"] == "n/a":
         out.append("Price checks n/a (missing previous close or VWAP data)")
         return out
+    if to_ist(datetime.fromtimestamp(st["t"], UTC)).time() < RANGE_END:
+        # before 09:30 no price check can set a direction: say so, not conditions already met
+        lean = {"UP": " · price now leans UP", "DOWN": " · price now leans DOWN"}
+        out.append("No direction before 09:30 (opening range)" + lean.get(st["price_trend"], ""))
+        return out
     if raw == "NO_CLEAR_DIRECTION":
         for d, name, opp in ((1, "BULLISH", "DOWN"), (-1, "BEARISH", "UP")):
             out.append(
                 f"{name} needs at least 2 of: {_needs(st, d)}, none against, "
                 f"and no rule leaning {opp}"
             )
-        if st["range_high"] is None:
-            out.append("The opening range counts from 09:30")
         return out
     d = 1 if st["price_trend"] == "UP" else -1
     direction = "BULLISH" if d > 0 else "BEARISH"
