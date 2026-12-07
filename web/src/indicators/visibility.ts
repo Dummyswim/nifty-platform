@@ -41,6 +41,10 @@ export function overlayFor(engineId: string, el: El, ui: Bag, params: Bag): El |
     if (el.id.endsWith(":exit")) return off(ui.show_exit_labels) ? null : el;
     if (el.id.endsWith(":signal") || el.id.endsWith(":entry")) return off(ui.show_labels) ? null : el;
   }
+  if (engineId === "research.balu_v3" && /^z\d+$/.test(el.id)) {
+    if (off(ui.show_zones)) return null;
+    return off(ui.show_zone_lbl) ? { ...el, text: null } : el;
+  }
   if (engineId === "pine.balu_zone") {
     if (/^z\d+$/.test(el.id)) {
       if (off(ui.show_zones)) return null;

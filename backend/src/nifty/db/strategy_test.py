@@ -555,3 +555,65 @@ def _classic_twin(
     sim: Callable[..., TradeRecord | None], s: Signal, _r: TradeRecord
 ) -> TradeRecord | None:
     return sim(s, "random")
+
+
+def run_balu_v3(
+    conn: Connection, symbol: str, cost: float, tf: str = "5m", seed: int = 7
+) -> dict[str, Any]:
+    """Balu v3 (phase 1) variants and Balu v2.2 signals under one yardstick (`balu_v3_test`)."""
+    from collections import Counter
+
+    from nifty.analytics.balu_v3_test import fixed_r_trades, row, v3_trades
+
+    load_builtin_engines()
+    cal = Calendar.load()
+    ins = find_instrument(conn, symbol)
+    if ins is None:
+        raise ValueError(f"unknown symbol {symbol!r}")
+    ok, _ = validate_bars(read_bars(conn, ins.instrument_id, "1m", None, None), cal)
+    ov = of_instrument(ins).engine_overrides.get("pine.balu_zone", {})
+    iid = ins.instrument_id
+    v2 = run_batch("pine.balu_zone", ov, ok, tf, instrument=ins, calendar=cal)
+    bars = v2.bars
+    sess = sessions_index(bars, cal.session_date)
+    atr = atr_series(bars)
+    at = {b.bar_start_utc: i for i, b in enumerate(bars)}
+    rows: list[dict[str, Any]] = []
+    no_trade: Counter[str] = Counter()
+    for name, extra in (
+        ("v3: sweep + reclaim at a zone, target next fresh level", {}),
+        ("v3, target any level on the chart", {"target_fresh_only": False}),
+        ("v3, projected zones allowed too", {"allow_projected_zones": True}),
+    ):
+        res = run_batch("research.balu_v3", {**ov, **extra}, ok, tf, instrument=ins, calendar=cal)
+        assert [b.bar_start_utc for b in res.bars] == [b.bar_start_utc for b in bars]
+        trades, sk = v3_trades(bars, sess, res.events, cost, "research.balu_v3", iid)
+        rows.append(row(name, trades, sk, bars, sess, cal.session_date, cost, seed))
+        if not extra:
+            no_trade.update(
+                e.payload["reason"].split(":")[0] if e.payload["reason"].startswith("Target")
+                else e.payload["reason"].replace(e.payload["level"], "<level>")
+                for e in res.events if e.payload.get("kind") == "no_trade"
+            )  # fmt: skip
+
+    def ev_sigs(kinds: dict[str, str]) -> list[Signal]:
+        return [
+            Signal(at[e.bar_start_utc], kinds[e.payload["kind"]])  # type: ignore[arg-type]
+            for e in v2.events
+            if e.event_type == "alert" and e.payload.get("kind") in kinds
+        ]
+
+    for name, sigs in (
+        ("v2.2 zone held", zone_signals(bars, dict(v2.plots))),
+        ("v2.2 confirmed zone sweep", ev_sigs({"sweep_demand": "long", "sweep_supply": "short"})),
+        ("v2.2 buy/sell pressure (today's badge)",
+         ev_sigs({"press_buy": "long", "press_sell": "short"})),
+    ):  # fmt: skip
+        trades, sk = fixed_r_trades(bars, sess, sigs, atr, cost, "pine.balu_zone", iid, name)
+        rows.append(row(name, trades, sk, bars, sess, cal.session_date, cost, seed))
+    days = sorted(set(sess))
+    return {
+        "symbol": ins.tradingsymbol, "timeframe": tf, "cost_pts": cost, "seed": seed,
+        "sessions": len(days), "first": days[0].isoformat(), "last": days[-1].isoformat(),
+        "rows": rows, "no_trade": no_trade.most_common(),
+    }  # fmt: skip

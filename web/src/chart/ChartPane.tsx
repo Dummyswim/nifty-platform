@@ -159,7 +159,7 @@ export function ChartPane(p: ChartPaneProps) {
           ]}
         />
       )}
-      <SuggestBadge on={hintOn} underlying={underlyingOf(p.pane, underlyings, inst)?.name ?? "NIFTY"} nvs={ind.eventsById["pine.nvs_scalper"]} balu={ind.eventsById["pine.balu_zone"]} />
+      <SuggestBadge on={hintOn} underlying={underlyingOf(p.pane, underlyings, inst)?.name ?? "NIFTY"} nvs={ind.eventsById["pine.nvs_scalper"]} balu={ind.eventsById["pine.balu_zone"]} v3={ind.eventsById["research.balu_v3"]} />
       {note && <div className="pane-note" data-testid="pane-note">{p.pane.label ?? symbol}: {note}. Option charts show only what the live collector recorded.</div>}
       {p.active && p.live && p.bannerSlot && createPortal(
         <div className={`banner ${bn.level}`} role="status" data-testid="live-banner" data-state={sub.state ?? ""}>

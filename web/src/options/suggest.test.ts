@@ -14,6 +14,15 @@ describe("signalsOf", () => {
     expect(signalsOf(nvs, balu).map((s) => [s.id, s.side])).toEqual([["b1", 1], ["n1", -1]]);
     expect(signalsOf(undefined, undefined)).toEqual([]);
   });
+  it("adds Balu v3 signals with their stop/target line and NO TRADE notes with the reason", () => {
+    const v3 = evs(
+      ev("v1", "2026-12-07T04:05:00Z", "signal", { side: "SELL", text: "Buy PE: stop 25,610" }),
+      ev("v2", "2026-12-07T04:20:00Z", "alert", { kind: "no_trade", side: "BUY", reason: "Target too close" }),
+      ev("v3", "2026-12-07T04:25:00Z", "alert", { kind: "press_buy" }),
+    );
+    const s = signalsOf(undefined, undefined, v3);
+    expect(s.map((x) => [x.id, x.side, x.detail, x.noTrade])).toEqual([["v1", -1, "Buy PE: stop 25,610", undefined], ["v2", 1, undefined, "Target too close"]]);
+  });
 });
 
 describe("latestToday", () => {

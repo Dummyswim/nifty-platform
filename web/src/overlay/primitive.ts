@@ -57,6 +57,8 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
             ctx.strokeStyle = ctx.fillStyle = col;
             ctx.lineWidth = Number(e.style.width ?? 1.5);
             if (e.style.dashed) ctx.setLineDash([5, 4]);
+            if (e.style.dotted) ctx.setLineDash([2, 3]);
+            if (typeof e.style.alpha === "number") ctx.globalAlpha = e.style.alpha;
             this.drawOne(ctx, e, col, mediaSize.width, mediaSize.height);
             ctx.restore();
           }
@@ -86,6 +88,10 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
         ctx.moveTo(x0 ?? 0, y0);
         ctx.lineTo(x1 ?? w, y0);
         ctx.stroke();
+        if (e.text) {
+          ctx.font = "10px system-ui, sans-serif";
+          ctx.fillText(e.text, (x0 ?? 0) + 3, y0 - 3);
+        }
         return;
       case "band":
       case "zone": {

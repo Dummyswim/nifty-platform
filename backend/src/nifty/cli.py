@@ -491,6 +491,16 @@ def _strategy_test(a: argparse.Namespace) -> int:
 
     with get_engine().connect() as c:
         nvs = json.loads(a.nvs_params) if a.nvs_params else None
+        if a.balu_v3:
+            from nifty.analytics.balu_v3_test import render
+
+            md = render(strategy_test.run_balu_v3(c, a.symbol, a.cost_pts))
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
         if a.classic:
             from nifty.analytics.strategy_test import render_rescore_markdown
 
@@ -655,6 +665,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--min-stop-sweep", default="10,15,20", help="min-stops for --rescore")
     p.add_argument(
         "--rescore", action="store_true", help="NVS / Balu (+ ladder) under pass rules v1 and v2"
+    )
+    p.add_argument(
+        "--balu-v3", action="store_true", help="Balu v3 (phase 1) vs Balu v2.2, 5m, +1.5R"
     )
     p.add_argument(
         "--classic",

@@ -1,15 +1,17 @@
 /** "What to buy" badge (pure). The strike comes from GET /options/suggest (the option that moves about
- *  half a point per Nifty point); the signal from NVS (BUY/SELL signals) or Balu (buy/sell pressure alerts).
+ *  half a point per Nifty point); the signal from NVS (BUY/SELL signals), Balu (buy/sell pressure alerts) or
+ *  Balu v3 (BUY/SELL signals with stop and target; its NO TRADE alerts show their reason instead).
  *  Visible text stays jargon-free. */
 
 import type { EventsOut, SuggestOut } from "../api/schemas";
 
 export const PREF = "chart.show_buy_hint";
 
-export interface Signal { id: string; t: number; side: 1 | -1 }
+/** `detail`: stop/target line (Balu v3); `noTrade`: the plain reason a Balu v3 setup was skipped. */
+export interface Signal { id: string; t: number; side: 1 | -1; detail?: string; noTrade?: string }
 
-/** Confirmed long/short signals of NVS and Balu, oldest first. */
-export function signalsOf(nvs: EventsOut | undefined, balu: EventsOut | undefined): Signal[] {
+/** Confirmed long/short signals of NVS, Balu and Balu v3 (plus v3's NO TRADE notes), oldest first. */
+export function signalsOf(nvs: EventsOut | undefined, balu: EventsOut | undefined, v3?: EventsOut): Signal[] {
   const out: Signal[] = [];
   for (const e of nvs?.events ?? []) {
     const s = e.payload?.side;
@@ -20,6 +22,15 @@ export function signalsOf(nvs: EventsOut | undefined, balu: EventsOut | undefine
     const k = e.payload?.kind;
     if (e.event_type === "alert" && e.confirmed_or_provisional === "confirmed" && (k === "press_buy" || k === "press_sell"))
       out.push({ id: e.event_id, t: Date.parse(e.bar_start_utc) / 1000, side: k === "press_buy" ? 1 : -1 });
+  }
+  for (const e of v3?.events ?? []) {
+    if (e.confirmed_or_provisional !== "confirmed") continue;
+    const p = e.payload ?? {};
+    const side = p.side === "BUY" ? 1 : p.side === "SELL" ? -1 : null;
+    if (side === null) continue;
+    const t = Date.parse(e.bar_start_utc) / 1000;
+    if (e.event_type === "signal") out.push({ id: e.event_id, t, side, detail: typeof p.text === "string" ? p.text : undefined });
+    else if (e.event_type === "alert" && p.kind === "no_trade") out.push({ id: e.event_id, t, side, noTrade: String(p.reason ?? "") });
   }
   return out.sort((a, b) => a.t - b.t);
 }

@@ -6,22 +6,31 @@ import { MELT_TEXT, PREF, TIP, buyText, latestToday, meltLevel, signalsOf } from
 
 /** Chart corner badge on the latest NVS / Balu signal of today (Live only: the price is today's quote). Stays
  *  until the next signal or ×. */
-export function SuggestBadge({ on, underlying, nvs, balu }: { on: boolean; underlying: string; nvs: EventsOut | undefined; balu: EventsOut | undefined }) {
-  const sig = useMemo(() => (on ? latestToday(signalsOf(nvs, balu), Date.now() / 1000) : null), [on, nvs, balu]);
+export function SuggestBadge({ on, underlying, nvs, balu, v3 }: { on: boolean; underlying: string; nvs: EventsOut | undefined; balu: EventsOut | undefined; v3?: EventsOut }) {
+  const sig = useMemo(() => (on ? latestToday(signalsOf(nvs, balu, v3), Date.now() / 1000) : null), [on, nvs, balu, v3]);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const show = !!sig && sig.id !== dismissed;
   const q = useQuery({
     queryKey: ["opt-suggest", underlying],
     queryFn: () => api<SuggestOut>(`/options/suggest?underlying=${encodeURIComponent(underlying)}`),
-    enabled: show, refetchInterval: 15_000,
+    enabled: show && sig?.noTrade === undefined, refetchInterval: 15_000,
   });
   if (!show || !sig) return null;
+  if (sig.noTrade !== undefined)
+    return (
+      <div className="buy-hint" data-testid="buy-hint" data-side="none">
+        <button className="ghost buy-hint-x" aria-label="Dismiss" title="Dismiss" onClick={() => setDismissed(sig.id)}>×</button>
+        <div className="buy-hint-main">NO TRADE</div>
+        <div className="buy-hint-melt" data-testid="buy-hint-reason">{sig.noTrade}</div>
+      </div>
+    );
   const text = buyText(sig.side, q.data);
   const melt = meltLevel(sig.side, q.data);
   return (
     <div className="buy-hint" data-testid="buy-hint" data-side={sig.side === 1 ? "long" : "short"} title={TIP}>
       <button className="ghost buy-hint-x" aria-label="Dismiss" title="Dismiss" onClick={() => setDismissed(sig.id)}>×</button>
       <div className="buy-hint-main">{text ?? (q.isLoading ? "Finding an option…" : `No ${sig.side === 1 ? "CE" : "PE"} to suggest yet`)}</div>
+      {sig.detail && <div className="buy-hint-melt" data-testid="buy-hint-detail">{sig.detail}</div>}
       {text && melt && <div className={`buy-hint-melt ${melt}`} data-testid="buy-hint-melt">{MELT_TEXT}</div>}
     </div>
   );
