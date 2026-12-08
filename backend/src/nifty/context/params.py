@@ -28,6 +28,11 @@ class ContextParams(BaseModel):
     not_before: str = "09:30"
     late_pct: float = 90  # share of the expected move used at which the day counts as late
     writing: Writing = "iv"
+    # C23 price-first state (display only): bands around the previous close and the VWAP, and
+    # the minutes a new state must hold before it is confirmed (pop-up)
+    trend_pc_band: float = 5.0
+    trend_vwap_band: float = 3.0
+    state_hold: int = 10
 
     @model_validator(mode="before")
     @classmethod
@@ -55,6 +60,10 @@ class ContextParams(BaseModel):
             raise ValueError("roll_oppose must be in (0, 1]")
         if not 0 < self.late_pct <= 200:
             raise ValueError("late_pct must be in (0, 200]")
+        if self.trend_pc_band < 0 or self.trend_vwap_band < 0:
+            raise ValueError("trend bands must be >= 0")
+        if not 1 <= self.state_hold <= 30:
+            raise ValueError("state_hold must be in [1, 30]")
         for name in ("confirm", "release", "roll_min", "strikes"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be >= 1")

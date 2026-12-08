@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import type { EngineOut, EventsOut, JobOut, OverlaysOut, PlotsOut, SubmitOut } from "../api/schemas";
 import { TF_SEC } from "../replay/logic";
 import type { Tf } from "../chart/geometry";
-import { type PlotLayer, plotLayers } from "../overlay/layers";
+import { type PlotLayer, barColors, plotLayers } from "../overlay/layers";
 import { overlayFor, plotVisible } from "./visibility";
 import { type El, toEl } from "../overlay/pick";
 import type { UnderlyingOut } from "../underlyings";
@@ -28,9 +28,15 @@ export function engineTf(engine: EngineOut, chartTf: string): string {
   return engine.id.startsWith("pine.") && ["1m", "3m", "5m", "10m", "15m", "30m", "1h"].includes(chartTf) ? chartTf : engine.default_timeframe;
 }
 
+/** Chart indicator runs cover the last year only (IST date, YYYY-MM-DD): full history made every
+ *  run several times slower; backtests and research still use all stored bars. */
+export function chartRunFrom(nowMs: number = Date.now()): string {
+  return new Date(nowMs + 19800_000 - 365 * 86400_000).toISOString().slice(0, 10);
+}
+
 /** Submit `engines/{id}/run` (same key => cached run), poll the job, resolve to the run id. */
 export async function runEngine(engine: EngineOut, symbol: string, params: Record<string, unknown>, timeframe: string = engine.default_timeframe): Promise<string> {
-  const sub = await api<SubmitOut>(`/engines/${engine.id}/run`, { body: { symbol, timeframe, params } });
+  const sub = await api<SubmitOut>(`/engines/${engine.id}/run`, { body: { symbol, timeframe, params, from_date: chartRunFrom() } });
   for (let i = 0; i < 240; i++) {
     const j = await api<JobOut>(`/jobs/${sub.job_id}`);
     if (j.status === "done" && j.result_ref) return j.result_ref;
@@ -109,6 +115,7 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
 
   const status: Record<string, RunStatus> = {};
   const layers: PlotLayer[] = [];
+  const candleColors = new Map<number, string>();
   const overlays: El[] = [];
   const panels: { engine: EngineOut; panel: PlotsOut["panel"]; times: number[] }[] = [];
   const plotsById: Record<string, PlotsOut> = {};
@@ -122,7 +129,10 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
       plotsById[e.id] = plots;
       const ev = outs[i * 3 + 1]?.data as EventsOut | undefined;
       if (ev) eventsById[e.id] = ev;
-      layers.push(...plotLayers(e, plots, TF_SEC[(engineTf(e, chartTf)) as Tf] ?? 300, state[e.id]!.ui).filter((l) => plotVisible(e.id, l.name, state[e.id]!.ui, state[e.id]!.params)));
+      layers.push(...plotLayers(e, plots, TF_SEC[(engineTf(e, chartTf)) as Tf] ?? 300, state[e.id]!.ui, state[e.id]!.params).filter((l) => plotVisible(e.id, l.name, state[e.id]!.ui, state[e.id]!.params)));
+      // candle colours apply only when the run is on the chart's own timeframe (times match the candles)
+      if (engineTf(e, chartTf) === chartTf && plotVisible(e.id, "flow_color", state[e.id]!.ui, state[e.id]!.params))
+        barColors(e, plots, state[e.id]!.ui).forEach((c, t) => candleColors.set(t, c));
       const ui = state[e.id]!.ui;
       // Balu: "Show Panel", NVS: "Show Table" (both default on); the card is hidden when switched off
       if (ui.show_panel !== false && ui.show_table !== false) panels.push({ engine: e, panel: plots.panel, times: plots.t });
@@ -142,5 +152,5 @@ export function useIndicators(symbol: string, chartTf: string, live: { source: s
   }, [active, state]);
 
   const enabledIds = active.map((e) => e.id);
-  return { engines: engines.data ?? [], state, update, status, layers, overlays, panels, colors, enabledIds, plotsById, eventsById };
+  return { engines: engines.data ?? [], state, update, status, layers, overlays, panels, colors, enabledIds, plotsById, eventsById, candleColors };
 }

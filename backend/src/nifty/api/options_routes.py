@@ -14,7 +14,15 @@ from nifty.db import chart
 from nifty.db import options as dbo
 from nifty.db.instruments import get_instrument, option_instruments
 from nifty.db.session import get_engine
-from nifty.options.bs import LABEL, bs, effective_today, implied_vol, years_to_expiry
+from nifty.options.bs import (
+    LABEL,
+    bs,
+    effective_today,
+    implied_vol,
+    iv_spot,
+    parity_forward,
+    years_to_expiry,
+)  # fmt: skip
 from nifty.options.chain import (
     DEFAULT_OFFSETS,
     STRIKE_TYPES,
@@ -23,6 +31,8 @@ from nifty.options.chain import (
     strike_for,
     strike_step,
 )
+from nifty.options.suggest import Leg
+from nifty.options.suggest import suggest as suggest_picks
 from nifty.timeutil import Calendar
 from nifty.underlyings import UNDERLYINGS
 
@@ -62,6 +72,15 @@ class Row(BaseModel):
     pe: Side | None = None
 
 
+class SuggestPick(BaseModel):
+    strike: float
+    premium: float
+    loss_per_hour_prem: float | None = Field(
+        None, description="computed: premium points lost per trading hour from time alone"
+    )
+    level: str = Field(description="ok | amber | red | n/a (vs the 3-point cost)")
+
+
 class ChainOut(BaseModel):
     underlying: str
     expiry: date
@@ -72,6 +91,18 @@ class ChainOut(BaseModel):
     r_set: bool
     picks: dict[str, dict[str, float | None]] = Field(description="strike type -> {CE, PE} strike")
     rows: list[Row]
+    suggest: dict[str, SuggestPick | None] = Field(
+        default_factory=dict, description="CE/PE: strike nearest half-point move per Nifty point"
+    )
+    note: str | None = None
+
+
+class SuggestOut(BaseModel):
+    underlying: str
+    expiry: date | None = None
+    spot: float | None = None
+    ce: SuggestPick | None = None
+    pe: SuggestPick | None = None
     note: str | None = None
 
 
@@ -111,8 +142,30 @@ def expiries(underlying: str = "NIFTY") -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _forward_spot(
+    ins: list[Instrument], ticks: dict[str, dict[str, Any]], spot_px: float | None, r: float | None,
+    exp: date, now: datetime, max_gap_s: float,
+) -> tuple[float | None, bool]:  # fmt: skip
+    """(underlying for IV, is_proxy): put-call parity forward from CE/PE last prices traded within
+    `max_gap_s` of each other (as the context series); spot when no such pair."""
+    if spot_px is None or r is None:
+        return spot_px, True
+    t = years_to_expiry(exp, now)
+    legs: dict[float, dict[str, dict[str, Any]]] = {}
+    for o in ins:
+        tk = ticks.get(o.instrument_id)
+        if o.strike is not None and o.option_type in ("CE", "PE") and tk and tk.get("ltp"):
+            legs.setdefault(o.strike, {})[o.option_type] = tk
+    pairs = [
+        (k, lg["CE"]["ltp"], lg["PE"]["ltp"]) for k, lg in legs.items() if len(lg) == 2
+        and abs((lg["CE"]["ts_exchange"] - lg["PE"]["ts_exchange"]).total_seconds()) <= max_gap_s
+    ]  # fmt: skip
+    return iv_spot(spot_px, parity_forward(pairs, spot_px, r, t), r, t)
+
+
 def _side(c: Instrument | None, tick: dict[str, Any] | None, cov: bool, spot_px: float | None,
-          r: float | None, exp: date, now: datetime, is_call: bool) -> Side | None:  # fmt: skip
+          r: float | None, exp: date, now: datetime, is_call: bool,
+          proxy: bool = True) -> Side | None:  # fmt: skip
     if c is None:
         return None
     s = Side(contract_id=c.instrument_id, recorded=cov)
@@ -139,7 +192,8 @@ def _side(c: Instrument | None, tick: dict[str, Any] | None, cov: bool, spot_px:
                 g.theta_day,
                 g.vega_1pct,
             )
-            s.greeks, s.greeks_note = "computed", LABEL
+            fwd = "forward: spot (proxy)" if proxy else "forward: CE/PE parity"
+            s.greeks, s.greeks_note = "computed", f"{LABEL}; {fwd}"
     return s
 
 
@@ -172,6 +226,9 @@ def chain(expiry: date, underlying: str = "NIFTY", width: int = Query(10, ge=1, 
     strikes = sorted({o.strike for o in ins if o.strike is not None})
     step = strike_step(strikes)
     spot_px = sp[0] if sp else None
+    gap = prefs.get("options.max_stale_s")
+    max_gap_s = float(gap) if isinstance(gap, (int, float)) and not isinstance(gap, bool) else 60.0
+    s_iv, proxy = _forward_spot(ins, ticks, spot_px, r, expiry, now, max_gap_s)
     a = atm(spot_px, strikes) if spot_px is not None else None
     centre = a if a is not None else (strikes[len(strikes) // 2] if strikes else 0.0)
     shown = sorted(strikes, key=lambda k: abs(k - centre))[: 2 * width + 1]
@@ -187,11 +244,12 @@ def chain(expiry: date, underlying: str = "NIFTY", width: int = Query(10, ge=1, 
             o,
             ticks.get(o.instrument_id),
             o.instrument_id in recorded,
-            spot_px,
+            s_iv,
             r,
             expiry,
             now,
             ot == "CE",
+            proxy,
         )
 
     rows = [Row(strike=k, atm=(k == a), ce=side(k, "CE"), pe=side(k, "PE")) for k in sorted(shown)]
@@ -201,11 +259,39 @@ def chain(expiry: date, underlying: str = "NIFTY", width: int = Query(10, ge=1, 
             t: {ot: strike_for(t, ot, a, step, strikes, offsets) for ot in ("CE", "PE")}
             for t in STRIKE_TYPES
         }
+    legs = [
+        Leg(r_.strike, ot, sd.last, sd.delta, sd.theta_day)
+        for r_ in rows
+        for ot, sd in (("CE", r_.ce), ("PE", r_.pe))
+        if sd is not None
+    ]
+    sug = {
+        k: None if v is None else SuggestPick(
+            strike=v.strike, premium=v.premium, loss_per_hour_prem=v.loss_per_hour_prem,
+            level=v.level,
+        )
+        for k, v in suggest_picks(legs, spot_px, now, expiry).items()
+    }  # fmt: skip
     note = None if sp else f"no spot: no {UNDERLYINGS[underlying].index_symbol} bars stored yet"
     return ChainOut(
         underlying=underlying, expiry=expiry, spot=spot_px,
         spot_age_s=None if sp is None else round((now - sp[1]).total_seconds(), 1),
-        atm=a, step=step, r_set=r is not None, picks=picks, rows=rows, note=note,
+        atm=a, step=step, r_set=r is not None, picks=picks, rows=rows, suggest=sug, note=note,
+    )  # fmt: skip
+
+
+@router.get("/suggest", response_model=SuggestOut)
+def suggest(underlying: str = "NIFTY") -> SuggestOut:
+    """The chart badge: the current weekly expiry's suggested CE/PE (see options/suggest.py)."""
+    _known(underlying)
+    exp = expiries(underlying)["kinds"]["current weekly"]
+    if exp is None:
+        return SuggestOut(underlying=underlying, note="no listed expiry")
+    ch = chain(exp, underlying, width=10)
+    note = None if ch.r_set else "set r in Settings" if ch.spot else ch.note
+    return SuggestOut(
+        underlying=underlying, expiry=exp, spot=ch.spot, ce=ch.suggest.get("CE"),
+        pe=ch.suggest.get("PE"), note=note,
     )  # fmt: skip
 
 

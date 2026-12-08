@@ -97,7 +97,11 @@ def list_engines(include_unready: bool = False) -> list[dict[str, Any]]:
 BUILTIN_ENGINE_MODULES: list[str] = [
     "nifty.engines.nvs",
     "nifty.engines.balu",
+    "nifty.engines.balu_v3",
     "nifty.engines.research",
+    "nifty.engines.ladder",
+    "nifty.engines.fut_vwap",
+    "nifty.engines.flow",
 ]
 
 

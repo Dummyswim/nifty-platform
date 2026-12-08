@@ -56,9 +56,13 @@ def make_day(
     expiry: date = EXP,
     minutes: list[datetime] = MINUTES,
     strikes: list[float] = STRIKES,
+    iv_at: Callable[[int, float], float] | None = None,
 ) -> DayInputs:
     """40-minute day from 09:15 IST, VIX 18, options priced from bs() at the given IVs per
-    minute; previous close priced at `base_iv` at the previous session's close (None = none)."""
+    minute; previous close priced at `base_iv` at the previous session's close (None = none).
+    `iv_at(i, strike)` prices both sides of a strike at one IV (skew), overriding ce_iv/pe_iv.
+    CE and PE at different IVs on one strike break put-call parity: the fitted forward then
+    splits the gap, so IVs read back near, not at, the side's own value (PULL)."""
     options = []
     for k in strikes:
         for is_call, iv_fn, oi_fn in ((True, ce_iv, ce_oi), (False, pe_iv, pe_oi)):
@@ -72,7 +76,7 @@ def make_day(
                 prev_close = g0.price
             for i, m in enumerate(minutes):
                 g = bs(spot(i), k, years_to_expiry(expiry, m + timedelta(seconds=60)), 0.065,
-                       iv_fn(i) / 100.0, is_call)  # fmt: skip
+                       (iv_at(i, k) if iv_at else iv_fn(i)) / 100.0, is_call)  # fmt: skip
                 assert g is not None
                 if alive(i, k, is_call):
                     close[m] = g.price
@@ -119,8 +123,8 @@ def test_bearish_after_confirm() -> None:
     assert s[first]["bias_since"] == int(MINUTES[first].timestamp())
     assert all(x["bias"] == "BEARISH" and x["bias_since"] == s[first]["t"] for x in s[first:])
     x = s[first]
-    assert x["pe"]["iv"] == pytest.approx(18.0, abs=0.05)
-    assert x["ce"]["iv"] == pytest.approx(falling_iv(first), abs=0.05)
+    assert x["pe"]["iv"] == pytest.approx(18.0, abs=PULL)
+    assert x["ce"]["iv"] == pytest.approx(falling_iv(first), abs=PULL)
     assert x["writing"] == "iv"
     assert x["pe"]["verdict"] == "FAIR" and x["vix_high"] is True and x["one_sided"] == -1
     assert x["ce"]["own_iv"] == 17.5 and x["ce"]["note"] is None and x["pe"]["own_iv"] is None
@@ -139,10 +143,12 @@ def test_no_bias_before_0930() -> None:
 
 
 P_930 = datetime(2026, 1, 1, 9, 30).time()
+PULL = 0.25  # see make_day: CE 18 - 0.01 i vs PE 18 break parity by up to 0.4 vol pts
 
 
 def test_rich_put_blocks_bearish() -> None:
-    _, s, _ = build_series(make_day(pe_iv=lambda i: 21.0), P)
+    # both sides at 21 (parity holds), baseline 21.5 so the calls still count as written
+    _, s, _ = build_series(make_day(ce_iv=lambda i: 21.0, pe_iv=lambda i: 21.0, base_iv=21.5), P)
     assert all(x["pe"]["verdict"] == "RICH" for x in s)
     assert all(x["candidate"] == "NONE" and x["bias"] == "NONE" for x in s)
     assert s[idx(9, 40)]["no_bias_reason"] == "PE rich"
@@ -172,7 +178,7 @@ def test_series_atm_switch_no_bias_flip() -> None:
     _, s, _ = build_series(make_day(spot=spot, ce_oi=ce), P)
     since = s[idx(9, 32)]["bias_since"]
     assert all(x["bias"] == "BEARISH" and x["bias_since"] == since for x in s[idx(9, 32) :])
-    assert s[k]["pe"]["iv"] == pytest.approx(18.0, abs=0.05)
+    assert s[k]["pe"]["iv"] == pytest.approx(18.0, abs=PULL)
     assert s[k - 1]["oi_ce"] == 7 * 2400  # 25850..26150
     assert s[k]["oi_ce"] == 6 * 2500 - 250  # 25900..26200: 25850 left, 26200 entered
     t = years_to_expiry(EXP, MINUTES[k] + timedelta(seconds=60))
@@ -185,7 +191,7 @@ def test_stale_oi_keeps_iv_and_straddle() -> None:
     _, s, _ = build_series(make_day(oi_alive=lambda i, k, c: i < 20), P)
     x = s[25]
     assert x["w_day"] is None and x["na_reason"] == "no option data"
-    assert x["pe"]["iv"] == pytest.approx(18.0, abs=0.05) and x["straddle_prem"] is not None
+    assert x["pe"]["iv"] == pytest.approx(18.0, abs=PULL) and x["straddle_prem"] is not None
 
 
 def test_stale_strike_dropped() -> None:
@@ -426,7 +432,7 @@ def test_walls_none_without_oi() -> None:
 
 
 def test_side_notes() -> None:
-    _, s, _ = build_series(make_day(ce_iv=lambda i: 20.0), P)
+    _, s, _ = build_series(make_day(ce_iv=lambda i: 20.0, pe_iv=lambda i: 20.0), P)
     assert s[20]["ce"]["note"] == "IV rich vs own 5-day"  # 20 > 17.5 + 1.8
     assert s[20]["rv"] == 12.0 and s[20]["pe"]["note"] is None
 
@@ -469,11 +475,19 @@ def test_down_day_put_writing_counts_with_iv_rule() -> None:
     assert s[idx(9, 32)]["bias"] == "BULLISH"
 
 
+SPLIT = 25950.0
+
+
+def skew_iv(i: int, k: float) -> float:
+    return 18.6 + 0.01 * i if k <= SPLIT else 18.0 - 0.01 * i
+
+
 def test_oi_rule_scores_raw_deltas() -> None:
-    # puts bought: OI up with put IV above the 18.5 baseline and rising, so the iv rule ignores
-    # them and the oi rule counts
-    inp = make_day(spot=falling_spot, ce_oi=call_writing, pe_oi=put_writing,
-                   pe_iv=lambda i: 18.6 + 0.01 * i)  # fmt: skip
+    # puts bought below 26000: OI up with IV above the 18.5 baseline and rising there, so the iv
+    # rule ignores them and the oi rule counts; calls written above with IV easing
+    inp = make_day(spot=falling_spot, ce_oi=lambda i, k: call_writing(i, k) if k > SPLIT else 1000.0,
+                   pe_oi=lambda i, k: put_writing(i, k) if k <= SPLIT else 1000.0,
+                   iv_at=skew_iv)  # fmt: skip
     _, s_oi, _ = build_series(inp, P_OI)
     _, s_iv, _ = build_series(inp, P)
     assert all(x["writing"] == "oi" for x in s_oi)
@@ -482,7 +496,6 @@ def test_oi_rule_scores_raw_deltas() -> None:
         assert ce is not None and pe is not None
         assert x["w_day"] == pytest.approx((pe - ce) / (abs(pe) + abs(ce)))
     assert all(x["w_day"] == -1.0 for x in s_iv[1:])
-    assert all(x["w_day"] == 0.0 for x in s_oi[1:])  # equal call and put OI build-up
     # the rest of the state is shared by both rules
     keep = ("vix_rank", "ce", "pe", "straddle_prem", "oi_ce", "oi_pe", "na_reason")
     shared = [[dict(x)[k] for k in keep] for x in s_oi]
@@ -514,3 +527,42 @@ def test_build_series_is_fast_for_a_full_day() -> None:
     _, s, _ = build_series(inp, P)
     assert clock.perf_counter() - t < 3.0
     assert len(s) == 375
+
+
+# ---- C22: IV against the put-call parity forward --------------------------------------------------
+def test_iv_priced_with_parity_forward_not_spot() -> None:
+    # options priced on an underlying 60 pts above the recorded spot (forward premium the spot
+    # misses): off spot CE and PE IV would split; with the parity forward both read 18
+    inp = make_day(ce_iv=flat_iv, pe_iv=flat_iv)
+    shifted = dataclasses.replace(
+        inp, spot={m: v - 60.0 for m, v in inp.spot.items()}, prev_spot_close=PREV_SPOT - 60.0
+    )
+    _, s, _ = build_series(shifted, P)
+    x = s[20]
+    assert x["ce"]["iv"] == pytest.approx(18.0, abs=0.01)
+    assert x["pe"]["iv"] == pytest.approx(18.0, abs=0.01)
+    assert x["flags"] == [] and x["w_day"] == -1.0  # calls written below the 18.5 baseline IV
+
+
+def test_no_fresh_pair_falls_back_to_spot_with_flag() -> None:
+    # puts stop printing at i = 10; carried 120 s, then no strike has both legs fresh
+    inp = make_day(alive=lambda i, k, c: c or i < 10)
+    _, s, _ = build_series(inp, P)
+    assert "IV from spot (no CE/PE pair)" not in s[5]["flags"]
+    assert "IV from spot (no CE/PE pair)" in s[20]["flags"]
+    assert s[20]["ce"]["iv"] == pytest.approx(falling_iv(20), abs=0.01)  # priced off spot
+
+
+def test_filter_and_raw_oi_disagree_flag() -> None:
+    # heavy put OI below 26000 with IV rising (bought, not written), calls written above with IV
+    # easing: OI+IV says all call writing (-1), raw OI says puts (> +0.5)
+    inp = make_day(ce_oi=lambda i, k: call_writing(i, k) if k > SPLIT else 1000.0,
+                   pe_oi=lambda i, k: 1000.0 + 500 * i if k <= SPLIT else 1000.0,
+                   iv_at=skew_iv)  # fmt: skip
+    for p in (P, P_OI):
+        _, s, _ = build_series(inp, p)
+        assert "filter and raw OI disagree" in s[20]["flags"], p.writing
+    _, s_iv, _ = build_series(inp, P)
+    _, s_oi, _ = build_series(inp, P_OI)
+    w_oi = s_oi[20]["w_day"]
+    assert s_iv[20]["w_day"] == -1.0 and w_oi is not None and w_oi >= 0.5

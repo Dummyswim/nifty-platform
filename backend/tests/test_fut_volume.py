@@ -11,7 +11,7 @@ import nifty.engines.nvs  # noqa: F401
 from nifty.collector.service import FUT_HOLD_S, Pipeline
 from nifty.contracts import Bar, Instrument
 from nifty.db.bars import read_bars, upsert_bars
-from nifty.db.fut_volume import fut_volume_1m
+from nifty.db.fut_volume import fut_contracts, fut_volume_1m, live_contract
 from nifty.db.instruments import upsert_instrument
 from nifty.engines.runner import run_batch
 from tests.conftest import TABLES
@@ -23,7 +23,7 @@ IDX = Instrument(
     instrument_type="INDEX",
 )  # fmt: skip
 NOV, DEC, NXT = "kite:NFO:NIFTY26NOVFUT", "kite:NFO:NIFTY26DECFUT", "kite:NFO:NIFTYNXT5026NOVFUT"
-D1, D2 = date(2026, 11, 2), date(2026, 11, 3)
+D1, D2, D3 = date(2026, 11, 2), date(2026, 11, 3), date(2026, 11, 4)
 
 
 def fut_ins(iid: str) -> Instrument:
@@ -46,18 +46,25 @@ def mins(d: date, n: int, iid: str, vol: float = 0.0, absent: bool = False) -> l
     return out
 
 
-def test_loader_picks_the_busiest_contract_per_day_and_skips_other_futures(
-    db_conn: Connection,
-) -> None:
+def test_loader_roll_rules_and_skips_other_futures(db_conn: Connection) -> None:
     for iid in (NOV, DEC, NXT):
         upsert_instrument(db_conn, fut_ins(iid))
-    upsert_bars(db_conn, mins(D1, 10, NOV, 500) + mins(D1, 10, DEC, 50))  # D1: NOV is front
-    upsert_bars(db_conn, mins(D2, 10, NOV, 20) + mins(D2, 10, DEC, 900))  # D2: rolled to DEC
+    upsert_bars(db_conn, mins(D1, 10, NOV, 500) + mins(D1, 10, DEC, 50))  # D1: NOV is busier
+    upsert_bars(db_conn, mins(D2, 10, NOV, 20) + mins(D2, 10, DEC, 900))  # D2: DEC busier
+    upsert_bars(db_conn, mins(D3, 10, NOV, 10) + mins(D3, 10, DEC, 800))
     upsert_bars(db_conn, mins(D2, 10, NXT, 99999))  # NIFTYNXT50: never the weight
-    got = fut_volume_1m(db_conn, CAL.session_bounds(D1)[0], None, CAL)
-    assert len(got) == 20
-    d1, d2 = CAL.session_bounds(D1)[0], CAL.session_bounds(D2)[0]
-    assert got[d1] == 500 and got[d2] == 900
+    d1, d2, d3 = (CAL.session_bounds(d)[0] for d in (D1, D2, D3))
+    near = fut_volume_1m(db_conn, d1, None, CAL)  # NVS: nearest month, whatever the volume
+    assert len(near) == 30 and (near[d1], near[d2], near[d3]) == (500, 20, 10)
+    vol = fut_volume_1m(db_conn, d1, None, CAL, "volume")
+    # D2 still NOV (DEC was quieter on D1); D3 rolls to DEC (it was busier on D2)
+    assert (vol[d1], vol[d2], vol[d3]) == (500, 20, 800)
+    assert fut_contracts(db_conn, d3, None, CAL, "volume") == {D3: DEC}  # looks back before start
+    assert fut_contracts(db_conn, d3, None, CAL) == {D3: NOV}
+    ins = [fut_ins(NOV), fut_ins(DEC)]
+    assert live_contract(db_conn, ins, D3, CAL, "volume").instrument_id == DEC  # type: ignore[union-attr]
+    assert live_contract(db_conn, ins, D2, CAL, "volume").instrument_id == NOV  # type: ignore[union-attr]
+    assert live_contract(db_conn, ins, D3, CAL, "nearest").instrument_id == NOV  # type: ignore[union-attr]
 
 
 @pytest.fixture

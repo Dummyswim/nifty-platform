@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { type PlotLayer, withForming } from "./layers";
 
 const layer = (name: string, t: number[], v: (number | null)[]): PlotLayer => ({
-  key: `pine.nvs_scalper:${name}`, name, kind: "line", color: "#f59e0b", pane: "overlay", t, v, barSec: 300,
+  key: `pine.nvs_scalper:${name}`, name, kind: "line", color: "#f59e0b", pane: "overlay", t, v, barSec: 300, sessionBreak: false,
 });
 
 test("the forming bar's value extends the line past the last finished bar", () => {

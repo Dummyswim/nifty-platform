@@ -27,6 +27,9 @@ class PacketTick:
     ask: float | None = None
     bid_qty: float | None = None
     ask_qty: float | None = None
+    last_qty: float | None = None  # quantity of the last trade (quote/full)
+    total_buy_qty: float | None = None  # pending buy quantity across the book (quote/full)
+    total_sell_qty: float | None = None
     is_index: bool = False
     size: int = 0
 
@@ -78,12 +81,16 @@ def parse_packet(p: bytes, div: float = PRICE_DIV) -> PacketTick:
             token, ltp, exchange_ts=_ts(i32(28)) if n == 32 else None, is_index=True, size=n
         )
     volume = float(i32(16))
+    lq, tbq, tsq = float(i32(8)), float(i32(20)), float(i32(24))
     if n == 44:
-        return PacketTick(token, ltp, volume=volume, size=n)
+        return PacketTick(
+            token, ltp, volume=volume, size=n, last_qty=lq, total_buy_qty=tbq, total_sell_qty=tsq
+        )
     depth = _depth(p, div)
     return PacketTick(
         token, ltp, exchange_ts=_ts(i32(60)), last_ts=_ts(i32(44)), volume=volume,
         oi=float(i32(48)), bid=depth[0], ask=depth[2], bid_qty=depth[1], ask_qty=depth[3], size=n,
+        last_qty=lq, total_buy_qty=tbq, total_sell_qty=tsq,
     )  # fmt: skip
 
 

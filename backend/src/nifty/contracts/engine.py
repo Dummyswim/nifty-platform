@@ -15,7 +15,8 @@ EVENT_NAMESPACE = uuid.UUID("6b0f1c52-3f3e-5a4e-9d57-7a1e0c2b8a10")
 
 class PlotSpec(BaseModel, frozen=True):
     name: str
-    kind: Literal["line", "step", "hist", "area"] = "line"
+    # "color": a per-bar colour code applied to the candles (C21), not drawn as a series
+    kind: Literal["line", "step", "hist", "area", "color"] = "line"
     role: str = "neutral"
     pane: Literal["overlay", "own"] = "own"
 

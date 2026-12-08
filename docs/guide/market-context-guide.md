@@ -129,6 +129,13 @@ The `NO BIAS (...)` wording in the table below is the old form of these suffixes
 
 Why "RICH" is a warning for buyers: an overpriced option already bakes in a big move. When the
 excitement cools, its price drops even if the market doesn't move against you ("IV crush").
+
+**How IV is worked out (since C22).** Each minute the box first finds the price the options
+themselves imply for NIFTY: for the 3 strikes nearest spot, strike + (call − put), adjusted for
+interest. IVs are then calculated against that price, not against the NIFTY 50 spot value. Before
+this, call and put IV at the same strike could differ by 3–7 points, which made the OI+IV score
+stick at ±1.00 for whole days (3 Dec 2026: +1.00 all day while the market fell). Now the two
+agree to within about 0.1 point, and the CE/PE CHEAP/FAIR/RICH verdicts read the same level.
 Overpriced options are usually overpriced **because** many people are buying them.
 
 ### Move line — `Gap +192 · Intraday +161 / ±255 · 63 % · room 94`
@@ -165,6 +172,8 @@ Walls are the biggest single strike per side. They change slowly and are not the
 |---|---|
 | `writing since first tick` | Yesterday's closing values weren't available for some strikes, so today's selling is measured from today's first minute instead |
 | `expiry day: next weekly` | On expiry day the box reads the next week's options (expiring ones behave erratically) |
+| `IV from spot (no CE/PE pair)` | No strike had a fresh call and put price at the same moment, so IVs this minute are worked out from spot instead of the option-implied price (less exact) |
+| `filter and raw OI disagree` | OI+IV and Raw OI point opposite ways, both at 0.5 or more. Either options are being **bought** on one side (raw OI counts them as selling; the IV filter does not), or the data is off. Treat both lines with caution |
 
 ---
 
@@ -193,3 +202,55 @@ sellers.
 5. Where are the walls? Don't buy calls right under the CE wall, or puts right above the PE wall,
    expecting a big run through it.
 6. Use the chart (zones, levels) for entry and stop. The box gives direction, not entry.
+
+---
+
+## 8. State, conflicts and what to watch (top line of the box)
+
+The first line of the box now reads **price first**, then the sellers.
+
+```
+▼ BEARISH · since 10:52
+Price ▼ DOWN: below VWAP 25,690 · below range 25,723 · below prev close 25,670
+Sellers: OI+IV – +0.07 · Raw OI – +0.07 · from 09:15 −0.05 · futures short buildup
+Watch: CONFLICT if Raw OI score rises to +0.25 or higher (now +0.07) · …
+```
+
+**Price checks.** Each one says above (+1), below (−1) or at (0):
+
+| Check | Above / below means |
+|---|---|
+| prev close | more than 5 pts away from yesterday's official close |
+| range | outside the 09:15–09:29 high/low (counts from 09:30) |
+| VWAP | more than 3 pts away from the futures-volume VWAP line (n/a without futures volume) |
+
+Ups minus downs ≥ 2 → price **UP**, ≤ −2 → **DOWN**, otherwise **MIXED**.
+
+**States**
+
+| State | When | What it tells you |
+|---|---|---|
+| `▲ BULLISH` / `▼ BEARISH` | price UP/DOWN and no seller score leans the other way | chart and sellers don't disagree |
+| `⚠ CONFLICT · stand aside` | price one way, a seller score (≥ its lean level) the other | they disagree: don't buy either side |
+| `– NO CLEAR DIRECTION · stand aside` | price MIXED, or before 09:30 | nothing to follow |
+
+A seller score never makes a state on its own: price decides the direction.
+
+**Holding and alerts.** A new state is shown only after it has lasted **10 minutes** (pref
+`context` → `state_hold`, 1–30). Until then the line shows `→ BEARISH (new, 3 min)`. Pop-ups fire only on a confirmed
+change (5-min cool-down). The bell also logs a change that lasted 3 minutes, marked "(forming)".
+Per-rule pop-ups (the old ones) are off by default: switch on "per-rule pop-ups" in the sidebar.
+
+**Watch lines** say what would change the state. They use the same rules as above, written out in words. They are
+conditions, not forecasts.
+
+**How good is it? Plainly: it describes, it does not predict.**
+- On 100 past sessions, the price label (UP/DOWN) matched the next 30–60 minutes 53–58 % of the
+  time. That is barely better than a coin.
+- With the 10-minute hold: median 3 confirmed changes a day (5 with a 5-minute hold). Accuracy after a
+  pop-up was ~51–54 % at any hold length.
+- 1–4 Dec 2026: 4 / 4 / 6 / 3 pop-ups a day. On 3 Dec (falling from the open) the box shows
+  CONFLICT at 10:00, then BEARISH for most of the day; before this change it said "lean UP".
+
+Use it to stay out of the way of the obvious move and to notice disagreement. Don't use it as an entry
+signal.

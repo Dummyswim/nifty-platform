@@ -135,6 +135,18 @@ def test_kill_and_restart_midday_equals_uninterrupted(db: Engine, src: list[Bar]
     assert len(bars) == len(src)  # no duplicate bars
 
 
+def test_restart_replay_writes_panel_and_bar_count_once_per_run(db: Engine, src: list[Bar]) -> None:
+    feed(pipe(db), src[:400])  # killed: no finish()
+    pipe(db)  # restart: the replay alone must leave panel and n_bars as per-bar writes did
+    with db.connect() as c:
+        rows = c.execute(text(
+            "select r.panel, r.n_bars, (select count(*) from plot_points p where p.run_id = r.run_id) "
+            "from engine_runs r"
+        )).all()  # fmt: skip
+    assert rows and all(n == pts for _, n, pts in rows)
+    assert all(panel is not None for panel, _, pts in rows if pts)
+
+
 def test_stale_watchdog_and_status_table(db: Engine, src: list[Bar]) -> None:
     clk = Clock()
     p = pipe(db, clk)

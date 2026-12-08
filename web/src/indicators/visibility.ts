@@ -18,6 +18,19 @@ export function plotVisible(engineId: string, plot: string, ui: Bag, params: Bag
     if (plot === "moving_line" || plot === "moving_line_raw") return !off(ui.show_cvd);
     if (plot === "or_high" || plot === "or_low") return !off(params.show_key_levels) && !off(params.kl_or);
   }
+  if (engineId === "pine.ladder_zones") {
+    if (plot === "daily_pivot") return !off(ui.show_daily_pivot);
+    if (plot === "weekly_pivot") return !off(ui.show_weekly_pivot);
+    if (plot === "weekly_open") return !off(ui.show_weekly_open);
+  }
+  if (engineId === "pine.fut_vwap") {
+    if (plot === "vwap" || plot === "twap") return !off(ui.show_vwap);
+    if (plot === "mvwap") return !off(ui.show_mvwap);
+  }
+  if (engineId === "pine.flow_candles") {
+    if (plot === "flow_color") return !off(ui.show_colors);
+    if (plot === "delta") return ui.show_delta === true;
+  }
   return true;
 }
 
@@ -28,12 +41,22 @@ export function overlayFor(engineId: string, el: El, ui: Bag, params: Bag): El |
     if (el.id.endsWith(":exit")) return off(ui.show_exit_labels) ? null : el;
     if (el.id.endsWith(":signal") || el.id.endsWith(":entry")) return off(ui.show_labels) ? null : el;
   }
+  if (engineId === "research.balu_v3" && /^z\d+$/.test(el.id)) {
+    if (off(ui.show_zones)) return null;
+    return off(ui.show_zone_lbl) ? { ...el, text: null } : el;
+  }
   if (engineId === "pine.balu_zone") {
     if (/^z\d+$/.test(el.id)) {
       if (off(ui.show_zones)) return null;
       return off(ui.show_zone_lbl) ? { ...el, text: null } : el;
     }
     if (el.id.startsWith("kl:")) return off(params.show_key_levels) ? null : el;
+  }
+  if (engineId === "pine.flow_candles" && el.id.endsWith(":bubble")) {
+    if (off(ui.show_bubbles)) return null;
+    const key = el.style.role === "buy" ? "color_bubble_buy" : "color_bubble_sell";
+    const c = ui[key];
+    return typeof c === "string" ? { ...el, style: { ...el.style, color: c } } : el;
   }
   return el;
 }

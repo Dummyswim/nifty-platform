@@ -17,13 +17,14 @@ from nifty.collector.ws import KiteStream
 from nifty.config import Settings, get_settings
 from nifty.contracts import Instrument
 from nifty.db.bars import read_bars, upsert_bars
+from nifty.db.fut_volume import live_contract
 from nifty.db.instruments import option_instruments
 from nifty.db.kite import kite_instruments, load_token
 from nifty.db.session import get_engine
 from nifty.db.session_closes import upsert_closes
 from nifty.marketdata.base import ProviderError
 from nifty.marketdata.kite.client import KiteClient
-from nifty.marketdata.kite.master import front_month_future, index_of
+from nifty.marketdata.kite.master import front_month_future, index_of, next_month_future
 from nifty.marketdata.kite.provider import KiteProvider
 from nifty.marketdata.validation import validate_bars
 from nifty.options.bs import effective_today
@@ -93,6 +94,8 @@ class FeedPlan:
     future: Instrument | None
     engines: dict[str, dict[str, Any]]
     planner: WindowPlanner | None
+    # NIFTY only: next month's future, recorded for the volume roll (C21b); NVS never uses it
+    next_future: Instrument | None = None
 
 
 def plan_feeds(
@@ -114,6 +117,7 @@ def plan_feeds(
                 front_month_future(ins, now.date(), u),
                 enabled_engines(prefs, u),
                 make_planner(prefs, own, now),
+                next_month_future(ins, now.date(), u) if u.name == "NIFTY" else None,
             )
         )
     return plans
@@ -224,12 +228,23 @@ async def run(settings: Settings | None = None) -> int:
             tokens[p.future.provider_token] = p.future.instrument_id
             if p.u.name == "NIFTY":
                 pipe.use_fut_volume(p.future)  # every index's VWAP weight, SENSEX's too
+                nxt = p.next_future
+                if nxt is not None and nxt.provider_token is not None:
+                    pipe.add_feed(nxt)  # bars + ticks only (FULL mode, like every token)
+                    tokens[nxt.provider_token] = nxt.instrument_id
+                with db.connect() as c:
+                    today = cal.session_date(utcnow())
+                    cands = [p.future, *([nxt] if nxt else [])]
+                    pick = live_contract(c, cands, today, cal, "volume")
+                if pick is not None:
+                    pipe.use_fut_volume(pick, "volume")  # pine.fut_vwap / pine.flow_candles
     if vix is not None and vix.provider_token is not None:
         pipe.add_feed(vix)  # India VIX: 1m bars only, no engines (one feed for all underlyings)
         tokens[vix.provider_token] = vix.instrument_id
     # futures, indices, then VIX: the (re)connect backfill and EOD reconcile set. Futures first so
     # an index's engines rebuild with that minute range's futures volume already stored
-    history_feeds = [p.future for p in plans if p.future is not None] + [p.index for p in plans]
+    history_feeds = [f for p in plans for f in (p.future, p.next_future) if f is not None]
+    history_feeds += [p.index for p in plans]
     if vix is not None:
         history_feeds.append(vix)
     planners = {p.index.instrument_id: p.planner for p in plans if p.planner is not None}

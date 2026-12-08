@@ -67,6 +67,7 @@ def test_ltp_and_quote_tradable() -> None:
     quote += struct.pack(">i", 5000) + struct.pack(">2i", 10, 20) + struct.pack(">4i", 1, 2, 3, 4)
     t = parse_packet(quote)
     assert (t.volume, t.exchange_ts, t.size) == (5000.0, None, 44)
+    assert (t.last_qty, t.total_buy_qty, t.total_sell_qty) == (75.0, 10.0, 20.0)
 
 
 def test_full_tradable_fields_and_depth() -> None:
@@ -77,6 +78,7 @@ def test_full_tradable_fields_and_depth() -> None:
     )
     assert (t.bid, t.bid_qty, t.ask, t.ask_qty) == (25249.50, 50.0, 25250.50, 60.0)
     assert not t.is_index and t.size == 184
+    assert (t.last_qty, t.total_buy_qty, t.total_sell_qty) == (75.0, 1000.0, 900.0)
 
 
 def test_frame_with_two_packets_and_heartbeat() -> None:

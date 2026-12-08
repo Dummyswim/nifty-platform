@@ -100,6 +100,25 @@ def test_chain_shows_atm_neighbours_recorded_quotes_and_honest_greeks_states(see
     assert "computed" in ce2["greeks_note"] and ce2["theta_day"] < 0 and ce2["gamma"] > 0
 
 
+def test_suggest_picks_a_recorded_strike_per_side_once_r_is_set(seeded: Any) -> None:
+    c, _, info = seeded
+    s0 = c.get("/api/v1/options/suggest").json()
+    assert s0["ce"] is None and s0["pe"] is None and s0["note"] == "set r in Settings"
+    assert c.put("/api/v1/prefs/options.r", json={"value": 0.065}, headers=H).status_code == 200
+    e0 = info["expiries"][0].isoformat()
+    ch = c.get("/api/v1/options/chain", params={"expiry": e0, "width": 3}).json()
+    s = c.get("/api/v1/options/suggest").json()
+    assert s["expiry"] == e0 and s["note"] is None
+    for ot in ("CE", "PE"):
+        pick = s[ot.lower()]
+        want = ch["suggest"][ot]
+        assert (pick["strike"], pick["premium"]) == (want["strike"], want["premium"])
+        assert pick["level"] in ("ok", "amber", "red") and pick["loss_per_hour_prem"] > 0
+        row = next(r for r in ch["rows"] if r["strike"] == pick["strike"])
+        assert row[ot.lower()]["last"] == pick["premium"]
+    assert c.get("/api/v1/options/suggest", params={"underlying": "NOPE"}).status_code == 404
+
+
 def test_contract_bars_have_volume_oi_and_coverage_flags(seeded: Any) -> None:
     c, _, info = seeded
     e0 = f"{info['expiries'][0]:%y%m%d}"
@@ -128,7 +147,7 @@ def test_contract_bars_have_volume_oi_and_coverage_flags(seeded: Any) -> None:
 
 
 def test_option_routes_need_login(client: TestClient) -> None:
-    for p in ("/expiries", "/chain?expiry=2030-01-01", "/contract-bars?contract_id=x"):
+    for p in ("/expiries", "/chain?expiry=2030-01-01", "/contract-bars?contract_id=x", "/suggest"):
         assert client.get("/api/v1/options" + p).status_code == 401
 
 

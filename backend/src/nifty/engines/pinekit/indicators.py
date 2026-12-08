@@ -310,3 +310,95 @@ def round_to_mintick(x: float, mintick: float) -> float:
     if x != x:
         return NaN
     return math.floor(x / mintick + 0.5 + 1e-9) * mintick
+
+
+class SessionVwap:
+    """Session VWAP of typical prices (C20). `add(tp, w)`: a weight None or <= 0 leaves the point
+    out of the weighted sum but in the TWAP fallback (mean of tp), used while no point of the
+    session has a weight. Call `reset()` at each new session."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.pv = self.v = self.tp = 0.0
+        self.n = self.miss = 0
+
+    def add(self, tp: float, w: float | None) -> None:
+        self.n += 1
+        self.tp += tp
+        if w is not None and w > 0:
+            self.pv += tp * w
+            self.v += w
+        else:
+            self.miss += 1
+
+    @property
+    def weighted(self) -> bool:
+        return self.v > 0
+
+    @property
+    def value(self) -> float:
+        if self.n == 0:
+            return NaN
+        return self.pv / self.v if self.weighted else self.tp / self.n
+
+    def state(self) -> dict[str, Any]:
+        return {"s": [self.pv, self.v, self.tp], "n": [self.n, self.miss]}
+
+    def load(self, st: dict[str, Any]) -> None:
+        self.pv, self.v, self.tp = st["s"]
+        self.n, self.miss = st["n"]
+
+
+class ZScore:
+    """Rolling z-score over the last `length` values including x (population stdev); NaN until
+    `min_n` values or when the stdev is 0. Only values pushed count: skip bars without data."""
+
+    def __init__(self, length: int, min_n: int) -> None:
+        if length < 2 or not 2 <= min_n <= length:
+            raise ValueError("need length >= min_n >= 2")
+        self.min_n = min_n
+        self._w: deque[float] = deque(maxlen=length)
+
+    def update(self, x: float) -> float:
+        self._w.append(x)
+        if len(self._w) < self.min_n:
+            return NaN
+        mean = math.fsum(self._w) / len(self._w)
+        sd = math.sqrt(math.fsum((v - mean) ** 2 for v in self._w) / len(self._w))
+        return (x - mean) / sd if sd > 0 else NaN
+
+    def state(self) -> dict[str, Any]:
+        return {"w": list(self._w)}
+
+    def load(self, st: dict[str, Any]) -> None:
+        self._w.clear()
+        self._w.extend(st["w"])
+
+
+class TodZScore:
+    """z-score of x against the values of the same time-of-day slot over the previous `sessions`
+    sessions (x itself excluded); NaN until `min_n` earlier values."""
+
+    def __init__(self, sessions: int, min_n: int) -> None:
+        if not 2 <= min_n <= sessions:
+            raise ValueError("need sessions >= min_n >= 2")
+        self.sessions, self.min_n = sessions, min_n
+        self._slots: dict[str, deque[float]] = {}
+
+    def update(self, slot: str, x: float) -> float:
+        w = self._slots.setdefault(slot, deque(maxlen=self.sessions))
+        z = NaN
+        if len(w) >= self.min_n:
+            mean = math.fsum(w) / len(w)
+            sd = math.sqrt(math.fsum((v - mean) ** 2 for v in w) / len(w))
+            z = (x - mean) / sd if sd > 0 else NaN
+        w.append(x)
+        return z
+
+    def state(self) -> dict[str, Any]:
+        return {k: list(v) for k, v in self._slots.items()}
+
+    def load(self, st: dict[str, Any]) -> None:
+        self._slots = {k: deque(v, maxlen=self.sessions) for k, v in st.items()}

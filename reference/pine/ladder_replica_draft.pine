@@ -1,0 +1,195 @@
+//@version=6
+// GTI replica (draft) - open reconstruction of what the GTI screenshots show.
+// Every rule here is INFERRED; see GTI_reverse_engineering.md. Untested: compile and tune in TradingView.
+indicator("GTI Replica (draft)", shorttitle="GTIrep", overlay=true, max_boxes_count=60, max_lines_count=200, max_labels_count=300)
+
+//──────────────── Inputs
+grpV = "Volume source"
+volSym    = input.symbol("NSE:NIFTY1!", "Volume from (index has no volume)", group=grpV)
+relLen    = input.int(10, "Relative volume length", minval=2, group=grpV)
+
+grpC = "Candles"
+climaxX   = input.float(2.0, "Climax rel-vol (blue/black)", step=0.1, group=grpC)
+absorbX   = input.float(1.5, "Absorption rel-vol (yellow)", step=0.1, group=grpC)
+absorbBody= input.float(0.30, "Absorption max body/range", step=0.05, group=grpC)
+paintBars = input.bool(true, "Recolour candles", group=grpC)
+
+grpP = "POC"
+binSize   = input.float(5.0, "Profile bin (points)", minval=0.5, group=grpP)
+showDPOC  = input.bool(true, "Prev-day POC (teal)", group=grpP)
+showWPOC  = input.bool(true, "Prev-week POC (orange)", group=grpP)
+
+grpZ = "Zone ladder (formula from open-source Ghost Zones GTI script)"
+showZones = input.bool(true, "Show zones", group=grpZ)
+zoneTf    = input.timeframe("D", "Zone timeframe (D or 240)", group=grpZ)
+anchorSrc = input.string("HTF open", "Anchor", options=["HTF open", "Prev close"], group=grpZ)
+atrLen    = input.int(20, "ATR length on zone TF (Ghost Zones: D=20, W=5)", minval=1, group=grpZ)
+atrSlope  = input.float(0.69, "ATR slope (Ghost Zones: D=0.69, W=0.68)", step=0.01, group=grpZ)
+// sigma = slope x ATR(zone TF). Strong zone centre = open +/- sigma, width sigma/4.
+// Weak zone centre = open +/- sigma/(2*sqrt2), width sigma/(4*phi). Matches the measured 0.618/1/2/2.618 ladder.
+
+grpB = "Volume bubbles"
+showBubbles = input.bool(true, "Show bubbles", group=grpB)
+bubbleMin   = input.float(2.0, "Min rel-vol for a bubble", step=0.1, group=grpB)
+
+grpS = "Signals"
+lvtMax    = input.float(0.7, "LVT max rel-vol", step=0.05, group=grpS)
+swingLen  = input.int(10, "Swing lookback (TRP/ST)", minval=2, group=grpS)
+wickPct   = input.float(0.45, "Exhaustion wick % of range", step=0.05, group=grpS)
+seWindow  = input.int(3, "Bars after climax for SE/BE", minval=1, group=grpS)
+
+grpM = "Cross-index money flow"
+mfOn      = input.bool(true, "Show money-flow lines", group=grpM)
+mfSym1    = input.symbol("NSE:BANKNIFTY1!", "Index 2 futures", group=grpM)
+mfName1   = input.string("BANKNIFTY", "Index 2 label", group=grpM)
+mfSym2    = input.symbol("BSE:SENSEX1!", "Index 3 futures", group=grpM)
+mfName2   = input.string("SENSEX", "Index 3 label", group=grpM)
+mfX       = input.float(2.5, "Money-flow rel-vol trigger", step=0.1, group=grpM)
+mfExtend  = input.int(30, "Line length (bars)", minval=5, group=grpM)
+
+//──────────────── Volume from futures
+fv = request.security(volSym, timeframe.period, volume, lookahead=barmerge.lookahead_off)
+v = nz(fv)
+relVol = v / math.max(ta.sma(v, relLen), 1e-9)
+rng  = high - low
+body = math.abs(close - open)
+bull = close > open
+bear = close < open
+
+//──────────────── 1) Candles
+isBlue   = relVol >= climaxX and bull
+isBlack  = relVol >= climaxX and bear
+isYellow = not isBlue and not isBlack and relVol >= absorbX and rng > 0 and body <= absorbBody * rng
+cCol = isBlue ? color.blue : isBlack ? color.black : isYellow ? color.yellow : bull ? color.new(color.teal, 60) : color.new(color.red, 60)
+plotcandle(paintBars ? open : na, high, low, close, "GTI candle", color=cCol, wickcolor=cCol, bordercolor=cCol)
+
+//──────────────── 2) POC (prev day / prev week) from chart bars binned by hlc3
+var array<float> dPx = array.new<float>()
+var array<float> dVo = array.new<float>()
+var array<float> wPx = array.new<float>()
+var array<float> wVo = array.new<float>()
+
+pocOf(array<float> px, array<float> vo) =>
+    float best = na
+    if px.size() > 0
+        lo = px.min()
+        hi = px.max()
+        n = int(math.floor((hi - lo) / binSize)) + 1
+        bins = array.new<float>(n, 0.0)
+        for i = 0 to px.size() - 1
+            k = int(math.floor((px.get(i) - lo) / binSize))
+            bins.set(k, bins.get(k) + vo.get(i))
+        best := lo + (bins.indexof(bins.max()) + 0.5) * binSize
+    best
+
+newDay  = timeframe.change("D")
+newWeek = timeframe.change("W")
+var float prevDPOC = na
+var float prevWPOC = na
+var float prevClose = na
+var float dayClose = na
+if newDay
+    prevDPOC := pocOf(dPx, dVo)
+    prevClose := dayClose
+    dPx.clear()
+    dVo.clear()
+if newWeek
+    prevWPOC := pocOf(wPx, wVo)
+    wPx.clear()
+    wVo.clear()
+dPx.push(hlc3)
+dVo.push(v)
+wPx.push(hlc3)
+wVo.push(v)
+dayClose := close
+
+// Ghost Zones docs: "Daily POC" = previous day's (H+L+C)/3; "Weekly POC" (gold) = weekly pivot. Matches 1 Oct teal line 22674.6 vs 30 Sep pivot 22675.0.
+dPiv = request.security(syminfo.tickerid, "D", hlc3[1], lookahead=barmerge.lookahead_on)
+wPiv = request.security(syminfo.tickerid, "W", hlc3[1], lookahead=barmerge.lookahead_on)
+plot(showDPOC ? dPiv : na, "Daily POC (pivot)", color=color.teal, linewidth=2, style=plot.style_linebr)
+plot(showWPOC ? wPiv : na, "Weekly POC (pivot, gold)", color=color.orange, linewidth=3, style=plot.style_linebr)
+plot(na, "Volume-profile POC (old guess, unused)", color=color.gray)
+
+//──────────────── 3) Zone ladder: anchor = open of the new D/4H bar, edges at fixed multiples of a unit u
+newZone = timeframe.change(zoneTf)
+var float zAnchor = na
+var float u = na
+zAtr = request.security(syminfo.tickerid, zoneTf, ta.atr(atrLen)[1], lookahead=barmerge.lookahead_on)
+var box bST = na
+var box bS = na
+var box bD = na
+var box bDT = na
+mkBox(float top, float bot, color c, string txt) =>
+    box.new(bar_index, top, bar_index + 1, bot, border_color=color.new(c, 100), bgcolor=color.new(c, 55), text=txt, text_size=size.small, text_halign=text.align_right, text_color=color.gray)
+
+if newZone and showZones
+    zAnchor := anchorSrc == "Prev close" ? close[1] : open
+    u := atrSlope * zAtr      // u is sigma here
+    if not na(zAnchor) and not na(u)
+        tfTag = zoneTf == "D" ? "D  " : zoneTf == "W" ? "W  " : "4H  "
+        wC = u / (2 * math.sqrt(2))
+        wW = u / (4 * 1.618) / 2
+        sW = u / 4 / 2
+        bST := mkBox(zAnchor + u + sW, zAnchor + u - sW, color.rgb(240, 180, 150), tfTag + "Supply Target Zone")
+        bS  := mkBox(zAnchor + wC + wW, zAnchor + wC - wW, color.rgb(250, 128, 114), tfTag + "Supply Zone")
+        bD  := mkBox(zAnchor - wC + wW, zAnchor - wC - wW, color.rgb(120, 230, 180), tfTag + "Demand Zone")
+        bDT := mkBox(zAnchor - u + sW, zAnchor - u - sW, color.rgb(110, 230, 240), tfTag + "Demand Target Zone")
+// stretch today's boxes to the current bar
+if showZones and not na(bS)
+    for b in array.from(bST, bS, bD, bDT)
+        b.set_right(bar_index + 5)
+
+//──────────────── 4) Signals (VSA-style)
+recentBullClimax = ta.barssince(isBlue) <= seWindow
+recentBearClimax = ta.barssince(isBlack) <= seWindow
+lowerWick = math.min(open, close) - low
+upperWick = high - math.max(open, close)
+swHi = ta.highest(high, swingLen)[1]
+swLo = ta.lowest(low, swingLen)[1]
+
+sigLVT  = relVol < lvtMax and low < low[1] and rng > 0 and close >= low + 0.5 * rng and rng <= ta.sma(rng, 20)
+sigSE   = recentBearClimax and not isBlack and relVol >= 1.2 and rng > 0 and lowerWick >= wickPct * rng
+sigBE   = recentBullClimax and not isBlue and relVol >= 1.2 and rng > 0 and upperWick >= wickPct * rng
+sigTRP  = high > swHi and close < swHi and relVol >= 1.0
+sigST   = low < swLo and close > swLo and relVol >= 1.0
+
+plotshape(sigLVT, "GHST_LVT", shape.circle, location.belowbar, color.lime, size=size.tiny, text="GHST_LVT", textcolor=color.green)
+plotshape(sigSE,  "GHST_SE",  shape.triangleup, location.belowbar, color.green, size=size.tiny, text="GHST_SE", textcolor=color.green)
+plotshape(sigST,  "GHST_ST",  shape.triangleup, location.belowbar, color.green, size=size.tiny, text="GHST_ST", textcolor=color.green)
+plotshape(sigBE,  "GHST_BE",  shape.triangledown, location.abovebar, color.red, size=size.tiny, text="GHST_BE", textcolor=color.red)
+plotshape(sigTRP, "GHST_TRP1", shape.triangledown, location.abovebar, color.maroon, size=size.tiny, text="GHST_TRP1", textcolor=color.maroon)
+
+// Opening-bar emoji: globe = gap up, basketball = gap down (guess; calibrate)
+gapPts = open - prevClose
+if newDay and not na(prevClose) and math.abs(gapPts) > close * 0.002
+    label.new(bar_index, gapPts > 0 ? low : high, gapPts > 0 ? "🌍" : "🏀", style=label.style_none, size=size.large)
+
+// Volume bubbles: circle sized by relative volume, green = up bar, red = down bar
+if showBubbles and relVol >= bubbleMin
+    bSize = relVol >= 5 ? size.huge : relVol >= 3.5 ? size.large : relVol >= 2.5 ? size.normal : size.small
+    label.new(bar_index, close, "", style=label.style_circle, size=bSize, color=color.new(bull ? color.green : color.red, 45))
+
+alertcondition(sigLVT, "GHST_LVT", "GHST_LVT")
+alertcondition(sigSE, "GHST_SE", "GHST_SE")
+alertcondition(sigBE, "GHST_BE", "GHST_BE")
+alertcondition(sigTRP, "GHST_TRP1", "GHST_TRP1")
+alertcondition(sigST, "GHST_ST", "GHST_ST")
+
+//──────────────── 5) Cross-index money-flow lines
+[v1, o1, c1] = request.security(mfSym1, timeframe.period, [volume, open, close], lookahead=barmerge.lookahead_off)
+[v2, o2, c2] = request.security(mfSym2, timeframe.period, [volume, open, close], lookahead=barmerge.lookahead_off)
+rv1 = nz(v1) / math.max(ta.sma(nz(v1), relLen), 1e-9)
+rv2 = nz(v2) / math.max(ta.sma(nz(v2), relLen), 1e-9)
+
+drawFlow(string name, float rv, float o, float c) =>
+    if rv >= mfX
+        up = c > o
+        col = up ? color.blue : color.red
+        score = math.min(50, math.round(rv * 10))   // guessed meaning of the [n] number
+        line.new(bar_index, close, bar_index + mfExtend, close, color=col, width=2)
+        label.new(bar_index + mfExtend, close, "[" + name + "] - [" + str.tostring(score) + "]", style=label.style_none, textcolor=col, size=size.small)
+
+if mfOn
+    drawFlow("NIFTY", relVol, open, close)
+    drawFlow(mfName1, rv1, o1, c1)
+    drawFlow(mfName2, rv2, o2, c2)

@@ -595,6 +595,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/options/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggest
+         * @description The chart badge: the current weekly expiry's suggested CE/PE (see options/suggest.py).
+         */
+        get: operations["suggest_api_v1_options_suggest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/options/contract-bars": {
         parameters: {
             query?: never;
@@ -621,6 +641,27 @@ export interface paths {
         };
         /** Context */
         get: operations["context_api_v1_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/context/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Context State
+         * @description Per minute: price checks, raw and confirmed state (BULLISH / BEARISH / CONFLICT /
+         *     NO_CLEAR_DIRECTION), the rules' leans, 09:15-baseline scores, futures buildup, "watch for".
+         */
+        get: operations["context_state_api_v1_context_state_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -886,8 +927,24 @@ export interface components {
             };
             /** Rows */
             rows: components["schemas"]["Row"][];
+            /**
+             * Suggest
+             * @description CE/PE: strike nearest half-point move per Nifty point
+             */
+            suggest?: {
+                [key: string]: components["schemas"]["SuggestPick"] | null;
+            };
             /** Note */
             note?: string | null;
+        };
+        /** ChecksOut */
+        ChecksOut: {
+            /** Prev Close */
+            prev_close?: number | null;
+            /** Range */
+            range?: number | null;
+            /** Vwap */
+            vwap?: number | null;
         };
         /** CollectorStatusOut */
         CollectorStatusOut: {
@@ -1359,7 +1416,7 @@ export interface components {
              * @default line
              * @enum {string}
              */
-            kind: "line" | "step" | "hist" | "area";
+            kind: "line" | "step" | "hist" | "area" | "color";
             /**
              * Role
              * @default neutral
@@ -1640,6 +1697,25 @@ export interface components {
             /** Writing */
             writing: string;
         };
+        /** StateSeriesOut */
+        StateSeriesOut: {
+            /** Underlying */
+            underlying: string;
+            /** Date */
+            date?: string | null;
+            /** Rules */
+            rules: string[];
+            /** State Hold */
+            state_hold: number;
+            /** W Min */
+            w_min: {
+                [key: string]: number;
+            };
+            /** Series */
+            series: components["schemas"]["TrendStateOut"][];
+            /** Notes */
+            notes: string[];
+        };
         /** SubmitOut */
         SubmitOut: {
             /** Job Id */
@@ -1650,6 +1726,36 @@ export interface components {
             status?: string | null;
             /** Result Ref */
             result_ref?: string | null;
+        };
+        /** SuggestOut */
+        SuggestOut: {
+            /** Underlying */
+            underlying: string;
+            /** Expiry */
+            expiry?: string | null;
+            /** Spot */
+            spot?: number | null;
+            ce?: components["schemas"]["SuggestPick"] | null;
+            pe?: components["schemas"]["SuggestPick"] | null;
+            /** Note */
+            note?: string | null;
+        };
+        /** SuggestPick */
+        SuggestPick: {
+            /** Strike */
+            strike: number;
+            /** Premium */
+            premium: number;
+            /**
+             * Loss Per Hour Prem
+             * @description computed: premium points lost per trading hour from time alone
+             */
+            loss_per_hour_prem?: number | null;
+            /**
+             * Level
+             * @description ok | amber | red | n/a (vs the 3-point cost)
+             */
+            level: string;
         };
         /** TradeRecord */
         TradeRecord: {
@@ -1736,6 +1842,54 @@ export interface components {
              * @default false
              */
             synthetic: boolean;
+        };
+        /** TrendStateOut */
+        TrendStateOut: {
+            /** T */
+            t: number;
+            /** Spot */
+            spot: number;
+            /** Prev Close */
+            prev_close?: number | null;
+            /** Range High */
+            range_high?: number | null;
+            /** Range Low */
+            range_low?: number | null;
+            /** Vwap */
+            vwap?: number | null;
+            checks: components["schemas"]["ChecksOut"];
+            /** Price Trend */
+            price_trend: string;
+            /** Raw State */
+            raw_state: string;
+            /** Raw Since */
+            raw_since: number;
+            /** State */
+            state: string;
+            /** State Since */
+            state_since: number;
+            /** Scores */
+            scores: {
+                [key: string]: number | null;
+            };
+            /** Leans */
+            leans: {
+                [key: string]: number;
+            };
+            /** Conflict Rules */
+            conflict_rules: string[];
+            /** W Open */
+            w_open: {
+                [key: string]: number | null;
+            };
+            /** Fut Px Chg Pts */
+            fut_px_chg_pts?: number | null;
+            /** Fut Oi Chg */
+            fut_oi_chg?: number | null;
+            /** Fut Build */
+            fut_build?: string | null;
+            /** Watch */
+            watch: string[];
         };
         /** UnderlyingOut */
         UnderlyingOut: {
@@ -2889,6 +3043,37 @@ export interface operations {
             };
         };
     };
+    suggest_api_v1_options_suggest_get: {
+        parameters: {
+            query?: {
+                underlying?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     contract_bars_api_v1_options_contract_bars_get: {
         parameters: {
             query: {
@@ -2943,6 +3128,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    context_state_api_v1_context_state_get: {
+        parameters: {
+            query?: {
+                underlying?: string;
+                date?: string | null;
+                /** @description writing rules that can make a CONFLICT */
+                rules?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateSeriesOut"];
                 };
             };
             /** @description Validation Error */

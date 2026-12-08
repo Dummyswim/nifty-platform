@@ -103,6 +103,20 @@ def front_month_future(ins: list[Instrument], today: date, u: Underlying) -> Ins
     return min(futs, key=lambda i: i.expiry or date.max, default=None)
 
 
+def next_month_future(ins: list[Instrument], today: date, u: Underlying) -> Instrument | None:
+    """The future expiring after the front month (recorded for the volume roll, C21b)."""
+    front = front_month_future(ins, today, u)
+    if front is None or front.expiry is None:
+        return None
+    later = [
+        i
+        for i in ins
+        if i.instrument_type == "FUT" and i.underlying == u.name and i.expiry
+        and i.expiry > front.expiry
+    ]  # fmt: skip
+    return min(later, key=lambda i: i.expiry or date.max, default=None)
+
+
 def option_universe(
     ins: list[Instrument], expiry: date | None = None, option_type: str | None = None,
     strike: float | None = None, underlying: str | None = None,

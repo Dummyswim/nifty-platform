@@ -5,12 +5,28 @@ import { overlayFor, plotVisible } from "./visibility";
 const el = (id: string): El => ({ id, ver: 0, deleted: false, avail: 0, kind: "zone", t0: 0, t1: null, p0: 1, p1: 0, style: {}, text: "Supply", meta: {} });
 
 describe("indicator display switches", () => {
+  it("flow candles and futures VWAP switches", () => {
+    expect(plotVisible("pine.flow_candles", "flow_color", {}, {})).toBe(true);
+    expect(plotVisible("pine.flow_candles", "flow_color", { show_colors: false }, {})).toBe(false);
+    expect(plotVisible("pine.flow_candles", "delta", {}, {})).toBe(false); // off unless asked
+    expect(plotVisible("pine.flow_candles", "delta", { show_delta: true }, {})).toBe(true);
+    expect(plotVisible("pine.fut_vwap", "twap", { show_vwap: false }, {})).toBe(false);
+    expect(plotVisible("pine.fut_vwap", "mvwap", { show_mvwap: false }, {})).toBe(false);
+    const b = { ...el("flow:2026-12-01T04:00:00+00:00:bubble"), kind: "marker" as const };
+    expect(overlayFor("pine.flow_candles", b, { show_bubbles: false }, {})).toBeNull();
+    expect(overlayFor("pine.flow_candles", b, {}, {})).toBe(b);
+    const sell = { ...b, style: { role: "sell" } };
+    expect(overlayFor("pine.flow_candles", sell, { color_bubble_sell: "#ff00ff" }, {})?.style.color).toBe("#ff00ff");
+  });
+
   it("hides Balu gold and moving lines, keeps others", () => {
     expect(plotVisible("pine.balu_zone", "golden", { show_gold: false }, {})).toBe(false);
     expect(plotVisible("pine.balu_zone", "moving_line", { show_cvd: false }, {})).toBe(false);
     expect(plotVisible("pine.balu_zone", "moving_line", {}, {})).toBe(true);
     expect(plotVisible("pine.balu_zone", "or_high", {}, { show_key_levels: false })).toBe(false);
     expect(plotVisible("pine.balu_zone", "or_high", {}, { kl_or: false })).toBe(false);
+    expect(plotVisible("pine.ladder_zones", "weekly_pivot", { show_weekly_pivot: false }, {})).toBe(false);
+    expect(plotVisible("pine.ladder_zones", "daily_pivot", { show_weekly_pivot: false }, {})).toBe(true);
   });
   it("hides NVS bands and levels", () => {
     expect(plotVisible("pine.nvs_scalper", "buy_near", { show_bands: false }, {})).toBe(false);
@@ -28,5 +44,14 @@ describe("indicator display switches", () => {
     expect(overlayFor("pine.nvs_scalper", el("nvs:t:signal"), { show_labels: false }, {})).toBeNull();
     expect(overlayFor("pine.nvs_scalper", el("nvs:t:stop"), { show_levels: false }, {})).toBeNull();
     expect(overlayFor("pine.nvs_scalper", el("nvs:t:stop"), {}, {})).not.toBeNull();
+  });
+});
+
+describe("fut_vwap switches are independent", () => {
+  it("VWAP (with its TWAP fallback) and MVWAP hide separately", () => {
+    const vis = (ui: Record<string, unknown>) => ["vwap", "twap", "mvwap"].map((p) => plotVisible("pine.fut_vwap", p, ui, {}));
+    expect(vis({})).toEqual([true, true, true]);
+    expect(vis({ show_vwap: false })).toEqual([false, false, true]);
+    expect(vis({ show_mvwap: false })).toEqual([true, true, false]);
   });
 });

@@ -52,11 +52,13 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
       draw: (target) => {
         target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
           for (const e of this.els) {
-            const col = roleColor(e.style.role, this.colors);
+            const col = typeof e.style.color === "string" ? e.style.color : roleColor(e.style.role, this.colors);
             ctx.save();
             ctx.strokeStyle = ctx.fillStyle = col;
             ctx.lineWidth = Number(e.style.width ?? 1.5);
             if (e.style.dashed) ctx.setLineDash([5, 4]);
+            if (e.style.dotted) ctx.setLineDash([2, 3]);
+            if (typeof e.style.alpha === "number") ctx.globalAlpha = e.style.alpha;
             this.drawOne(ctx, e, col, mediaSize.width, mediaSize.height);
             ctx.restore();
           }
@@ -86,6 +88,10 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
         ctx.moveTo(x0 ?? 0, y0);
         ctx.lineTo(x1 ?? w, y0);
         ctx.stroke();
+        if (e.text) {
+          ctx.font = "10px system-ui, sans-serif";
+          ctx.fillText(e.text, (x0 ?? 0) + 3, y0 - 3);
+        }
         return;
       case "band":
       case "zone": {
@@ -108,6 +114,16 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
         return;
       case "marker": {
         if (x0 === null || y0 === null) return;
+        const tier = Number(e.style.bubble ?? 0);
+        if (tier > 0) {
+          // volume bubble (flow candles): radius grows with the z band, translucent fill
+          ctx.globalAlpha = 0.35;
+          ctx.beginPath();
+          ctx.arc(x0, y0, 4 + 4 * tier, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          return;
+        }
         const up = ["bull", "buy", "demand"].includes(String(e.style.role));
         const down = ["bear", "sell", "supply"].includes(String(e.style.role));
         ctx.beginPath();

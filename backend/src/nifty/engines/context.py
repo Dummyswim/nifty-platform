@@ -41,6 +41,7 @@ class EngineContext:
         timeframe: str,
         calendar: Calendar,
         proxy_volume_1m: dict[datetime, float] | None = None,
+        fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
     ) -> None:
         self.instrument = instrument
         self.timeframe = timeframe
@@ -48,6 +49,8 @@ class EngineContext:
         self.provisional = False  # set by the runner while calling on_provisional
         # kept by reference: the live collector adds futures minutes to the same dict
         self._proxy = {} if proxy_volume_1m is None else proxy_volume_1m
+        # NIFTY futures buy/sell volume per minute (C21), also shared by reference live
+        self._flow = {} if fut_flow_1m is None else fut_flow_1m
         self._bars: list[Bar] = []
         self._starts: list[datetime] = []
         self._sess_dates: list[date] = []
@@ -126,6 +129,18 @@ class EngineContext:
                 return None
             total += v
         return total if hi > lo else None
+
+    def flow(self, bar: Bar) -> tuple[float, float] | None:
+        """(buy, sell) futures volume over the bar's 1m minutes; None if any minute is missing."""
+        lo = bisect_left(self._starts, bar.bar_start_utc)
+        hi = bisect_left(self._starts, bar.bar_end_utc)
+        buy = sell = 0.0
+        for s in self._starts[lo:hi]:
+            f = self._flow.get(s)
+            if f is None:
+                return None
+            buy, sell = buy + f[0], sell + f[1]
+        return (buy, sell) if hi > lo else None
 
     # ---- helpers ----------------------------------------------------------------------------
     @staticmethod

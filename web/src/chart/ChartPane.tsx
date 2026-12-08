@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api/client";
 import type { DrawingData, DrawingKind, DrawingOut, InstrumentOut } from "../api/schemas";
-import { ContextBox, ContextToggle } from "../context/ContextBox";
-import { contextDate } from "../context/pick";
+import { ContextBox, ContextToggle, RulePopupsToggle } from "../context/ContextBox";
+import { boxView, contextDate } from "../context/pick";
+import { optionLine, pickTrend, useMarketState } from "../context/state";
 import { useMarketContext } from "../context/useMarketContext";
 import { EnginePanel } from "../indicators/EnginePanel";
 import { IndicatorPanel } from "../indicators/IndicatorPanel";
@@ -14,6 +15,8 @@ import { useZoneAlerts } from "../indicators/useZoneAlerts";
 import type { OHLC } from "../indicators/openingRange";
 import { OR_TFS, useOpeningRange } from "../indicators/useOpeningRange";
 import { OpeningRangeToggle } from "../indicators/OpeningRangeToggle";
+import { SuggestBadge, SuggestToggle } from "../options/SuggestBadge";
+import { PREF as BUY_HINT_PREF } from "../options/suggest";
 import { canWriteIndicators, underlyingOf, useUnderlyings, useUnderlyingsState } from "../underlyings";
 import { banner } from "../live/messages";
 import { useLiveStream } from "../live/useLiveStream";
@@ -23,7 +26,7 @@ import { useUi } from "../store";
 import { ChartView, type Tool } from "./ChartView";
 import type { Quote } from "./quote";
 import type { PaneState } from "./layout";
-import { paneNote } from "./optionPane";
+import { optionSide, paneNote } from "./optionPane";
 
 export interface ChartPaneProps {
   index: number;
@@ -54,12 +57,18 @@ export function ChartPane(p: ChartPaneProps) {
   const iid = inst?.instrument_id;
   const prefs = useQuery({ queryKey: ["prefs"], queryFn: () => api<Record<string, unknown>>("/prefs") });
   const niftyIndex = p.pane.kind === "index" && inst?.tradingsymbol === "NIFTY 50";
-  const showIv = niftyIndex && prefs.data?.["context.show_iv"] !== false;
-  const showOi = niftyIndex && prefs.data?.["context.show_oi"] !== false;
+  const ctxIv = prefs.data?.["context.show_iv"] !== false;
+  const ctxOi = prefs.data?.["context.show_oi"] !== false;
+  const showIv = niftyIndex && ctxIv;
+  const showOi = niftyIndex && ctxOi;
+  // a NIFTY option pane gets one line: NIFTY's state and this option's IV
+  const optSide = p.pane.kind === "option" ? optionSide(inst?.instrument_type, symbol) : null;
+  const optLine = !!optSide && (p.pane.underlying ?? inst?.underlying) === "NIFTY" && (ctxIv || ctxOi);
   const [lastBarT, setLastBarT] = useState<number | null>(null);
   const istDate = contextDate(p.live, cursor, lastBarT);
-  const mctxIv = useMarketContext("NIFTY", p.live, istDate, "iv", showIv);
-  const mctxOi = useMarketContext("NIFTY", p.live, istDate, "oi", showOi);
+  const mctxIv = useMarketContext("NIFTY", p.live, istDate, "iv", showIv || (optLine && ctxIv));
+  const mctxOi = useMarketContext("NIFTY", p.live, istDate, "oi", showOi || (optLine && !ctxIv));
+  const mstate = useMarketState(p.live, istDate, [...(ctxIv ? ["iv" as const] : []), ...(ctxOi ? ["oi" as const] : [])], showIv || showOi || optLine);
   const [ver, setVer] = useState(0); // bumped by the stream when engine outputs changed
   // option contracts: the collector runs no engines for them, so Live re-runs the History path per finalized bar
   const [finalized, setFinalized] = useState(0);
@@ -98,6 +107,8 @@ export function ChartPane(p: ChartPaneProps) {
   // opening-range lines (index panes, 1m-15m) and 15m breakout pop-ups on the active pane
   const orOn = p.pane.kind === "index" && OR_TFS.includes(tf) && prefs.data?.["chart.show_or"] !== false;
   const orEls = useOpeningRange({ on: orOn, alerts: p.active && (p.live || playing), bars, tf, symbol, live: p.live, cursor });
+  // "what to buy" badge on the latest NVS / Balu signal (index panes, Live: it quotes today's option price)
+  const hintOn = p.live && p.pane.kind === "index" && prefs.data?.[BUY_HINT_PREF] !== false;
   const overlays = useMemo(() => [...ind.overlays, ...orEls, ...(myFocus?.extra ?? [])], [ind.overlays, orEls, myFocus]);
   const livePlots = useMemo(() => withForming(ind.layers, p.live ? sub.forming : null), [ind.layers, sub.forming, p.live]);
   const note = nBars < 0 ? null : paneNote(p.pane.kind, nBars);
@@ -131,6 +142,7 @@ export function ChartPane(p: ChartPaneProps) {
         onDelete={(id) => remove.mutate(id)}
         onToolDone={p.onToolDone}
         plots={livePlots}
+        candleColors={ind.candleColors}
         overlays={overlays}
         overlayColors={ind.colors}
         cursor={cursor}
@@ -148,12 +160,21 @@ export function ChartPane(p: ChartPaneProps) {
           key={p.index}
           paneIndex={p.index}
           cursor={cursor}
+          trend={mstate}
           rules={[
             ...(showIv ? [{ writing: "iv" as const, ...mctxIv }] : []),
             ...(showOi ? [{ writing: "oi" as const, ...mctxOi }] : []),
           ]}
         />
       )}
+      {optLine && optSide && (() => {
+        const ts = mstate.data && !mstate.error ? pickTrend(mstate.data.series, cursor) : null;
+        const c = ctxIv ? mctxIv : mctxOi;
+        const cs = boxView(c.data, cursor, c.error).state;
+        const line = optionLine(ts, optSide, optSide === "CE" ? cs?.ce : cs?.pe);
+        return line && <div className="context-box ctx-state" data-testid="option-context" data-state={ts?.state}>{line}</div>;
+      })()}
+      <SuggestBadge on={hintOn} underlying={underlyingOf(p.pane, underlyings, inst)?.name ?? "NIFTY"} nvs={ind.eventsById["pine.nvs_scalper"]} balu={ind.eventsById["pine.balu_zone"]} v3={ind.eventsById["research.balu_v3"]} />
       {note && <div className="pane-note" data-testid="pane-note">{p.pane.label ?? symbol}: {note}. Option charts show only what the live collector recorded.</div>}
       {p.active && p.live && p.bannerSlot && createPortal(
         <div className={`banner ${bn.level}`} role="status" data-testid="live-banner" data-state={sub.state ?? ""}>
@@ -164,8 +185,8 @@ export function ChartPane(p: ChartPaneProps) {
       )}
       {p.active && p.sidebarSlot && createPortal(
         <div className="side">
-          {niftyIndex && <><ContextToggle writing="iv" /><ContextToggle writing="oi" /></>}
-          {p.pane.kind === "index" && <OpeningRangeToggle />}
+          {niftyIndex && <><ContextToggle writing="iv" /><ContextToggle writing="oi" /><RulePopupsToggle /></>}
+          {p.pane.kind === "index" && <><OpeningRangeToggle /><SuggestToggle /></>}
           <IndicatorPanel engines={ind.engines} state={ind.state} status={ind.status} update={ind.update} writable={writable} failed={uState.failed} />
         </div>,
         p.sidebarSlot,

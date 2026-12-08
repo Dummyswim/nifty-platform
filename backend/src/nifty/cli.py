@@ -146,7 +146,8 @@ def run_engine(
     """Run an engine over stored 1m bars; returns <=15 summary lines. Takes a connection so tests
     can run it on nifty_test. Only this developer path may run `ready=False` engines."""
     from nifty.db.bars import create_snapshot, read_bars
-    from nifty.db.fut_volume import fut_volume_for
+    from nifty.db.fut_flow import fut_flow_for
+    from nifty.db.fut_volume import fut_volume_for, roll_of
     from nifty.engines.base import EngineNotFound, EngineNotReady, get_engine
     from nifty.engines.runner import run_batch
 
@@ -181,9 +182,13 @@ def run_engine(
         source_id = snap.snapshot_id
     else:
         source_id = "adhoc"
+    roll = roll_of(spec.cls.Params.model_validate(res_params))
     r = run_batch(
         engine_id, res_params, bars, tf, instrument=ins, calendar=cal, source_id=source_id,
-        allow_unready=allow_unready, proxy_volume_1m=fut_volume_for(conn, ins, bars, cal),
+        allow_unready=allow_unready, proxy_volume_1m=fut_volume_for(conn, ins, bars, cal, roll),
+        fut_flow_1m=fut_flow_for(conn, ins, bars, cal, roll)
+        if getattr(spec.cls, "uses_fut_flow", False)
+        else None,
     )  # fmt: skip
     cols = sorted({k for _, p in r.plots for k in p})
     lines = [
@@ -486,10 +491,88 @@ def _strategy_test(a: argparse.Namespace) -> int:
 
     with get_engine().connect() as c:
         nvs = json.loads(a.nvs_params) if a.nvs_params else None
-        runs = [
-            strategy_test.run(c, a.symbol, tf, a.cost_pts, nvs_params=nvs)
-            for tf in a.timeframes.split(",")
-        ]
+        if a.balu_v3:
+            from nifty.analytics.balu_v3_test import render
+
+            md = render(strategy_test.run_balu_v3(c, a.symbol, a.cost_pts))
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
+        if a.classic:
+            from nifty.analytics.strategy_test import render_rescore_markdown
+
+            sweep = tuple(sorted({float(x) for x in a.min_stop_sweep.split(",")} | {a.min_stop}))
+            cr = strategy_test.run_classic(
+                c, a.symbol, a.cost_pts, tfs=tuple(a.timeframes.split(",")), min_stops=sweep
+            )
+            md = render_rescore_markdown(cr).replace(
+                "# Strategy re-score (C18)", "# Classic Nifty setups (C19)", 1
+            )
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
+        if a.rescore:
+            from nifty.analytics.strategy_test import render_rescore_markdown
+
+            sweep = tuple(sorted({float(x) for x in a.min_stop_sweep.split(",")} | {a.min_stop}))
+            rr = strategy_test.run_rescore(
+                c, a.symbol, a.cost_pts, tfs=tuple(a.timeframes.split(",")), min_stops=sweep,
+                ladder_min_stop=a.min_stop,
+            )  # fmt: skip
+            md = render_rescore_markdown(rr)
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
+        if a.zone_filter:
+            from nifty.analytics.strategy_test import render_filter_markdown
+
+            fr = [
+                strategy_test.run_zone_filter(c, a.symbol, tf, a.cost_pts)
+                for tf in a.timeframes.split(",")
+            ]
+            md = render_filter_markdown(fr)
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
+        if a.stop == "candle":
+            from nifty.analytics.strategy_test import Buffer, render_scalp_markdown
+
+            def buf(x: str) -> Buffer:
+                return Buffer(0.0, float(x[:-3])) if x.endswith("atr") else Buffer(float(x))
+
+            sr = strategy_test.run_ladder_scalp(
+                c, a.symbol, a.cost_pts, tfs=tuple(a.tf.split(",")),
+                triggers=tuple(a.trigger.split(",")), targets=tuple(a.target.split(",")),
+                zones=tuple(a.zones.split(",")), bufs=tuple(buf(x) for x in a.buf.split(",")),
+            )  # fmt: skip
+            c16 = render_markdown([strategy_test.run_ladder(c, a.symbol, a.cost_pts)])
+            md = c16 + "\n\n" + render_scalp_markdown(sr)
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
+        runs = (
+            [strategy_test.run_ladder(c, a.symbol, a.cost_pts)]
+            if a.ladder
+            else [
+                strategy_test.run(c, a.symbol, tf, a.cost_pts, nvs_params=nvs, min_stop=a.min_stop)
+                for tf in a.timeframes.split(",")
+            ]
+        )
     md = render_markdown(runs)
     if a.out:
         Path(a.out).write_text(md + "\n")
@@ -573,6 +656,31 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cost-pts", type=float, default=3.0, help="round-trip cost per trade, points")
     p.add_argument("--out", help="write the Markdown report here (default: print it)")
     p.add_argument("--nvs-params", help="NVS settings as JSON, e.g. '{\"use_rsi\": false}'")
+    p.add_argument("--ladder", action="store_true", help="test the ladder zone rules (3m) instead")
+    p.add_argument(
+        "--zone-filter", action="store_true", help="NVS / Balu trades filtered by ladder zones"
+    )
+    # C18: minimum stop (computed stops tighter are skipped, the fixed stop is widened) + re-score
+    p.add_argument("--min-stop", type=float, default=15.0, help="minimum stop, points (C18)")
+    p.add_argument("--min-stop-sweep", default="10,15,20", help="min-stops for --rescore")
+    p.add_argument(
+        "--rescore", action="store_true", help="NVS / Balu (+ ladder) under pass rules v1 and v2"
+    )
+    p.add_argument(
+        "--balu-v3", action="store_true", help="Balu v3 (phase 1) vs Balu v2.2, 5m, +1.5R"
+    )
+    p.add_argument(
+        "--classic",
+        action="store_true",
+        help="ORB15+VWAP, previous-day break / reject, VWAP pullback (C19)",
+    )
+    # C16b (with --ladder): scalper candle stop on the ladder's first touches; comma lists = grid
+    p.add_argument("--stop", choices=["zone", "candle"], default="zone", help="ladder stop rule")
+    p.add_argument("--buf", default="2,1,0.5atr", help="candle-stop buffer(s): pts or <k>atr")
+    p.add_argument("--target", default="r1,r2", help="r1 = 1.7R, r2 = min(+80 pts, next edge)")
+    p.add_argument("--trigger", default="touch,reject", help="touch | reject")
+    p.add_argument("--tf", default="1m,3m", help="chart timeframe(s) for --stop candle")
+    p.add_argument("--zones", default="inner,all", help="inner | all")
     args = ap.parse_args(argv)
     if args.cmd == "hash-password":
         pw = getpass.getpass("Password: ")
