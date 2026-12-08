@@ -108,3 +108,15 @@ def test_malformed_never_crashes_and_is_reported() -> None:
 def test_currency_divisor_is_a_parameter() -> None:
     t = parse_packet(struct.pack(">2i", 1, 835_000_000), div=10_000_000.0)
     assert t.ltp == pytest.approx(83.5)
+
+
+def test_full_packet_keeps_all_five_depth_levels() -> None:
+    t = parse_packet(full_packet())
+    assert t.depth is not None
+    assert t.depth.bids == ((25249.50, 50.0, 3), (25249.00, 40.0, 3), None, None, None)
+    assert t.depth.asks == ((25250.50, 60.0, 3), (25251.00, 30.0, 3), None, None, None)
+
+
+def test_quote_and_index_packets_have_no_depth() -> None:
+    assert parse_packet(struct.pack(">2i", 11000001, 2525075)).depth is None
+    assert parse_packet(index_packet()).depth is None

@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy import Connection, text
 
-from nifty.collector.packets import PacketTick
+from nifty.collector.packets import Level, PacketTick
 from nifty.engines.live import LiveDelta, LiveRun
 
 
@@ -116,6 +116,28 @@ def insert_ticks(conn: Connection, rows: list[tuple[str, PacketTick, datetime]])
             for iid, t, recv in rows
         ],
     )  # fmt: skip
+    deep = [(iid, t, recv) for iid, t, recv in rows if t.depth is not None]
+    if deep:
+        conn.execute(
+            text(
+                "INSERT INTO tick_depth (instrument_id, ts_exchange, ts_received, bid_px, bid_qty, "
+                "bid_orders, ask_px, ask_qty, ask_orders) "
+                "VALUES (:i, :te, :tr, :bp, :bq, :bo, :ap, :aq, :ao)"
+            ),
+            [
+                {"i": iid, "te": t.exchange_ts or t.last_ts or recv, "tr": recv,
+                 **_side("b", t.depth.bids), **_side("a", t.depth.asks)}  # type: ignore[union-attr]
+                for iid, t, recv in deep
+            ],
+        )  # fmt: skip
+
+
+def _side(k: str, levels: tuple[Level, ...]) -> dict[str, list[Any]]:
+    return {
+        f"{k}p": [lv[0] if lv else None for lv in levels],
+        f"{k}q": [lv[1] if lv else None for lv in levels],
+        f"{k}o": [lv[2] if lv else None for lv in levels],
+    }
 
 
 def write_status(conn: Connection, data: dict[str, Any]) -> None:

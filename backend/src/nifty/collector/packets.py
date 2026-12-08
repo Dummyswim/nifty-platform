@@ -15,6 +15,17 @@ PRICE_DIV = 100.0
 CURRENCY_DIV = 10_000_000.0  # currency segments only; not used for NSE/NFO
 
 
+Level = tuple[float, float, int] | None  # price, qty, orders; None = empty level
+
+
+@dataclass(frozen=True)
+class Depth:
+    """Full-mode market depth: 5 bid and 5 ask levels, best first."""
+
+    bids: tuple[Level, ...]
+    asks: tuple[Level, ...]
+
+
 @dataclass(frozen=True)
 class PacketTick:
     token: int
@@ -32,6 +43,7 @@ class PacketTick:
     total_sell_qty: float | None = None
     is_index: bool = False
     size: int = 0
+    depth: Depth | None = None  # full packets of tradables only
 
 
 @dataclass
@@ -86,27 +98,23 @@ def parse_packet(p: bytes, div: float = PRICE_DIV) -> PacketTick:
         return PacketTick(
             token, ltp, volume=volume, size=n, last_qty=lq, total_buy_qty=tbq, total_sell_qty=tsq
         )
-    depth = _depth(p, div)
+    d = _levels(p, div)
+    b, a = d.bids[0], d.asks[0]
     return PacketTick(
         token, ltp, exchange_ts=_ts(i32(60)), last_ts=_ts(i32(44)), volume=volume,
-        oi=float(i32(48)), bid=depth[0], ask=depth[2], bid_qty=depth[1], ask_qty=depth[3], size=n,
-        last_qty=lq, total_buy_qty=tbq, total_sell_qty=tsq,
+        oi=float(i32(48)), bid=b[0] if b else None, ask=a[0] if a else None,
+        bid_qty=b[1] if b else None, ask_qty=a[1] if a else None, size=n,
+        last_qty=lq, total_buy_qty=tbq, total_sell_qty=tsq, depth=d,
     )  # fmt: skip
 
 
-Quad = tuple[float | None, float | None, float | None, float | None]
-
-
-def _depth(p: bytes, div: float) -> Quad:
-    """Best bid price/qty and ask price/qty (entry: qty int32, price int32, orders int16, pad)."""
-    bq, bp = struct.unpack_from(">ii", p, 64)
-    aq, ap = struct.unpack_from(">ii", p, 124)
-    return (
-        bp / div if bp else None,
-        float(bq) if bp else None,
-        ap / div if ap else None,
-        float(aq) if ap else None,
-    )
+def _levels(p: bytes, div: float) -> Depth:
+    """10 depth entries from offset 64 (12 B each: qty int32, price int32, orders int16, pad)."""
+    out: list[Level] = []
+    for k in range(10):
+        q, px, n = struct.unpack_from(">iih", p, 64 + 12 * k)
+        out.append((px / div, float(q), int(n)) if px else None)
+    return Depth(bids=tuple(out[:5]), asks=tuple(out[5:]))
 
 
 def parse_frame(data: bytes, div: float = PRICE_DIV) -> FrameResult:
