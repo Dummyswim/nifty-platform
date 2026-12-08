@@ -1,5 +1,25 @@
 # TODO / ideas to revisit
 
+## DB storage cleanup (measured 2026-12-07, revisit before ~Mar 2027)
+Two databases on the same 334 GB disk (244 GB free): `nifty` (main) 8.8 GB, `nifty_dev` (main2, the research
+DB used by `nifty-lab`) 11 GB. In `nifty_dev`: `plot_points` 5.4 GB + `overlay_elements` 1.3 GB (engine chart
+output), `ticks` 4.3 GB (Timescale hypertable, ~3.2 M rows ≈ 0.5 GB per session), `bars` 0.2 GB, `tick_depth`
+empty until the first session after main2 `c58b456`. Expected growth with depth ≈ 1–1.5 GB/session for
+`nifty_dev`, plus whatever main records: the disk fills in ≈ 135–185 sessions (Jun–Aug 2027), the same time
+`nifty-lab` needs ~110 recorded sessions for its Gate D. Measure `tick_depth` per session first.
+
+Options (not exclusive):
+1. **Timescale compression on `ticks` and `tick_depth`** in `nifty_dev` (and `nifty` if it records ticks):
+   `ALTER TABLE … SET (timescaledb.compress, timescaledb.compress_segmentby = 'instrument_id')` + a
+   `add_compression_policy(…, INTERVAL '3 days')`. Typical 5–10× on tick data; reads stay the same. Counts as a
+   data-capture fix, so it is allowed on frozen main2. Recommended first.
+2. **Stop tick recording on main (`nifty`)** if main is kept only for charts: `nifty_dev` already records a
+   superset (248 contracts per side vs 93, plus depth). Halves growth.
+3. **Clear engine chart output** in `nifty_dev` (`plot_points`, `overlay_elements`, ~6.6 GB): regenerable,
+   not used by `nifty-lab`; only if main2's charts are not needed.
+4. **Retention** on `tick_depth` (e.g. drop chunks older than N months) once the lab has snapshotted them —
+   only after the Gate C depth test (~Apr 2027) has its data.
+
 ## Option data the indicators could use (from the multi-pane work, 2026-11-25)
 Options carry data the NIFTY index does not. Each item needs its own design before use.
 - **Real volume:** used automatically on option panes (engines honour `volume_kind`). Revisit whether the
