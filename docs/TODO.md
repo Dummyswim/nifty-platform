@@ -8,16 +8,17 @@ empty until the first session after main2 `c58b456`. Expected growth with depth 
 `nifty_dev`, plus whatever main records: the disk fills in ≈ 135–185 sessions (Jun–Aug 2027), the same time
 `nifty-lab` needs ~110 recorded sessions for its Gate D. Measure `tick_depth` per session first.
 
+Already in place (not an option any more): Timescale compression on `ticks` (migration 0007) and `tick_depth`
+(migration 0011), segment by `instrument_id`, policy `compress_after` 7 days, run every 12 h. Checked 2026-12-09 on
+both DBs: policies succeed with 0 failures, 4 of 10 `ticks` chunks already compressed. Measured sizes above are
+mostly the uncompressed last 7 days; re-measure growth once the depth chunks start compressing (~2026-12-16).
+
 Options (not exclusive):
-1. **Timescale compression on `ticks` and `tick_depth`** in `nifty_dev` (and `nifty` if it records ticks):
-   `ALTER TABLE … SET (timescaledb.compress, timescaledb.compress_segmentby = 'instrument_id')` + a
-   `add_compression_policy(…, INTERVAL '3 days')`. Typical 5–10× on tick data; reads stay the same. Counts as a
-   data-capture fix, so it is allowed on frozen main2. Recommended first.
-2. **Stop tick recording on main (`nifty`)** if main is kept only for charts: `nifty_dev` already records a
+1. **Stop tick recording on main (`nifty`)** if main is kept only for charts: `nifty_dev` already records a
    superset (248 contracts per side vs 93, plus depth). Halves growth.
-3. **Clear engine chart output** in `nifty_dev` (`plot_points`, `overlay_elements`, ~6.6 GB): regenerable,
+2. **Clear engine chart output** in `nifty_dev` (`plot_points`, `overlay_elements`, ~6.6 GB): regenerable,
    not used by `nifty-lab`; only if main2's charts are not needed.
-4. **Retention** on `tick_depth` (e.g. drop chunks older than N months) once the lab has snapshotted them —
+3. **Retention** on `tick_depth` (e.g. drop chunks older than N months) once the lab has snapshotted them —
    only after the Gate C depth test (~Apr 2027) has its data.
 
 ## Option data the indicators could use (from the multi-pane work, 2026-11-25)
