@@ -8,7 +8,7 @@ Neither engine trades. Both use NIFTY monthly futures data on an index chart (th
   OI, best bid/ask and their quantities (depth level 1). C20 adds `last_qty`, `total_buy_qty`, `total_sell_qty`
   (migration 0010; older rows NULL).
 - Futures 1m bars (`bars`, `kite:NFO:NIFTYyyMMMFUT`) come from the live ticks plus Kite historical backfill; dev DB
-  from 2026-11-29 (main from 2026-11-25). Ticks exist only for sessions the collector ran (dev: 2026-11-30..12-04).
+  from 2026-11-30 (main from 2026-11-26; both measured 2026-12-09). Ticks exist only for sessions the collector ran (dev: 2026-11-30..12-04).
 - **Roll (C21b, user choice)**: the collector also records the **next-month NIFTY future** (FULL mode, same tick
   fields; bars and ticks only, no engines). Two rules in `nifty.db.fut_volume`:
   - `nearest` – NVS and every engine without `fut_roll`: the nearest month stored that session. Pinned, so NVS
