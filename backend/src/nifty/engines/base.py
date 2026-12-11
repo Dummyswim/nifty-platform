@@ -102,6 +102,7 @@ BUILTIN_ENGINE_MODULES: list[str] = [
     "nifty.engines.ladder",
     "nifty.engines.fut_vwap",
     "nifty.engines.flow",
+    "nifty.engines.scalp_map",
 ]
 
 
