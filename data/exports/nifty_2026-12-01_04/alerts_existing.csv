@@ -1,0 +1,281 @@
+date,time_ist,rule,level,direction,w_day,no_bias_reason
+2026-12-01,09:30,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-01,09:45,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,09:50,OI+IV,signal,Bearish,-1.0,
+2026-12-01,10:01,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-01,10:08,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,10:14,OI+IV,signal,Bearish,-1.0,
+2026-12-01,10:32,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-01,10:37,OI+IV,signal,Bearish,-1.0,
+2026-12-01,10:42,OI+IV,confirming,Bearish,-1.0,confirming 2/3
+2026-12-01,10:47,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-01,10:57,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,11:02,OI+IV,signal,Bearish,-1.0,
+2026-12-01,11:12,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-01,11:24,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,11:29,OI+IV,signal,Bearish,-1.0,
+2026-12-01,11:35,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-01,11:49,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,11:55,OI+IV,signal,Bearish,-1.0,
+2026-12-01,12:12,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-01,12:26,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,12:32,OI+IV,signal,Bearish,-1.0,
+2026-12-01,12:53,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-01,13:08,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,13:13,OI+IV,signal,Bearish,-1.0,
+2026-12-01,13:20,OI+IV,confirming,Bearish,-0.78,confirming 1/3
+2026-12-01,13:25,OI+IV,signal,Bearish,-0.91,
+2026-12-01,13:30,OI+IV,against,Bearish,-0.91,15m writing opposes
+2026-12-01,13:35,OI+IV,signal,Bearish,-0.77,
+2026-12-01,13:55,OI+IV,against,Bearish,-0.91,15m writing opposes
+2026-12-01,14:02,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,14:07,OI+IV,against,Bearish,-0.76,15m writing opposes
+2026-12-01,14:12,OI+IV,signal,Bearish,-0.71,
+2026-12-01,14:40,OI+IV,against,Bearish,-0.86,15m writing opposes
+2026-12-01,14:45,OI+IV,confirming,Bearish,-0.86,confirming 1/3
+2026-12-01,14:50,OI+IV,signal,Bearish,-1.0,
+2026-12-01,15:00,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-01,15:20,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-01,15:25,OI+IV,signal,Bearish,-1.0,
+2026-12-01,09:30,Raw OI,none,Bearish,-0.18,writing < 0.25
+2026-12-01,09:51,Raw OI,borderline,Bearish,-0.21,writing < 0.25
+2026-12-01,09:56,Raw OI,confirming,Bearish,-0.29,confirming 2/3
+2026-12-01,10:01,Raw OI,signal,Bearish,-0.21,
+2026-12-01,10:48,Raw OI,none,Bearish,-0.15,writing < 0.25
+2026-12-01,11:01,Raw OI,borderline,Bearish,-0.2,writing < 0.25
+2026-12-01,11:09,Raw OI,none,Bearish,-0.2,writing < 0.25
+2026-12-01,11:14,Raw OI,borderline,Bearish,-0.21,writing < 0.25
+2026-12-01,11:19,Raw OI,none,Bearish,-0.19,writing < 0.25
+2026-12-01,11:24,Raw OI,borderline,Bearish,-0.2,writing < 0.25
+2026-12-01,11:29,Raw OI,none,Bearish,-0.15,writing < 0.25
+2026-12-01,11:34,Raw OI,signal,Bearish,-0.26,
+2026-12-01,12:12,Raw OI,borderline,Bearish,-0.23,writing < 0.25
+2026-12-01,12:17,Raw OI,against,Bearish,-0.37,15m writing opposes
+2026-12-01,12:27,Raw OI,borderline,Bearish,-0.25,writing < 0.25
+2026-12-01,12:33,Raw OI,against,Bearish,-0.26,15m writing opposes
+2026-12-01,12:38,Raw OI,none,Bearish,-0.18,writing < 0.25
+2026-12-01,12:43,Raw OI,borderline,Bearish,-0.21,writing < 0.25
+2026-12-01,12:49,Raw OI,none,Bearish,-0.06,writing < 0.25
+2026-12-01,13:13,Raw OI,confirming,Bearish,-0.26,confirming 1/3
+2026-12-01,13:18,Raw OI,none,Bearish,-0.09,writing < 0.25
+2026-12-01,14:30,Raw OI,against,Bearish,-0.26,15m writing opposes
+2026-12-01,14:35,Raw OI,borderline,Bearish,-0.24,writing < 0.25
+2026-12-01,14:53,Raw OI,none,Bearish,-0.2,writing < 0.25
+2026-12-01,15:02,Raw OI,against,Bearish,-0.27,15m writing opposes
+2026-12-01,15:07,Raw OI,none,Bearish,-0.15,writing < 0.25
+2026-12-01,15:12,Raw OI,borderline,Bearish,-0.23,writing < 0.25
+2026-12-01,15:17,Raw OI,none,Bearish,-0.2,writing < 0.25
+2026-12-01,15:28,Raw OI,none,Bullish,0.12,writing < 0.25
+2026-12-02,09:30,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-02,09:47,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-02,09:52,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-02,10:00,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-02,10:05,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-02,10:10,OI+IV,against,Bearish,-0.65,15m writing opposes
+2026-12-02,10:15,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-02,10:20,OI+IV,confirming,Bearish,-1.0,confirming 2/3
+2026-12-02,10:25,OI+IV,against,Bearish,-0.66,15m writing opposes
+2026-12-02,10:30,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-02,10:35,OI+IV,against,Bearish,-0.66,15m writing opposes
+2026-12-02,10:40,OI+IV,signal,Bearish,-0.87,
+2026-12-02,10:45,OI+IV,against,Bearish,-0.66,15m writing opposes
+2026-12-02,10:50,OI+IV,signal,Bearish,-1.0,
+2026-12-02,11:07,OI+IV,against,Bearish,-0.74,15m writing opposes
+2026-12-02,11:20,OI+IV,confirming,Bearish,-0.71,confirming 1/3
+2026-12-02,11:25,OI+IV,signal,Bearish,-0.54,
+2026-12-02,11:30,OI+IV,confirming,Bearish,-0.56,confirming 1/3
+2026-12-02,11:35,OI+IV,against,Bearish,-0.56,15m writing opposes
+2026-12-02,11:46,OI+IV,none,Bearish,-0.24,writing < 0.5
+2026-12-02,11:51,OI+IV,against,Bearish,-0.5,15m writing opposes
+2026-12-02,11:56,OI+IV,none,Bearish,-0.36,writing < 0.5
+2026-12-02,12:01,OI+IV,signal,Bearish,-0.38,
+2026-12-02,12:22,OI+IV,none,Bearish,-0.37,writing < 0.5
+2026-12-02,12:33,OI+IV,confirming,Bearish,-0.51,confirming 1/3
+2026-12-02,12:38,OI+IV,none,Bearish,-0.25,writing < 0.5
+2026-12-02,12:43,OI+IV,against,Bearish,-0.51,15m writing opposes
+2026-12-02,12:48,OI+IV,none,Bearish,-0.25,writing < 0.5
+2026-12-02,12:58,OI+IV,borderline,Bearish,-0.45,writing < 0.5
+2026-12-02,13:03,OI+IV,none,Bearish,-0.25,writing < 0.5
+2026-12-02,13:08,OI+IV,borderline,Bearish,-0.44,writing < 0.5
+2026-12-02,13:27,OI+IV,none,Bearish,-0.4,writing < 0.5
+2026-12-02,14:32,OI+IV,borderline,Bearish,-0.4,writing < 0.5
+2026-12-02,14:47,OI+IV,none,Bearish,-0.21,writing < 0.5
+2026-12-02,15:28,OI+IV,confirming,Bearish,-1.0,confirming 1/3
+2026-12-02,09:20,Raw OI,early,Bearish,-0.26,before 09:30
+2026-12-02,09:30,Raw OI,none,Bearish,-0.15,writing < 0.25
+2026-12-02,09:35,Raw OI,vix_low,Bearish,-0.27,VIX not high
+2026-12-02,09:40,Raw OI,none,Bearish,-0.17,writing < 0.25
+2026-12-02,10:02,Raw OI,borderline,Bearish,-0.21,writing < 0.25
+2026-12-02,10:07,Raw OI,none,Bearish,-0.1,writing < 0.25
+2026-12-02,10:14,Raw OI,borderline,Bearish,-0.21,writing < 0.25
+2026-12-02,10:45,Raw OI,none,Bearish,-0.12,writing < 0.25
+2026-12-02,10:50,Raw OI,borderline,Bearish,-0.25,writing < 0.25
+2026-12-02,10:55,Raw OI,signal,Bearish,-0.35,
+2026-12-02,11:10,Raw OI,against,Bearish,-0.28,15m writing opposes
+2026-12-02,11:17,Raw OI,borderline,Bearish,-0.25,writing < 0.25
+2026-12-02,11:22,Raw OI,against,Bearish,-0.26,15m writing opposes
+2026-12-02,11:27,Raw OI,signal,Bearish,-0.28,
+2026-12-02,11:40,Raw OI,borderline,Bearish,-0.22,writing < 0.25
+2026-12-02,11:47,Raw OI,none,Bearish,-0.2,writing < 0.25
+2026-12-02,12:07,Raw OI,borderline,Bearish,-0.21,writing < 0.25
+2026-12-02,12:12,Raw OI,confirming,Bearish,-0.32,confirming 2/3
+2026-12-02,12:17,Raw OI,signal,Bearish,-0.21,
+2026-12-02,12:27,Raw OI,borderline,Bearish,-0.2,writing < 0.25
+2026-12-02,12:33,Raw OI,confirming,Bearish,-0.29,confirming 1/3
+2026-12-02,12:38,Raw OI,signal,Bearish,-0.28,
+2026-12-02,12:43,Raw OI,against,Bearish,-0.25,15m writing opposes
+2026-12-02,12:49,Raw OI,borderline,Bearish,-0.24,writing < 0.25
+2026-12-02,12:58,Raw OI,confirming,Bearish,-0.38,confirming 1/3
+2026-12-02,13:03,Raw OI,signal,Bearish,-0.24,
+2026-12-02,13:10,Raw OI,against,Bearish,-0.36,15m writing opposes
+2026-12-02,13:35,Raw OI,none,Bearish,-0.13,writing < 0.25
+2026-12-02,14:32,Raw OI,confirming,Bearish,-0.31,confirming 1/3
+2026-12-02,14:37,Raw OI,signal,Bearish,-0.32,
+2026-12-02,14:48,Raw OI,against,Bearish,-0.28,15m writing opposes
+2026-12-02,14:53,Raw OI,none,Bearish,-0.15,writing < 0.25
+2026-12-02,15:10,Raw OI,borderline,Bearish,-0.21,writing < 0.25
+2026-12-02,15:20,Raw OI,confirming,Bearish,-0.26,confirming 1/3
+2026-12-02,15:25,Raw OI,signal,Bearish,-0.28,
+2026-12-03,09:30,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,09:39,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,09:45,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,09:50,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,10:04,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,10:09,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,10:14,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,10:22,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,10:27,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,10:39,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,10:48,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,11:34,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,11:44,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,11:49,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,12:04,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,12:25,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,12:36,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,12:41,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,12:46,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,12:51,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,12:59,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,14:10,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,14:25,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,14:30,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,14:36,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,14:41,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,14:46,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,14:51,OI+IV,against,Bullish,1.0,15m writing opposes
+2026-12-03,15:00,OI+IV,vix_low,Bullish,1.0,VIX not high
+2026-12-03,09:30,Raw OI,vix_low,Bullish,0.83,VIX not high
+2026-12-03,09:43,Raw OI,against,Bullish,0.58,15m writing opposes
+2026-12-03,10:17,Raw OI,borderline,Bullish,0.25,writing < 0.25
+2026-12-03,10:22,Raw OI,none,Bullish,0.14,writing < 0.25
+2026-12-03,10:32,Raw OI,borderline,Bullish,0.21,writing < 0.25
+2026-12-03,10:37,Raw OI,none,Bullish,0.18,writing < 0.25
+2026-12-03,10:42,Raw OI,borderline,Bullish,0.25,writing < 0.25
+2026-12-03,10:48,Raw OI,none,Bullish,0.19,writing < 0.25
+2026-12-03,10:53,Raw OI,borderline,Bullish,0.2,writing < 0.25
+2026-12-03,10:58,Raw OI,none,Bullish,0.08,writing < 0.25
+2026-12-03,11:03,Raw OI,none,Bearish,-0.08,writing < 0.25
+2026-12-03,11:11,Raw OI,none,Bullish,0.15,writing < 0.25
+2026-12-03,11:34,Raw OI,vix_low,Bullish,0.38,VIX not high
+2026-12-03,11:43,Raw OI,against,Bullish,0.3,15m writing opposes
+2026-12-03,11:52,Raw OI,borderline,Bullish,0.22,writing < 0.25
+2026-12-03,11:57,Raw OI,none,Bullish,0.1,writing < 0.25
+2026-12-03,12:02,Raw OI,none,Bearish,-0.06,writing < 0.25
+2026-12-03,12:07,Raw OI,borderline,Bearish,-0.2,writing < 0.25
+2026-12-03,12:12,Raw OI,vix_low,Bearish,-0.25,VIX not high
+2026-12-03,12:30,Raw OI,borderline,Bearish,-0.21,writing < 0.25
+2026-12-03,12:35,Raw OI,none,Bearish,-0.19,writing < 0.25
+2026-12-03,12:40,Raw OI,borderline,Bearish,-0.22,writing < 0.25
+2026-12-03,12:45,Raw OI,vix_low,Bearish,-0.29,VIX not high
+2026-12-03,13:08,Raw OI,against,Bearish,-0.52,15m writing opposes
+2026-12-03,13:15,Raw OI,borderline,Bearish,-0.25,writing < 0.25
+2026-12-03,13:20,Raw OI,none,Bearish,-0.16,writing < 0.25
+2026-12-03,13:26,Raw OI,against,Bearish,-0.27,15m writing opposes
+2026-12-03,13:32,Raw OI,none,Bearish,-0.16,writing < 0.25
+2026-12-03,13:44,Raw OI,none,Bullish,0.01,writing < 0.25
+2026-12-03,14:02,Raw OI,none,Bearish,-0.04,writing < 0.25
+2026-12-03,14:07,Raw OI,none,Bullish,0.14,writing < 0.25
+2026-12-03,14:48,Raw OI,none,Bearish,-0.0,writing < 0.25
+2026-12-03,14:53,Raw OI,none,Bullish,0.12,writing < 0.25
+2026-12-03,15:00,Raw OI,none,Bearish,-0.12,writing < 0.25
+2026-12-03,15:06,Raw OI,borderline,Bearish,-0.22,writing < 0.25
+2026-12-03,15:11,Raw OI,vix_low,Bearish,-0.33,VIX not high
+2026-12-03,15:16,Raw OI,none,Bearish,-0.01,writing < 0.25
+2026-12-03,15:21,Raw OI,none,Bullish,0.09,writing < 0.25
+2026-12-03,15:26,Raw OI,borderline,Bullish,0.2,writing < 0.25
+2026-12-04,09:25,OI+IV,early,Neutral,0.0,before 09:30
+2026-12-04,09:30,OI+IV,none,Neutral,0.0,writing < 0.5
+2026-12-04,09:36,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,09:46,OI+IV,none,Neutral,0.0,writing < 0.5
+2026-12-04,09:51,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,10:00,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,10:05,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,10:20,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,10:34,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,10:39,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,10:48,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,10:53,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,11:01,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,11:16,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,11:31,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,11:36,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,11:50,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,11:56,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,12:01,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,12:06,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,12:11,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,12:17,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,12:22,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,12:36,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,12:41,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,12:47,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,12:52,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,13:10,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,13:15,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,13:20,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,13:25,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,13:32,OI+IV,against,Bearish,-1.0,15m writing opposes
+2026-12-04,13:40,OI+IV,none,Bullish,0.18,writing < 0.5
+2026-12-04,14:13,OI+IV,borderline,Bullish,0.4,writing < 0.5
+2026-12-04,14:21,OI+IV,none,Bullish,0.24,writing < 0.5
+2026-12-04,14:26,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,14:32,OI+IV,none,Bullish,0.33,writing < 0.5
+2026-12-04,15:11,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,15:16,OI+IV,none,Bearish,-0.37,writing < 0.5
+2026-12-04,15:21,OI+IV,vix_low,Bearish,-1.0,VIX not high
+2026-12-04,09:30,Raw OI,vix_low,Bullish,0.32,VIX not high
+2026-12-04,09:45,Raw OI,borderline,Bullish,0.2,writing < 0.25
+2026-12-04,09:50,Raw OI,against,Bullish,0.28,15m writing opposes
+2026-12-04,09:55,Raw OI,none,Bullish,0.17,writing < 0.25
+2026-12-04,10:00,Raw OI,borderline,Bullish,0.21,writing < 0.25
+2026-12-04,10:05,Raw OI,against,Bullish,0.33,15m writing opposes
+2026-12-04,10:10,Raw OI,none,Bullish,0.02,writing < 0.25
+2026-12-04,10:15,Raw OI,none,Bearish,-0.08,writing < 0.25
+2026-12-04,10:20,Raw OI,none,Bullish,0.11,writing < 0.25
+2026-12-04,10:25,Raw OI,vix_low,Bullish,0.4,VIX not high
+2026-12-04,10:31,Raw OI,borderline,Bullish,0.22,writing < 0.25
+2026-12-04,10:38,Raw OI,none,Bullish,0.07,writing < 0.25
+2026-12-04,10:43,Raw OI,vix_low,Bullish,0.27,VIX not high
+2026-12-04,10:48,Raw OI,borderline,Bullish,0.2,writing < 0.25
+2026-12-04,10:53,Raw OI,vix_low,Bullish,0.46,VIX not high
+2026-12-04,10:58,Raw OI,borderline,Bullish,0.24,writing < 0.25
+2026-12-04,11:03,Raw OI,vix_low,Bullish,0.45,VIX not high
+2026-12-04,11:10,Raw OI,borderline,Bullish,0.24,writing < 0.25
+2026-12-04,11:15,Raw OI,vix_low,Bullish,0.32,VIX not high
+2026-12-04,11:50,Raw OI,against,Bullish,0.6,15m writing opposes
+2026-12-04,12:19,Raw OI,vix_low,Bullish,0.43,VIX not high
+2026-12-04,12:24,Raw OI,against,Bullish,0.41,15m writing opposes
+2026-12-04,12:31,Raw OI,vix_low,Bullish,0.39,VIX not high
+2026-12-04,12:36,Raw OI,against,Bullish,0.37,15m writing opposes
+2026-12-04,12:52,Raw OI,vix_low,Bullish,0.49,VIX not high
+2026-12-04,12:57,Raw OI,against,Bullish,0.29,15m writing opposes
+2026-12-04,13:11,Raw OI,borderline,Bullish,0.25,writing < 0.25
+2026-12-04,13:16,Raw OI,against,Bullish,0.28,15m writing opposes
+2026-12-04,13:21,Raw OI,vix_low,Bullish,0.29,VIX not high
+2026-12-04,13:40,Raw OI,none,Bullish,0.19,writing < 0.25
+2026-12-04,13:45,Raw OI,vix_low,Bullish,0.39,VIX not high
+2026-12-04,14:24,Raw OI,against,Bullish,0.39,15m writing opposes
+2026-12-04,14:47,Raw OI,vix_low,Bullish,0.33,VIX not high
+2026-12-04,14:54,Raw OI,borderline,Bullish,0.24,writing < 0.25
+2026-12-04,14:59,Raw OI,vix_low,Bullish,0.4,VIX not high
