@@ -11,21 +11,26 @@ The research lab that now uses this platform's data has its own brief: `../nifty
 
 ---
 
-## 0. This checkout
+## 0. The two checkouts
 
-| | |
-|---|---|
-| Directory | `~/projects/sunrise/nifty-platform-dev` |
-| Role | **Dev instance.** Its live collector writes the **`nifty_dev`** database, which is the **only source of forward data for `nifty-lab`**. It must run every trading session |
-| Branch | `main2`, **frozen** at tag `main2-freeze-2026-12-07` (= commit `c382519`). One freeze-allowed data-capture commit on top: **`c58b456` DEPTH** (store all 5 depth levels, migration 0011). HEAD = `c58b456` |
-| Ports | API :8001, web :8081, own Redis :6380 (`Makefile.local` target `start-dev`; pub/sub ignores Redis db numbers, so sharing prod's 6379 would mix live channels) |
-| Python | repo venv `.venv` (Python 3.14 on WSL Ubuntu 26.04); `Makefile.local` sets `PY`/`PIP` to it |
-| Untracked local files | `data/exports/nifty_2026-12-01_04/` (market-context research export), `docs/research/gti-confluence-test.md` + `scripts/research/gti_confluence_test.py` (GTI confluence test, §11), `prompts/C18_rescore_pass_rule_brief.md` |
-| Differences from prod (`main`) | Only the storage note in `docs/TODO.md` (`5626e48`). The collector crash fix ("no crash when option feeds are added during a background rebuild") **is on `main2`** as `0b21e75` (3 Dec, inside the freeze tag); `main` carries the same patch under another hash, `f981d1b`. Checked 9 Dec: cherry-picking `f981d1b` onto `main2` comes out empty |
-| Allowed changes | Only data-capture fixes (anything that improves what is recorded). New research work goes to `nifty-lab` |
+Both checkouts below are the same GitHub repo. Since 2026-12-12 `main` and `main2` point at the same commit
+(main merged into main2, then main fast-forwarded), so this section covers both.
 
-The other checkout, `~/projects/sunrise/nifty-platform`, is the same GitHub repo on branch `main` (prod instance,
-database `nifty`, ports 8000/8080, Redis 6379). Its brief is the same document with its own section 0.
+| | Dev (`~/projects/sunrise/nifty-platform-dev`) | Prod (`~/projects/sunrise/nifty-platform`) |
+|---|---|---|
+| Role | Its live collector writes the **`nifty_dev`** database, the **only source of forward data for `nifty-lab`**. It must run every trading session | The app the user charts and paper-trades with during the session. Its collector writes the **`nifty`** database. `nifty-lab` does **not** read it |
+| Branch | `main2` | `main` |
+| Ports | API :8001, web :8081, own Redis :6380 (`Makefile.local` target `start-dev`; pub/sub ignores Redis db numbers, so sharing prod's 6379 would mix live channels) | API :8000, web :8080, Redis :6379 (`make start`). The Kite login callback is registered on :8000, so Kite logins land here |
+| Python | repo venv `.venv` (Python 3.14 on WSL Ubuntu 26.04); `Makefile.local` sets `PY`/`PIP` to it | repo venv `.venv`; `Makefile.local` sets `PY`/`PIP` to it |
+| Database size | `nifty_dev` 15 GB on 9 Dec; records ~248 option contracts per side | `nifty` 8.8 GB on 7 Dec; records ~93 option contracts per side |
+
+Freeze: `main2` was frozen at tag `main2-freeze-2026-12-07` (= commit `c382519`). Added since: DEPTH (5-level depth,
+migration 0011), SMAP (`research.scalp_map`, at the user's request, 2026-12-11), the collector crash fix (`main`'s
+`f981d1b`, same patch as `0b21e75`), the storage note in `docs/TODO.md`, and committed files that used to be local:
+`data/exports/nifty_2026-12-01_04/` (market-context research export), `scripts/research/` (GTI confluence and pause
+candle tests), `prompts/C18_rescore_pass_rule_brief.md`, `tools/backup_to_pcloud.sh` (daily backup, §4) and
+`pinescriptcollection/` (vendor Pine scripts). `.superpowers/` is git-ignored. Allowed changes: data-capture fixes
+only; new research work goes to `nifty-lab`.
 
 ---
 
@@ -33,8 +38,8 @@ database `nifty`, ports 8000/8080, Redis 6379). Its brief is the same document w
 
 | Directory | What it is | Branch / state | Database |
 |---|---|---|---|
-| `nifty-platform` | Prod instance of this web app + its live collector | `main` = `main2` + collector fix `f981d1b` (same patch as `main2`'s `0b21e75`) + storage TODO `5626e48` + depth `4d6232f` (cherry-pick of `c58b456`), merged via `4e633fb`. Local uncommitted edit to `docs/STATE.md` (SENSEX tick size set on 8 Dec) | `nifty` (8.8 GB on 7 Dec) |
-| `nifty-platform-dev` | Dev instance (this brief's §0 when read in that folder) | `main2`, frozen + depth | `nifty_dev` (11 GB on 7 Dec, 15 GB on 9 Dec) |
+| `nifty-platform` | Prod instance of this web app + its live collector | `main`, same commit as `main2` since 2026-12-12 (see §0) | `nifty` (8.8 GB on 7 Dec) |
+| `nifty-platform-dev` | Dev instance | `main2`, frozen + depth + SMAP; same commit as `main` since 2026-12-12 | `nifty_dev` (11 GB on 7 Dec, 15 GB on 9 Dec) |
 | `nifty-lab` | Measurement lab: snapshots, labels, costs, walk-forward, pre-registration, live shadow | `main` | reads `nifty_dev` via read-only role `lab_ro` |
 
 GitHub remote of both platform checkouts: one private repo (`origin`, branches `main`, `main2`, `balu-v3`,

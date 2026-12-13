@@ -1,7 +1,7 @@
 # STATE (≤150 lines; prune every session)
 
 next_chunk: FROZEN (2026-12-07: `main2` frozen at c382519; only data-capture fixes allowed. New work lives in `nifty-lab`; plan: `../master-report-2026-12-07.md`)
-last_update: 2026-12-11 (SMAP; full history in `docs/STATE-archive.md`)
+last_update: 2026-12-12 (main and main2 merged to the same commit; SMAP; full history in `docs/STATE-archive.md`)
 env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redis 8.0) · golden_tv=none · kite_creds=user-has (live verified 2026-11-23: login, profile, master, 1m candles)
 
 ## Chunks (status: pending | partial | done; partial needs resume_at)
@@ -52,7 +52,7 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 - Intermittent `test_options_api::test_contract_bars_have_volume_oi_and_coverage_flags` (fixture stamps option bars at wall-clock now; off-session in the evening). Passes on re-run.
 - Strategy research: no tested edge anywhere (NVS, Balu, ladder, classic setups, Balu v3 phase 1; pass rule v2). Balu v3 phase 1 (5m, 739 days): 129 trades, 28 % wins, -0.09R / -2.1 pts per trade (v2.2 zone held -0.25R / -3.2 pts on 702); a third of random entries as good. Ladder display only; GTI/ladder work parked until the futures-volume candle test (~Mar 2027).
 - Holiday 2026-11-10 unconfirmed (not in `data/calendar.yml`); golden TV exports missing (`golden_tv=none`); Docker checks deferred (no Docker); live option recording window UNVERIFIED beyond recorded days.
-- SENSEX deploy step on the live `nifty` DB: `kite-instruments`, `kite-backfill --symbol SENSEX`, `set-tick-size --instrument kite:BSE:SENSEX --tick 0.01` before the collector.
+- SENSEX on the live `nifty` DB: tick_size 0.01 set 2026-12-08 (its missing value crashed the collector in the morning reconcile). Any index given engines needs `set-tick-size` first.
 
 ## Facts discovered (keep short; more in the archive)
 - Kite: tick_size 0 for indices in the master (stored as None; set via `set-tick-size`); official close ≠ last trade (30-min average); index feed froze at 15:15 on 2026-11-30.

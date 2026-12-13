@@ -1,0 +1,961 @@
+//@version=6
+indicator("Context Map", shorttitle="CTX", overlay=true, max_boxes_count=58, max_labels_count=358, max_lines_count=50)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 1) INPUTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ── Asset & Chart ──────────────────────────────────────────────────────────
+grpAsset = "Asset & Chart"
+chartMode       = input.string("Auto", "Chart Mode", options=["Auto", "Spot/Future", "Option"], group=grpAsset)
+underlyingSymbol = input.symbol("NSE:NIFTY", "Underlying Symbol (for options)", group=grpAsset)
+
+// ── HTF Bias ───────────────────────────────────────────────────────────────
+grpHTF = "HTF Bias"
+htf1Tf          = input.timeframe("60",  "HTF 1", group=grpHTF)
+htf2Tf          = input.timeframe("240", "HTF 2", group=grpHTF)
+htfEmaLen       = input.int(200, "HTF EMA Length", minval=20, group=grpHTF)
+htfFastLen      = input.int(9,   "HTF Fast EMA",  minval=3, group=grpHTF)
+htfMidLen       = input.int(21,  "HTF Mid EMA",   minval=5, group=grpHTF)
+
+// ── Zones ──────────────────────────────────────────────────────────────────
+grpZone = "Zones"
+zoneLookback    = input.int(30,   "Zone Lookback", minval=10, maxval=200, group=grpZone)
+buyerZonePct    = input.float(0.30, "Buyer Zone %", minval=0.10, maxval=0.45, step=0.01, group=grpZone)
+sellerZonePct   = input.float(0.30, "Seller Zone %", minval=0.10, maxval=0.45, step=0.01, group=grpZone)
+zoneNearATR     = input.float(0.20, "Near-Zone Buffer x ATR", minval=0.0, maxval=1.0, step=0.05, group=grpZone)
+useVixWidth     = input.bool(false, "VIX-Adjusted Zone Width", group=grpZone)
+vixSymbol       = input.symbol("NSE:INDIAVIX", "VIX Symbol", group=grpZone)
+vixRef          = input.float(15.0, "Reference VIX", minval=1.0, step=0.5, group=grpZone)
+
+// ── Session Zones (EQ Model) ───────────────────────────────────────────────
+grpSession = "Session Zones"
+useSessionZones = input.bool(true, "Show Session Zones (EQ Model)", group=grpSession)
+eqMode          = input.string("Opening Range (15m)", "EQ Mode", options=["Opening Range (15m)", "First Candle (5m)", "Manual"], group=grpSession)
+manualEQ        = input.float(0.0, "Manual EQ Price", step=0.05, group=grpSession)
+fcSession       = input.session("0915-0920", "First Candle Window", group=grpSession)
+orSession       = input.session("0915-0930", "Opening Range Window", group=grpSession)
+sessionFilter   = input.session("0915-1530", "Main Session", group=grpSession)
+
+// ── EMAs ───────────────────────────────────────────────────────────────────
+grpEMA = "EMAs"
+emaFastLen      = input.int(9,  "Fast EMA", minval=2, group=grpEMA)
+emaMidLen       = input.int(21, "Mid EMA",  minval=5, group=grpEMA)
+emaSlowLen      = input.int(55, "Slow EMA", minval=10, group=grpEMA)
+
+// ── Flow & Strength ────────────────────────────────────────────────────────
+grpFlow = "Flow & Strength"
+cvdLen          = input.int(20,   "CVD Lookback", minval=5, group=grpFlow)
+cvdThresh       = input.float(0.58, "CVD Bull Threshold", minval=0.50, maxval=0.95, step=0.01, group=grpFlow)
+instVolMult     = input.float(1.50, "Institutional Volume x Avg", minval=1.0, maxval=5.0, step=0.1, group=grpFlow)
+showInstLabels  = input.bool(true, "Show Institutional Labels", group=grpFlow)
+showFakeMoveLabels = input.bool(true, "Show Fake Move Labels", group=grpFlow)
+showBreakoutLabels = input.bool(true, "Show Breakout/Impulse Labels", group=grpFlow)
+showPressureWarning = input.bool(true, "Show Zone Pressure Warnings", group=grpFlow)
+
+// ── HTF Zones (Multi-Timeframe) ────────────────────────────────────────────
+grpHTFZones = "HTF Zones"
+useHTFZones     = input.bool(false, "Show HTF Zone Confluence", group=grpHTFZones, tooltip="Shows 1H and 4H zone boundaries as background reference")
+htfZone1        = input.timeframe("60", "HTF Zone 1", group=grpHTFZones)
+htfZone2        = input.timeframe("240", "HTF Zone 2", group=grpHTFZones)
+htfZoneLookback = input.int(30, "HTF Zone Lookback", minval=10, maxval=100, group=grpHTFZones)
+
+// ── Fixed HTF Zone Strips ──────────────────────────────────────────────────
+grpFixedHTF = "Fixed HTF Zone Strips"
+showHTF1hStrips = input.bool(true, "Show 1H Zone Strips", group=grpFixedHTF, tooltip="Buyer/Seller zone strips from 1H. Auto-hidden when chart TF >= 1H")
+showHTF4hStrips = input.bool(true, "Show 4H Zone Strips", group=grpFixedHTF, tooltip="Buyer/Seller zone strips from 4H. Auto-hidden when chart TF >= 4H")
+fixedStripLookback = input.int(30, "Strip Lookback", minval=10, maxval=100, group=grpFixedHTF)
+
+// ── Reference Levels ───────────────────────────────────────────────────────
+grpRef = "Reference Levels"
+showPDLevels    = input.bool(true, "Show PDH / PDL / PDC", group=grpRef)
+showVWAP        = input.bool(true, "Show VWAP", group=grpRef)
+
+// ── Visuals ────────────────────────────────────────────────────────────────
+grpVis = "Visuals"
+showEMAs        = input.bool(true,  "Show EMAs", group=grpVis)
+showZoneBoxes   = input.bool(true,  "Show Zone Boxes", group=grpVis)
+showSessionBoxes = input.bool(true, "Show Session Zone Boxes", group=grpVis)
+showTable       = input.bool(true,  "Show Context Table", group=grpVis)
+tablePos        = input.string("Top Right", "Table Position", options=["Top Left", "Top Center", "Top Right", "Bottom Left", "Bottom Center", "Bottom Right"], group=grpVis)
+tableSize       = input.string("Tiny", "Table Text Size", options=["Tiny", "Small"], group=grpVis)
+showCandleColor = input.bool(true, "Color Candles By Strength", group=grpVis)
+showSupertrend  = input.bool(true,  "Show Supertrend", group=grpVis)
+stAtrLen        = input.int(10,     "Supertrend ATR", minval=1, maxval=200, group=grpVis)
+stMult          = input.float(3.0,  "Supertrend Mult", step=0.1, group=grpVis)
+dimInvalidated  = input.bool(true,  "Dim Invalidated Zones", group=grpVis, tooltip="Fades zone box when price closes through it")
+showConfluentBg = input.bool(true,  "Highlight Confluent Zones", group=grpVis, tooltip="Background colour when 1H+4H strips overlap with LTF zone")
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 2) HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+sec_confirmed(tf, expr) =>
+    request.security(syminfo.tickerid, tf, expr[1], barmerge.gaps_off, barmerge.lookahead_off)
+
+sec_symbol_confirmed(sym, tf, expr) =>
+    request.security(sym, tf, expr[1], barmerge.gaps_off, barmerge.lookahead_off)
+
+f_clamp(v, lo, hi) =>
+    math.max(lo, math.min(hi, v))
+
+tableAnchor = switch tablePos
+    "Top Left"      => position.top_left
+    "Top Center"    => position.top_center
+    "Top Right"     => position.top_right
+    "Bottom Left"   => position.bottom_left
+    "Bottom Center" => position.bottom_center
+    => position.bottom_right
+
+tableTxtSize = tableSize == "Tiny" ? size.tiny : size.small
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 3) ASSET DETECTION
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Detect option type from ticker SUFFIX (NSE: NIFTY24500CE / NIFTY24500PE)
+// Using suffix avoids false positives from "CE"/"PE" appearing inside other words
+tickerUpper = str.upper(syminfo.ticker)
+tickerLen   = str.length(tickerUpper)
+tickerSuffix = tickerLen >= 2 ? str.substring(tickerUpper, tickerLen - 2) : ""
+descUpper = str.upper(syminfo.description)
+
+// CE/PE at end of ticker (NSE convention) or CALL/PUT as word in description (international)
+hasCE = tickerSuffix == "CE" or str.contains(descUpper, "CALL")
+hasPE = tickerSuffix == "PE" or str.contains(descUpper, "PUT")
+
+autoOption = syminfo.type == "option" or hasCE or hasPE
+isOption = chartMode == "Option" or (chartMode == "Auto" and autoOption)
+
+// CALL/PUT classification — only meaningful when isOption is true
+// If somehow both match, don't classify (safer than guessing wrong)
+isPut  = isOption and hasPE and not hasCE
+isCall = isOption and hasCE and not hasPE
+
+assetTxt = isOption ? (isPut ? "PUT" : isCall ? "CALL" : "OPTION") : "SPOT"
+
+// For options: fetch underlying HTF bias
+useUnderlying = isOption and underlyingSymbol != ""
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 4) CORE SERIES
+// ═══════════════════════════════════════════════════════════════════════════
+
+atr = ta.atr(14)
+rangeBar = math.max(high - low, syminfo.mintick)
+bodySize = math.abs(close - open)
+bodyFrac = bodySize / rangeBar
+upperWick = high - math.max(open, close)
+lowerWick = math.min(open, close) - low
+upperWickFrac = upperWick / rangeBar
+lowerWickFrac = lowerWick / rangeBar
+closePos = (close - low) / rangeBar
+
+emaFast = ta.ema(close, emaFastLen)
+emaMid  = ta.ema(close, emaMidLen)
+emaSlow = ta.ema(close, emaSlowLen)
+vwapVal = ta.vwap(hlc3)
+volMA   = ta.sma(volume, 20)
+relVol  = na(volMA) or volMA == 0.0 ? 1.0 : volume / volMA
+
+trendUp   = emaFast > emaMid and emaMid > emaSlow
+trendDown = emaFast < emaMid and emaMid < emaSlow
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 5) HTF BIAS ENGINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+htf1Close = sec_confirmed(htf1Tf, close)
+htf1Fast  = sec_confirmed(htf1Tf, ta.ema(close, htfFastLen))
+htf1Mid   = sec_confirmed(htf1Tf, ta.ema(close, htfMidLen))
+htf1Ema   = sec_confirmed(htf1Tf, ta.ema(close, htfEmaLen))
+
+htf2Close = sec_confirmed(htf2Tf, close)
+htf2Fast  = sec_confirmed(htf2Tf, ta.ema(close, htfFastLen))
+htf2Mid   = sec_confirmed(htf2Tf, ta.ema(close, htfMidLen))
+htf2Ema   = sec_confirmed(htf2Tf, ta.ema(close, htfEmaLen))
+
+htf1Bias = htf1Close > htf1Ema and htf1Fast > htf1Mid ? 1 : htf1Close < htf1Ema and htf1Fast < htf1Mid ? -1 : 0
+htf2Bias = htf2Close > htf2Ema and htf2Fast > htf2Mid ? 1 : htf2Close < htf2Ema and htf2Fast < htf2Mid ? -1 : 0
+
+// Underlying bias for option charts
+u1Close = useUnderlying ? sec_symbol_confirmed(underlyingSymbol, htf1Tf, close) : na
+u1Fast  = useUnderlying ? sec_symbol_confirmed(underlyingSymbol, htf1Tf, ta.ema(close, htfFastLen)) : na
+u1Mid   = useUnderlying ? sec_symbol_confirmed(underlyingSymbol, htf1Tf, ta.ema(close, htfMidLen)) : na
+u1Ema   = useUnderlying ? sec_symbol_confirmed(underlyingSymbol, htf1Tf, ta.ema(close, htfEmaLen)) : na
+u2Close = useUnderlying ? sec_symbol_confirmed(underlyingSymbol, htf2Tf, close) : na
+u2Fast  = useUnderlying ? sec_symbol_confirmed(underlyingSymbol, htf2Tf, ta.ema(close, htfFastLen)) : na
+u2Mid   = useUnderlying ? sec_symbol_confirmed(underlyingSymbol, htf2Tf, ta.ema(close, htfMidLen)) : na
+u2Ema   = useUnderlying ? sec_symbol_confirmed(underlyingSymbol, htf2Tf, ta.ema(close, htfEmaLen)) : na
+
+u1Bias = useUnderlying and not na(u1Close) ? (u1Close > u1Ema and u1Fast > u1Mid ? 1 : u1Close < u1Ema and u1Fast < u1Mid ? -1 : 0) : 0
+u2Bias = useUnderlying and not na(u2Close) ? (u2Close > u2Ema and u2Fast > u2Mid ? 1 : u2Close < u2Ema and u2Fast < u2Mid ? -1 : 0) : 0
+
+// Underlying direction bonuses for options (needed before HTF bias display)
+underlyingBullish = u1Bias == 1 and u2Bias == 1
+underlyingBearish = u1Bias == -1 and u2Bias == -1
+longUnderlyingBonus = useUnderlying and (isPut ? underlyingBearish : underlyingBullish)
+shortUnderlyingBonus = useUnderlying and (isPut ? underlyingBullish : underlyingBearish)
+
+// Combined bias: -2 to +2
+bullCount = (htf1Bias == 1 ? 1 : 0) + (htf2Bias == 1 ? 1 : 0)
+bearCount = (htf1Bias == -1 ? 1 : 0) + (htf2Bias == -1 ? 1 : 0)
+htfScore  = bullCount - bearCount  // -2, -1, 0, 1, 2
+
+strongBullHTF = bullCount == 2
+strongBearHTF = bearCount == 2
+bullHTF = bullCount >= 1 and bearCount == 0
+bearHTF = bearCount >= 1 and bullCount == 0
+
+htfBiasTxt = strongBullHTF ? "STRONG BULL" : strongBearHTF ? "STRONG BEAR" : bullHTF ? "BULL" : bearHTF ? "BEAR" : "NEUTRAL"
+htfBiasCol = strongBullHTF ? color.lime : strongBearHTF ? color.red : bullHTF ? color.aqua : bearHTF ? color.orange : color.gray
+
+// For options: when underlying confirms direction but option's own HTF lags,
+// show effective bias so the trader doesn't see "STRONG BEAR" on a rising PUT
+if isOption and useUnderlying
+    if longUnderlyingBonus and not (strongBullHTF or bullHTF)
+        htfBiasTxt := htfBiasTxt + " \u2192EFF BULL"
+        htfBiasCol := color.aqua
+    if shortUnderlyingBonus and not (strongBearHTF or bearHTF)
+        htfBiasTxt := htfBiasTxt + " \u2192EFF BEAR"
+        htfBiasCol := color.orange
+
+htf1Txt = htf1Bias == 1 ? "BULL" : htf1Bias == -1 ? "BEAR" : "FLAT"
+htf2Txt = htf2Bias == 1 ? "BULL" : htf2Bias == -1 ? "BEAR" : "FLAT"
+uBiasTxt = useUnderlying ? (u1Bias == 1 and u2Bias == 1 ? "U BULL" : u1Bias == -1 and u2Bias == -1 ? "U BEAR" : "U MIX") : ""
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 6) STRUCTURAL ZONE ENGINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+balHigh  = ta.highest(high, zoneLookback)
+balLow   = ta.lowest(low, zoneLookback)
+balRange = math.max(balHigh - balLow, syminfo.mintick * 20)
+balMid   = (balHigh + balLow) * 0.5
+
+// VIX width adjustment
+vixVal   = useVixWidth ? request.security(vixSymbol, timeframe.period, close[1], barmerge.gaps_off, barmerge.lookahead_off) : na
+widthMult = useVixWidth and not na(vixVal) ? f_clamp(vixVal / vixRef, 0.7, 2.0) : 1.0
+
+adjBuyerPct  = buyerZonePct * widthMult
+adjSellerPct = sellerZonePct * widthMult
+
+buyerZoneLow  = balLow
+buyerZoneHigh = balLow + balRange * adjBuyerPct
+sellerZoneLow = balHigh - balRange * adjSellerPct
+sellerZoneHigh = balHigh
+noEntryLow    = buyerZoneHigh
+noEntryHigh   = sellerZoneLow
+
+inBuyerZone  = close <= buyerZoneHigh or low <= buyerZoneHigh + atr * 0.05
+inSellerZone = close >= sellerZoneLow or high >= sellerZoneLow - atr * 0.05
+nearBuyerZone = close <= buyerZoneHigh + atr * zoneNearATR
+nearSellerZone = close >= sellerZoneLow - atr * zoneNearATR
+noEntryValid  = noEntryHigh > noEntryLow
+inNoEntry     = noEntryValid and close > noEntryLow and close < noEntryHigh
+
+buyerCoreHigh = buyerZoneLow + (buyerZoneHigh - buyerZoneLow) * 0.45
+sellerCoreLow = sellerZoneHigh - (sellerZoneHigh - sellerZoneLow) * 0.45
+inBuyerCore   = close <= buyerCoreHigh
+inSellerCore  = close >= sellerCoreLow
+
+// Zone health: persistent count anchored to session
+var int buyerTestCount  = 0
+var int sellerTestCount = 0
+var float lastBuyerZoneHigh = na
+var float lastSellerZoneLow = na
+
+// Reset counts when zone boundaries shift significantly (new balance)
+zoneShiftBuyer  = na(lastBuyerZoneHigh) or math.abs(buyerZoneHigh - lastBuyerZoneHigh) > atr * 0.5
+zoneShiftSeller = na(lastSellerZoneLow) or math.abs(sellerZoneLow - lastSellerZoneLow) > atr * 0.5
+
+if zoneShiftBuyer
+    buyerTestCount := 0
+    lastBuyerZoneHigh := buyerZoneHigh
+if zoneShiftSeller
+    sellerTestCount := 0
+    lastSellerZoneLow := sellerZoneLow
+
+// Detect actual zone tests (wick into zone + close back out)
+buyerTouched  = low <= buyerZoneHigh + atr * 0.05 and close > buyerZoneHigh and low[1] > buyerZoneHigh + atr * 0.05
+sellerTouched = high >= sellerZoneLow - atr * 0.05 and close < sellerZoneLow and high[1] < sellerZoneLow - atr * 0.05
+
+if buyerTouched and barstate.isconfirmed
+    buyerTestCount += 1
+if sellerTouched and barstate.isconfirmed
+    sellerTestCount += 1
+
+// Health: 3 = fresh (0-1 tests), 2 = tested (2-3 tests), 1 = weak (4+ tests)
+buyerHealth  = buyerTestCount <= 1 ? 3 : buyerTestCount <= 3 ? 2 : 1
+sellerHealth = sellerTestCount <= 1 ? 3 : sellerTestCount <= 3 ? 2 : 1
+
+// Zone pressure detection: multiple tests in short time = likely to break
+buyerPressure  = buyerTestCount >= 2 and ta.barssince(buyerTouched) <= 5
+sellerPressure = sellerTestCount >= 2 and ta.barssince(sellerTouched) <= 5
+
+// Zone invalidation: price closes cleanly through the zone
+var bool buyerZoneInvalid  = false
+var bool sellerZoneInvalid = false
+
+// Reset invalidation when zone boundaries shift (new balance)
+if zoneShiftBuyer
+    buyerZoneInvalid := false
+if zoneShiftSeller
+    sellerZoneInvalid := false
+
+if barstate.isconfirmed
+    if close < buyerZoneLow - atr * 0.05
+        buyerZoneInvalid := true
+    if close > sellerZoneHigh + atr * 0.05
+        sellerZoneInvalid := true
+
+f_healthTxt(h) =>
+    h == 3 ? "STRONG" : h == 2 ? "TESTED" : "WEAK"
+
+f_healthCol(h) =>
+    h == 3 ? color.lime : h == 2 ? color.yellow : color.orange
+
+activeZoneHealth = inBuyerZone or nearBuyerZone ? buyerHealth : inSellerZone or nearSellerZone ? sellerHealth : 0
+activeZoneHealthTxt = activeZoneHealth > 0 ? f_healthTxt(activeZoneHealth) : "—"
+activeZoneHealthCol = activeZoneHealth > 0 ? f_healthCol(activeZoneHealth) : color.gray
+
+zoneTxt = inBuyerCore ? "BUYER CORE" : inBuyerZone ? "BUYER ZONE" : nearBuyerZone ? "NEAR BUYER" : inSellerCore ? "SELLER CORE" : inSellerZone ? "SELLER ZONE" : nearSellerZone ? "NEAR SELLER" : inNoEntry ? "NO ENTRY" : "TRANSITION"
+zoneCol = inBuyerZone or nearBuyerZone ? color.lime : inSellerZone or nearSellerZone ? color.red : inNoEntry ? color.orange : color.gray
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 7) SESSION ZONE ENGINE (EQ MODEL)
+// ═══════════════════════════════════════════════════════════════════════════
+
+isNewDay = timeframe.change("D")
+inFC = not na(time(timeframe.period, fcSession + ":23456"))
+inOR = not na(time(timeframe.period, orSession + ":23456"))
+inSession = not na(time(timeframe.period, sessionFilter))
+
+var float fcH = na, var float fcL = na, var float fcC = na
+var float orH = na, var float orL = na
+var float eq  = na
+
+if isNewDay
+    fcH := na, fcL := na, fcC := na
+    orH := na, orL := na, eq := na
+
+if inFC
+    fcH := na(fcH) ? high : math.max(fcH, high)
+    fcL := na(fcL) ? low  : math.min(fcL, low)
+    fcC := close
+
+if inOR
+    orH := na(orH) ? high : math.max(orH, high)
+    orL := na(orL) ? low  : math.min(orL, low)
+
+if useSessionZones
+    if eqMode == "Manual"
+        eq := manualEQ
+    else if eqMode == "First Candle (5m)"
+        eq := not na(fcH) and not na(fcL) and not na(fcC) ? (fcH + fcL + fcC) / 3.0 : eq
+    else
+        eq := not na(orH) and not na(orL) ? (orH + orL) / 2.0 : eq
+
+eqReady = useSessionZones and not na(eq) and eq != 0
+orRange = eqReady ? math.max(nz(orH - orL, atr), syminfo.mintick * 10) : na
+station = eqReady ? (isOption ? math.max(atr * 0.60, orRange * 0.75) : math.max(atr * 0.35, orRange * 0.50)) : na
+
+p1 = eqReady ? eq + station : na
+p2 = eqReady ? eq + station * 2.0 : na
+d1 = eqReady ? eq - station : na
+d2 = eqReady ? eq - station * 2.0 : na
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 8) FLOW & STRENGTH ENGINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+barDelta     = close >= open ? volume * bodyFrac : -(volume * bodyFrac)
+bullFlag     = close >= open ? 1.0 : 0.0
+cvdBullScore = nz(ta.sma(bullFlag, cvdLen), 0.5)
+cvdSlope     = ta.ema(nz(ta.sma(barDelta, cvdLen), 0.0) * cvdLen, 5) - ta.ema(nz(ta.sma(barDelta, cvdLen), 0.0) * cvdLen, 5)[1]
+
+bullFlow = cvdBullScore >= cvdThresh and cvdSlope > 0 and close >= vwapVal - atr * 0.15
+bearFlow = cvdBullScore <= (1.0 - cvdThresh) and cvdSlope < 0 and close <= vwapVal + atr * 0.15
+flowTxt = bullFlow ? "BULL FLOW" : bearFlow ? "BEAR FLOW" : "NEUTRAL"
+flowCol = bullFlow ? color.lime : bearFlow ? color.red : color.gray
+
+// Candle strength: 0-100
+avgRange = ta.sma(rangeBar, 20)
+strengthScore = f_clamp(
+     (bodyFrac >= 0.55 ? 30.0 : bodyFrac >= 0.40 ? 18.0 : 5.0) +
+     (relVol >= 1.5 ? 25.0 : relVol >= 1.0 ? 12.0 : 0.0) +
+     (rangeBar >= avgRange * 1.2 ? 20.0 : rangeBar >= avgRange ? 10.0 : 0.0) +
+     (closePos >= 0.70 or closePos <= 0.30 ? 15.0 : closePos >= 0.55 or closePos <= 0.45 ? 8.0 : 0.0) +
+     ((close > open and bullFlow) or (close < open and bearFlow) ? 10.0 : 0.0),
+     0.0, 100.0)
+
+strengthInt = int(math.round(strengthScore))
+
+// Institutional candles
+institutionalBuy  = relVol >= instVolMult and lowerWickFrac >= 0.35 and closePos >= 0.65 and (inBuyerZone or nearBuyerZone)
+institutionalSell = relVol >= instVolMult and upperWickFrac >= 0.35 and closePos <= 0.35 and (inSellerZone or nearSellerZone)
+
+// Fake move detection - STRICTER: requires failed breakout + reversal + low volume
+// A fake up needs: broke above resistance, closed back below with rejection wick, low relative volume
+fakeUpStrict = inSellerZone and 
+     high > sellerZoneHigh and close < sellerZoneLow + (sellerZoneHigh - sellerZoneLow) * 0.5 and  // Broke above but closed in lower half
+     upperWickFrac >= 0.50 and bodyFrac <= 0.30 and  // Strong rejection wick
+     relVol < 1.3 and  // Low volume on "breakout" = fake
+     close < open  // Bearish candle
+
+fakeDnStrict = inBuyerZone and 
+     low < buyerZoneLow and close > buyerZoneHigh - (buyerZoneHigh - buyerZoneLow) * 0.5 and  // Broke below but closed in upper half
+     lowerWickFrac >= 0.50 and bodyFrac <= 0.30 and  // Strong rejection wick
+     relVol < 1.3 and  // Low volume on "breakdown" = fake
+     close > open  // Bullish candle
+
+// Simpler fake: just wick rejection without full break (less confident)
+fakeUpSoft = inSellerZone and high >= sellerZoneLow and upperWickFrac >= 0.45 and bodyFrac <= 0.32 and close < high[1] and not fakeUpStrict and bearFlow
+fakeDnSoft = inBuyerZone and low <= buyerZoneHigh and lowerWickFrac >= 0.45 and bodyFrac <= 0.32 and close > low[1] and not fakeDnStrict and bullFlow
+
+fakeUp = fakeUpStrict or fakeUpSoft
+fakeDn = fakeDnStrict or fakeDnSoft
+
+// Strong impulse within trend - define these first for breakout detection
+bullCandle = close > open
+bearCandle = close < open
+
+// GENUINE MOVE detection - real breakouts/breakdowns
+// Breakout: closes above zone with strong body + volume
+breakoutUp = close > sellerZoneHigh and close[1] <= sellerZoneHigh and 
+     bodyFrac >= 0.50 and closePos >= 0.70 and 
+     relVol >= 1.2 and bullCandle and 
+     not fakeUp
+
+breakoutDn = close < buyerZoneLow and close[1] >= buyerZoneLow and 
+     bodyFrac >= 0.50 and closePos <= 0.30 and 
+     relVol >= 1.2 and bearCandle and 
+     not fakeDn
+
+// Impulse classification
+bullImpulse = bullCandle and bodyFrac >= 0.55 and closePos >= 0.65 and rangeBar > avgRange * 1.2 and relVol >= 1.0
+bearImpulse = bearCandle and bodyFrac >= 0.55 and closePos <= 0.35 and rangeBar > avgRange * 1.2 and relVol >= 1.0
+
+// Strong continuation move (not just impulse, but with context)
+strongBullMove = bullImpulse and (trendUp or bullFlow) and close > emaFast
+strongBearMove = bearImpulse and (trendDown or bearFlow) and close < emaFast
+
+trapCandle  = fakeUpStrict or fakeDnStrict or (upperWickFrac >= 0.50 and lowerWickFrac >= 0.35 and bodyFrac <= 0.25)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 9) REFERENCE LEVELS
+// ═══════════════════════════════════════════════════════════════════════════
+
+pdh = request.security(syminfo.tickerid, "D", high[1], barmerge.gaps_off, barmerge.lookahead_off)
+pdl = request.security(syminfo.tickerid, "D", low[1],  barmerge.gaps_off, barmerge.lookahead_off)
+pdc = request.security(syminfo.tickerid, "D", close[1], barmerge.gaps_off, barmerge.lookahead_off)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 9.5) HTF ZONE CONFLUENCE
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Fetch HTF zone boundaries
+htfz1High = useHTFZones ? request.security(syminfo.tickerid, htfZone1, ta.highest(high, htfZoneLookback)[1], barmerge.gaps_off, barmerge.lookahead_off) : na
+htfz1Low  = useHTFZones ? request.security(syminfo.tickerid, htfZone1, ta.lowest(low, htfZoneLookback)[1], barmerge.gaps_off, barmerge.lookahead_off) : na
+htfz2High = useHTFZones ? request.security(syminfo.tickerid, htfZone2, ta.highest(high, htfZoneLookback)[1], barmerge.gaps_off, barmerge.lookahead_off) : na
+htfz2Low  = useHTFZones ? request.security(syminfo.tickerid, htfZone2, ta.lowest(low, htfZoneLookback)[1], barmerge.gaps_off, barmerge.lookahead_off) : na
+
+// Calculate HTF zone boundaries (same % as LTF)
+htfz1Range = not na(htfz1High) and not na(htfz1Low) ? math.max(htfz1High - htfz1Low, syminfo.mintick * 20) : na
+htfz1BuyerHigh = not na(htfz1Range) ? htfz1Low + htfz1Range * buyerZonePct : na
+htfz1SellerLow = not na(htfz1Range) ? htfz1High - htfz1Range * sellerZonePct : na
+
+htfz2Range = not na(htfz2High) and not na(htfz2Low) ? math.max(htfz2High - htfz2Low, syminfo.mintick * 20) : na
+htfz2BuyerHigh = not na(htfz2Range) ? htfz2Low + htfz2Range * buyerZonePct : na
+htfz2SellerLow = not na(htfz2Range) ? htfz2High - htfz2Range * sellerZonePct : na
+
+// Confluence detection: LTF zone aligns with HTF zone
+buyerConfluence = useHTFZones and not na(htfz1BuyerHigh) and not na(htfz2BuyerHigh) and 
+     ((close <= htfz1BuyerHigh and close <= buyerZoneHigh) or (close <= htfz2BuyerHigh and close <= buyerZoneHigh))
+sellerConfluence = useHTFZones and not na(htfz1SellerLow) and not na(htfz2SellerLow) and 
+     ((close >= htfz1SellerLow and close >= sellerZoneLow) or (close >= htfz2SellerLow and close >= sellerZoneLow))
+
+// Update zoneTxt with confluence info
+var string zoneTxtFinal = ""
+zoneTxtFinal := zoneTxt + (buyerConfluence ? " +HTF" : sellerConfluence ? " +HTF" : "")
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 9.6) FIXED HTF ZONE STRIPS
+// ═══════════════════════════════════════════════════════════════════════════
+
+chartTfSec = timeframe.in_seconds(timeframe.period)
+render1hStrips = showHTF1hStrips and chartTfSec < 3600
+render4hStrips = showHTF4hStrips and chartTfSec < 14400
+
+// 1H zone boundaries
+strip1hHigh  = request.security(syminfo.tickerid, "60",  ta.highest(high, fixedStripLookback)[1], barmerge.gaps_off, barmerge.lookahead_off)
+strip1hLow   = request.security(syminfo.tickerid, "60",  ta.lowest(low,   fixedStripLookback)[1], barmerge.gaps_off, barmerge.lookahead_off)
+strip1hRange = not na(strip1hHigh) and not na(strip1hLow) ? math.max(strip1hHigh - strip1hLow, syminfo.mintick * 20) : na
+strip1hBuyerHigh  = not na(strip1hRange) ? strip1hLow  + strip1hRange * buyerZonePct  : na
+strip1hSellerLow  = not na(strip1hRange) ? strip1hHigh - strip1hRange * sellerZonePct : na
+
+// 4H zone boundaries
+strip4hHigh  = request.security(syminfo.tickerid, "240", ta.highest(high, fixedStripLookback)[1], barmerge.gaps_off, barmerge.lookahead_off)
+strip4hLow   = request.security(syminfo.tickerid, "240", ta.lowest(low,   fixedStripLookback)[1], barmerge.gaps_off, barmerge.lookahead_off)
+strip4hRange = not na(strip4hHigh) and not na(strip4hLow) ? math.max(strip4hHigh - strip4hLow, syminfo.mintick * 20) : na
+strip4hBuyerHigh  = not na(strip4hRange) ? strip4hLow  + strip4hRange * buyerZonePct  : na
+strip4hSellerLow  = not na(strip4hRange) ? strip4hHigh - strip4hRange * sellerZonePct : na
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 10) PROBABILITY ENGINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Direction score (0-100)
+dirLong = (strongBullHTF ? 40.0 : bullHTF ? 25.0 : 5.0) +
+     (trendUp ? 20.0 : emaFast > emaMid ? 10.0 : 0.0) +
+     (bullFlow ? 15.0 : 0.0) +
+     (longUnderlyingBonus ? 15.0 : 0.0)
+
+dirShort = (strongBearHTF ? 40.0 : bearHTF ? 25.0 : 5.0) +
+     (trendDown ? 20.0 : emaFast < emaMid ? 10.0 : 0.0) +
+     (bearFlow ? 15.0 : 0.0) +
+     (shortUnderlyingBonus ? 15.0 : 0.0)
+
+// Location score (0-100)
+locLong = inBuyerCore ? 40.0 : inBuyerZone ? 30.0 : nearBuyerZone ? 20.0 : inNoEntry ? 5.0 : inSellerZone ? 0.0 : 10.0
+locShort = inSellerCore ? 40.0 : inSellerZone ? 30.0 : nearSellerZone ? 20.0 : inNoEntry ? 5.0 : inBuyerZone ? 0.0 : 10.0
+
+// Zone health bonus
+locLong  := locLong + (inBuyerZone or nearBuyerZone ? (buyerHealth == 3 ? 15.0 : buyerHealth == 2 ? 8.0 : 0.0) : 0.0)
+locShort := locShort + (inSellerZone or nearSellerZone ? (sellerHealth == 3 ? 15.0 : sellerHealth == 2 ? 8.0 : 0.0) : 0.0)
+
+// HTF zone confluence bonus
+locLong  := locLong + (buyerConfluence ? 12.0 : 0.0)
+locShort := locShort + (sellerConfluence ? 12.0 : 0.0)
+
+// Underlying confirmation bonus for options
+// (PUT in seller zone with bearish underlying = structurally correct location)
+locLong  := locLong + (longUnderlyingBonus ? 20.0 : 0.0)
+locShort := locShort + (shortUnderlyingBonus ? 20.0 : 0.0)
+
+// Trigger score (0-100) - what's happening now
+sweepLow  = low < ta.lowest(low[1], 10) and close > ta.lowest(low[1], 10)
+sweepHigh = high > ta.highest(high[1], 10) and close < ta.highest(high[1], 10)
+rejectionBull = lowerWickFrac >= 0.40 and closePos >= 0.60 and (inBuyerZone or nearBuyerZone)
+rejectionBear = upperWickFrac >= 0.40 and closePos <= 0.40 and (inSellerZone or nearSellerZone)
+
+trigLong = (sweepLow and inBuyerZone ? 40.0 : 0.0) +
+     (rejectionBull ? 25.0 : 0.0) +
+     (institutionalBuy ? 20.0 : 0.0) +
+     (close > emaFast and close[1] <= emaFast[1] ? 10.0 : 0.0)
+
+trigShort = (sweepHigh and inSellerZone ? 40.0 : 0.0) +
+     (rejectionBear ? 25.0 : 0.0) +
+     (institutionalSell ? 20.0 : 0.0) +
+     (close < emaFast and close[1] >= emaFast[1] ? 10.0 : 0.0)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 10.5) BREAKOUT / BREAKDOWN PROBABILITY
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Factors that increase breakout probability:
+// 1. Zone tested multiple times (health weak)
+// 2. Price compressing near zone boundary
+// 3. HTF trend aligned with break direction
+// 4. Volume building
+// 5. Range narrowing (consolidation)
+
+// Range compression detection
+rangeNarrowing = rangeBar < ta.sma(rangeBar, 10) * 0.70
+priceNearSellerZone = close >= sellerZoneLow - atr * 0.30 and close <= sellerZoneHigh
+priceNearBuyerZone = close <= buyerZoneHigh + atr * 0.30 and close >= buyerZoneLow
+
+// Volume building (higher volume on moves toward zone)
+volBuilding = ta.sma(volume, 5) > ta.sma(volume, 20) * 1.1
+
+// Breakout UP probability (seller zone breaking)
+breakoutUpProb = 0.0
+breakoutUpProb := breakoutUpProb + (sellerHealth == 1 ? 25.0 : sellerHealth == 2 ? 12.0 : 0.0)  // Weak zone
+breakoutUpProb := breakoutUpProb + (priceNearSellerZone ? 15.0 : 0.0)  // Price near zone
+// HTF or underlying aligned (use best available, don't double-count)
+breakoutUpProb := breakoutUpProb + (strongBullHTF or bullHTF ? 20.0 : longUnderlyingBonus ? 15.0 : 0.0)
+breakoutUpProb := breakoutUpProb + (volBuilding and bullFlow ? 15.0 : 0.0)  // Volume + flow
+breakoutUpProb := breakoutUpProb + (rangeNarrowing and priceNearSellerZone ? 10.0 : 0.0)  // Compression
+breakoutUpProb := breakoutUpProb + (sellerPressure ? 15.0 : 0.0)  // Recent pressure
+breakoutUpProb := f_clamp(breakoutUpProb, 0.0, 100.0)
+
+// Breakdown probability (buyer zone breaking)
+breakdownProb = 0.0
+breakdownProb := breakdownProb + (buyerHealth == 1 ? 25.0 : buyerHealth == 2 ? 12.0 : 0.0)  // Weak zone
+breakdownProb := breakdownProb + (priceNearBuyerZone ? 15.0 : 0.0)  // Price near zone
+// HTF or underlying aligned (use best available, don't double-count)
+breakdownProb := breakdownProb + (strongBearHTF or bearHTF ? 20.0 : shortUnderlyingBonus ? 15.0 : 0.0)
+breakdownProb := breakdownProb + (volBuilding and bearFlow ? 15.0 : 0.0)  // Volume + flow
+breakdownProb := breakdownProb + (rangeNarrowing and priceNearBuyerZone ? 10.0 : 0.0)  // Compression
+breakdownProb := breakdownProb + (buyerPressure ? 15.0 : 0.0)  // Recent pressure
+breakdownProb := f_clamp(breakdownProb, 0.0, 100.0)
+
+breakoutUpProbInt = int(math.round(breakoutUpProb))
+breakdownProbInt = int(math.round(breakdownProb))
+
+// Warning flags
+breakoutWarning = breakoutUpProbInt >= 50
+breakdownWarning = breakdownProbInt >= 50
+
+// Composite
+pLong  = int(math.round(f_clamp(dirLong * 0.35 + locLong * 0.35 + trigLong * 0.30, 0.0, 100.0)))
+pShort = int(math.round(f_clamp(dirShort * 0.35 + locShort * 0.35 + trigShort * 0.30, 0.0, 100.0)))
+
+// Next move estimation
+nearTarget = eqReady ? (close < eq ? eq : close < p1 ? p1 : p2) : (close < balMid ? balMid : sellerZoneLow)
+nearTargetDn = eqReady ? (close > eq ? eq : close > d1 ? d1 : d2) : (close > balMid ? balMid : buyerZoneHigh)
+
+distToTarget = close < balMid ? nearTarget - close : close - nearTargetDn
+distTxt = str.tostring(math.round(distToTarget, 2))
+
+nextMoveTxt = pLong > pShort + 10 ? (inBuyerZone ? "Likely bounce +" + distTxt : "Bias long +" + distTxt) :
+     pShort > pLong + 10 ? (inSellerZone ? "Likely reject -" + distTxt : "Bias short -" + distTxt) :
+     "Compression — wait"
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 11) SESSION STATE
+// ═══════════════════════════════════════════════════════════════════════════
+
+var int sessionBars = 0
+newSess = inSession and not inSession[1]
+if newSess
+    sessionBars := 1
+else if inSession
+    sessionBars += 1
+else
+    sessionBars := 0
+
+inMidday    = not na(time(timeframe.period, "1200-1315"))
+inPowerHour = not na(time(timeframe.period, "1430-1530"))
+
+sessionTxt = not inSession ? "CLOSED" : sessionBars <= 3 ? "OPEN DRIVE" : inMidday ? "MIDDAY" : inPowerHour ? "POWER HOUR" : "ACTIVE"
+sessionCol = sessionTxt == "OPEN DRIVE" ? color.aqua : sessionTxt == "MIDDAY" ? color.orange : sessionTxt == "POWER HOUR" ? color.yellow : sessionTxt == "ACTIVE" ? color.white : color.gray
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 12) PLOTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// EMAs — 3 plots
+plot(showEMAs ? emaFast : na, "Fast EMA", color=color.new(color.aqua, 25), linewidth=1)
+plot(showEMAs ? emaMid  : na, "Mid EMA",  color=color.new(color.orange, 25), linewidth=1)
+plot(showEMAs ? emaSlow : na, "Slow EMA", color=color.new(color.white, 55), linewidth=2)
+
+// VWAP — 1 plot
+plot(showVWAP ? vwapVal : na, "VWAP", color=color.new(color.yellow, 20), linewidth=1)
+
+// Reference levels — 3 plots
+plot(showPDLevels ? pdh : na, "PDH", color=color.new(color.red, 55), linewidth=1, style=plot.style_linebr)
+plot(showPDLevels ? pdl : na, "PDL", color=color.new(color.lime, 55), linewidth=1, style=plot.style_linebr)
+plot(showPDLevels ? pdc : na, "PDC", color=color.new(color.gray, 40), linewidth=1, style=plot.style_linebr)
+
+// Session EQ levels — 5 plots
+plot(showSessionBoxes and eqReady ? eq : na, "EQ", color=color.new(color.rgb(83, 173, 166), 15), linewidth=2, style=plot.style_linebr)
+plot(showSessionBoxes and eqReady ? p1 : na, "P1", color=color.new(color.purple, 35), linewidth=1, style=plot.style_linebr)
+plot(showSessionBoxes and eqReady ? p2 : na, "P2", color=color.new(color.red, 45), linewidth=1, style=plot.style_linebr)
+plot(showSessionBoxes and eqReady ? d1 : na, "D1", color=color.new(color.blue, 35), linewidth=1, style=plot.style_linebr)
+plot(showSessionBoxes and eqReady ? d2 : na, "D2", color=color.new(color.green, 45), linewidth=1, style=plot.style_linebr)
+
+// HTF Zone boundaries (subtle background) — 4 plots
+plot(useHTFZones and not na(htfz1SellerLow) ? htfz1SellerLow : na, "HTF1 Seller", color=color.new(color.red, 75), linewidth=1, style=plot.style_circles)
+plot(useHTFZones and not na(htfz1BuyerHigh) ? htfz1BuyerHigh : na, "HTF1 Buyer", color=color.new(color.lime, 75), linewidth=1, style=plot.style_circles)
+plot(useHTFZones and not na(htfz2SellerLow) ? htfz2SellerLow : na, "HTF2 Seller", color=color.new(color.red, 85), linewidth=2, style=plot.style_circles)
+plot(useHTFZones and not na(htfz2BuyerHigh) ? htfz2BuyerHigh : na, "HTF2 Buyer", color=color.new(color.lime, 85), linewidth=2, style=plot.style_circles)
+
+// Institutional labels
+if showInstLabels and barstate.isconfirmed and institutionalBuy and not institutionalBuy[1]
+    label.new(bar_index, low - atr * 0.25, "IB", style=label.style_label_up, color=color.new(color.teal, 10), textcolor=color.white, size=size.tiny)
+
+if showInstLabels and barstate.isconfirmed and institutionalSell and not institutionalSell[1]
+    label.new(bar_index, high + atr * 0.25, "IS", style=label.style_label_down, color=color.new(color.maroon, 10), textcolor=color.white, size=size.tiny)
+
+// Fake move labels - now with confidence level
+if showFakeMoveLabels and barstate.isconfirmed and fakeUpStrict and not inMidday
+    label.new(bar_index, high + atr * 0.20, "FAKE ↓", style=label.style_label_down, color=color.new(color.red, 0), textcolor=color.white, size=size.tiny)
+
+if showFakeMoveLabels and barstate.isconfirmed and fakeUpSoft and not fakeUpStrict and not inMidday
+    label.new(bar_index, high + atr * 0.20, "TRAP?", style=label.style_label_down, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+
+if showFakeMoveLabels and barstate.isconfirmed and fakeDnStrict and not inMidday
+    label.new(bar_index, low - atr * 0.20, "FAKE ↑", style=label.style_label_up, color=color.new(color.lime, 0), textcolor=color.white, size=size.tiny)
+
+if showFakeMoveLabels and barstate.isconfirmed and fakeDnSoft and not fakeDnStrict and not inMidday
+    label.new(bar_index, low - atr * 0.20, "TRAP?", style=label.style_label_up, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+
+// GENUINE MOVE labels - breakouts and strong impulses
+if showBreakoutLabels and barstate.isconfirmed and breakoutUp
+    label.new(bar_index, high + atr * 0.25, "BREAKOUT ↑", style=label.style_label_down, color=color.new(color.blue, 0), textcolor=color.white, size=size.small)
+
+if showBreakoutLabels and barstate.isconfirmed and breakoutDn
+    label.new(bar_index, low - atr * 0.25, "BREAKDOWN ↓", style=label.style_label_up, color=color.new(color.purple, 0), textcolor=color.white, size=size.small)
+
+if showBreakoutLabels and barstate.isconfirmed and strongBullMove and not breakoutUp and not institutionalBuy
+    label.new(bar_index, low - atr * 0.15, "IMPULSE", style=label.style_label_up, color=color.new(color.teal, 20), textcolor=color.white, size=size.tiny)
+
+if showBreakoutLabels and barstate.isconfirmed and strongBearMove and not breakoutDn and not institutionalSell
+    label.new(bar_index, high + atr * 0.15, "IMPULSE", style=label.style_label_down, color=color.new(color.maroon, 20), textcolor=color.white, size=size.tiny)
+
+// Zone pressure warnings
+var label lblPressureWarning = na
+if showPressureWarning and barstate.islast
+    if not na(lblPressureWarning)
+        label.delete(lblPressureWarning)
+    if sellerPressure and breakoutWarning
+        lblPressureWarning := label.new(bar_index + 3, sellerZoneLow, "⚠ BREAK?\n" + str.tostring(breakoutUpProbInt) + "%", style=label.style_label_left, color=color.new(color.yellow, 10), textcolor=color.black, size=size.tiny)
+    else if buyerPressure and breakdownWarning
+        lblPressureWarning := label.new(bar_index + 3, buyerZoneHigh, "⚠ BREAK?\n" + str.tostring(breakdownProbInt) + "%", style=label.style_label_left, color=color.new(color.yellow, 10), textcolor=color.black, size=size.tiny)
+
+// Supertrend — 1 plot
+[stVal, stDir] = ta.supertrend(stMult, stAtrLen)
+stCol = stDir == -1 ? color.new(color.green, 0) : color.new(color.red, 0)
+plot(showSupertrend ? stVal : na, "Supertrend", color=stCol, linewidth=2)
+
+// Confluent zone background highlight (LTF zone aligns with fixed HTF strip)
+strip1hBuyerConf  = render1hStrips and not na(strip1hBuyerHigh) and inBuyerZone and close <= strip1hBuyerHigh
+strip4hBuyerConf  = render4hStrips and not na(strip4hBuyerHigh) and inBuyerZone and close <= strip4hBuyerHigh
+strip1hSellerConf = render1hStrips and not na(strip1hSellerLow) and inSellerZone and close >= strip1hSellerLow
+strip4hSellerConf = render4hStrips and not na(strip4hSellerLow) and inSellerZone and close >= strip4hSellerLow
+confBuyerBg  = showConfluentBg and (strip1hBuyerConf or strip4hBuyerConf or buyerConfluence)
+confSellerBg = showConfluentBg and (strip1hSellerConf or strip4hSellerConf or sellerConfluence)
+bgcolor(confBuyerBg  ? color.new(color.teal, 88) : na, title="Confluent Demand BG")
+bgcolor(confSellerBg ? color.new(color.red,  88) : na, title="Confluent Supply BG")
+
+// Candle coloring — 1 plot
+candleCol = showCandleColor ? (bullImpulse ? color.rgb(76, 126, 255) : bearImpulse ? color.rgb(20, 20, 20) : trapCandle ? color.rgb(245, 213, 59) : na) : na
+barcolor(candleCol)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 13) ZONE BOXES
+// ═══════════════════════════════════════════════════════════════════════════
+
+var box bxBuyer  = na
+var box bxSeller = na
+var box bxNoEntry = na
+
+if barstate.isfirst
+    bxBuyer  := box.new(bar_index, buyerZoneHigh, bar_index + 1, buyerZoneLow, bgcolor=color.new(color.lime, 90), border_color=color.new(color.lime, 60))
+    bxSeller := box.new(bar_index, sellerZoneHigh, bar_index + 1, sellerZoneLow, bgcolor=color.new(color.red, 90), border_color=color.new(color.red, 60))
+    bxNoEntry := box.new(bar_index, noEntryHigh, bar_index + 1, noEntryLow, bgcolor=color.new(color.gray, 94), border_color=color.new(color.gray, 80))
+
+if showZoneBoxes
+    // Buyer zone — dim if invalidated
+    buyerBgAlpha  = dimInvalidated and buyerZoneInvalid ? 94 : (buyerHealth == 3 ? 80 : buyerHealth == 2 ? 85 : 90)
+    buyerBrdCol   = dimInvalidated and buyerZoneInvalid ? color.new(color.gray, 70) : f_healthCol(buyerHealth)
+    buyerBgCol    = dimInvalidated and buyerZoneInvalid ? color.new(color.gray, buyerBgAlpha) : color.new(color.lime, buyerBgAlpha)
+    box.set_left(bxBuyer, bar_index - zoneLookback)
+    box.set_right(bxBuyer, bar_index + 5)
+    box.set_top(bxBuyer, buyerZoneHigh)
+    box.set_bottom(bxBuyer, buyerZoneLow)
+    box.set_bgcolor(bxBuyer, buyerBgCol)
+    box.set_border_color(bxBuyer, buyerBrdCol)
+
+    // Seller zone — dim if invalidated
+    sellerBgAlpha = dimInvalidated and sellerZoneInvalid ? 94 : (sellerHealth == 3 ? 80 : sellerHealth == 2 ? 85 : 90)
+    sellerBrdCol  = dimInvalidated and sellerZoneInvalid ? color.new(color.gray, 70) : f_healthCol(sellerHealth)
+    sellerBgCol   = dimInvalidated and sellerZoneInvalid ? color.new(color.gray, sellerBgAlpha) : color.new(color.red, sellerBgAlpha)
+    box.set_left(bxSeller, bar_index - zoneLookback)
+    box.set_right(bxSeller, bar_index + 5)
+    box.set_top(bxSeller, sellerZoneHigh)
+    box.set_bottom(bxSeller, sellerZoneLow)
+    box.set_bgcolor(bxSeller, sellerBgCol)
+    box.set_border_color(bxSeller, sellerBrdCol)
+
+    box.set_left(bxNoEntry, bar_index - zoneLookback)
+    box.set_right(bxNoEntry, bar_index + 5)
+    box.set_top(bxNoEntry, noEntryHigh)
+    box.set_bottom(bxNoEntry, noEntryLow)
+else
+    box.set_bgcolor(bxBuyer, color.new(color.lime, 100))
+    box.set_border_color(bxBuyer, color.new(color.lime, 100))
+    box.set_bgcolor(bxSeller, color.new(color.red, 100))
+    box.set_border_color(bxSeller, color.new(color.red, 100))
+    box.set_bgcolor(bxNoEntry, color.new(color.gray, 100))
+    box.set_border_color(bxNoEntry, color.new(color.gray, 100))
+
+// Zone health labels on boxes
+var label lblBuyerHealth  = na
+var label lblSellerHealth = na
+
+if barstate.islast and showZoneBoxes
+    if not na(lblBuyerHealth)
+        label.delete(lblBuyerHealth)
+    if not na(lblSellerHealth)
+        label.delete(lblSellerHealth)
+    lblBuyerHealth  := label.new(bar_index + 6, (buyerZoneHigh + buyerZoneLow) / 2.0, f_healthTxt(buyerHealth), style=label.style_label_left, color=f_healthCol(buyerHealth), textcolor=color.white, size=size.tiny)
+    lblSellerHealth := label.new(bar_index + 6, (sellerZoneHigh + sellerZoneLow) / 2.0, f_healthTxt(sellerHealth), style=label.style_label_left, color=f_healthCol(sellerHealth), textcolor=color.white, size=size.tiny)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 13.5) FIXED HTF ZONE STRIP BOXES
+// ═══════════════════════════════════════════════════════════════════════════
+
+var box bxStrip1hBuyer  = na
+var box bxStrip1hSeller = na
+var box bxStrip4hBuyer  = na
+var box bxStrip4hSeller = na
+
+if barstate.isfirst
+    bxStrip1hBuyer  := box.new(bar_index, 0, bar_index + 1, 0, bgcolor=color.new(color.teal, 92), border_color=color.new(color.teal, 60), border_width=1)
+    bxStrip1hSeller := box.new(bar_index, 0, bar_index + 1, 0, bgcolor=color.new(color.maroon, 92), border_color=color.new(color.maroon, 60), border_width=1)
+    bxStrip4hBuyer  := box.new(bar_index, 0, bar_index + 1, 0, bgcolor=color.new(color.blue, 92), border_color=color.new(color.blue, 60), border_width=1)
+    bxStrip4hSeller := box.new(bar_index, 0, bar_index + 1, 0, bgcolor=color.new(color.purple, 92), border_color=color.new(color.purple, 60), border_width=1)
+
+// 1H buyer strip
+if render1hStrips and not na(strip1hBuyerHigh) and not na(strip1hLow)
+    box.set_left(bxStrip1hBuyer, bar_index - zoneLookback)
+    box.set_right(bxStrip1hBuyer, bar_index + 5)
+    box.set_top(bxStrip1hBuyer, strip1hBuyerHigh)
+    box.set_bottom(bxStrip1hBuyer, strip1hLow)
+    box.set_bgcolor(bxStrip1hBuyer, color.new(color.teal, 92))
+    box.set_border_color(bxStrip1hBuyer, color.new(color.teal, 60))
+else
+    box.set_bgcolor(bxStrip1hBuyer, color.new(color.teal, 100))
+    box.set_border_color(bxStrip1hBuyer, color.new(color.teal, 100))
+
+// 1H seller strip
+if render1hStrips and not na(strip1hSellerLow) and not na(strip1hHigh)
+    box.set_left(bxStrip1hSeller, bar_index - zoneLookback)
+    box.set_right(bxStrip1hSeller, bar_index + 5)
+    box.set_top(bxStrip1hSeller, strip1hHigh)
+    box.set_bottom(bxStrip1hSeller, strip1hSellerLow)
+    box.set_bgcolor(bxStrip1hSeller, color.new(color.maroon, 92))
+    box.set_border_color(bxStrip1hSeller, color.new(color.maroon, 60))
+else
+    box.set_bgcolor(bxStrip1hSeller, color.new(color.maroon, 100))
+    box.set_border_color(bxStrip1hSeller, color.new(color.maroon, 100))
+
+// 4H buyer strip
+if render4hStrips and not na(strip4hBuyerHigh) and not na(strip4hLow)
+    box.set_left(bxStrip4hBuyer, bar_index - zoneLookback)
+    box.set_right(bxStrip4hBuyer, bar_index + 5)
+    box.set_top(bxStrip4hBuyer, strip4hBuyerHigh)
+    box.set_bottom(bxStrip4hBuyer, strip4hLow)
+    box.set_bgcolor(bxStrip4hBuyer, color.new(color.blue, 92))
+    box.set_border_color(bxStrip4hBuyer, color.new(color.blue, 60))
+else
+    box.set_bgcolor(bxStrip4hBuyer, color.new(color.blue, 100))
+    box.set_border_color(bxStrip4hBuyer, color.new(color.blue, 100))
+
+// 4H seller strip
+if render4hStrips and not na(strip4hSellerLow) and not na(strip4hHigh)
+    box.set_left(bxStrip4hSeller, bar_index - zoneLookback)
+    box.set_right(bxStrip4hSeller, bar_index + 5)
+    box.set_top(bxStrip4hSeller, strip4hHigh)
+    box.set_bottom(bxStrip4hSeller, strip4hSellerLow)
+    box.set_bgcolor(bxStrip4hSeller, color.new(color.purple, 92))
+    box.set_border_color(bxStrip4hSeller, color.new(color.purple, 60))
+else
+    box.set_bgcolor(bxStrip4hSeller, color.new(color.purple, 100))
+    box.set_border_color(bxStrip4hSeller, color.new(color.purple, 100))
+
+// Labels for HTF strip zones
+var label lblStrip1hBuyer  = na
+var label lblStrip1hSeller = na
+var label lblStrip4hBuyer  = na
+var label lblStrip4hSeller = na
+
+if barstate.islast
+    if not na(lblStrip1hBuyer)
+        label.delete(lblStrip1hBuyer)
+    if not na(lblStrip1hSeller)
+        label.delete(lblStrip1hSeller)
+    if not na(lblStrip4hBuyer)
+        label.delete(lblStrip4hBuyer)
+    if not na(lblStrip4hSeller)
+        label.delete(lblStrip4hSeller)
+    if render1hStrips and not na(strip1hBuyerHigh) and not na(strip1hLow)
+        lblStrip1hBuyer := label.new(bar_index + 7, (strip1hBuyerHigh + strip1hLow) / 2.0, "1H B", style=label.style_label_left, color=color.new(color.teal, 30), textcolor=color.white, size=size.tiny)
+    if render1hStrips and not na(strip1hSellerLow) and not na(strip1hHigh)
+        lblStrip1hSeller := label.new(bar_index + 7, (strip1hHigh + strip1hSellerLow) / 2.0, "1H S", style=label.style_label_left, color=color.new(color.maroon, 30), textcolor=color.white, size=size.tiny)
+    if render4hStrips and not na(strip4hBuyerHigh) and not na(strip4hLow)
+        lblStrip4hBuyer := label.new(bar_index + 7, (strip4hBuyerHigh + strip4hLow) / 2.0, "4H B", style=label.style_label_left, color=color.new(color.blue, 30), textcolor=color.white, size=size.tiny)
+    if render4hStrips and not na(strip4hSellerLow) and not na(strip4hHigh)
+        lblStrip4hSeller := label.new(bar_index + 7, (strip4hHigh + strip4hSellerLow) / 2.0, "4H S", style=label.style_label_left, color=color.new(color.purple, 30), textcolor=color.white, size=size.tiny)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 14) CONTEXT TABLE
+// ═══════════════════════════════════════════════════════════════════════════
+
+var table tbl = table.new(tableAnchor, 2, 18, bgcolor=color.new(color.black, 55), border_color=color.new(color.gray, 65), border_width=1)
+
+if showTable and barstate.islast
+    r = 0
+    table.cell(tbl, 0, r, "CONTEXT MAP", text_color=color.white, text_size=tableTxtSize, bgcolor=color.new(color.navy, 30))
+    table.cell(tbl, 1, r, assetTxt + " | " + timeframe.period, text_color=color.white, text_size=tableTxtSize, bgcolor=color.new(color.navy, 30))
+    r += 1
+
+    table.cell(tbl, 0, r, "HTF Bias", text_color=color.gray, text_size=tableTxtSize)
+    htfDetailTxt = htf1Txt + " | " + htf2Txt + (uBiasTxt != "" ? " | " + uBiasTxt : "")
+    table.cell(tbl, 1, r, htfBiasTxt + " (" + htfDetailTxt + ")", text_color=htfBiasCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Zone", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, zoneTxtFinal, text_color=zoneCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Zone Health", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, activeZoneHealthTxt, text_color=activeZoneHealthCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Flow", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, flowTxt, text_color=flowCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Strength", text_color=color.gray, text_size=tableTxtSize)
+    sCol = strengthInt >= 65 ? color.lime : strengthInt >= 40 ? color.yellow : color.gray
+    table.cell(tbl, 1, r, str.tostring(strengthInt) + " / 100", text_color=sCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "P(Long)", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, str.tostring(pLong) + "%", text_color=pLong >= 55 ? color.lime : pLong >= 40 ? color.yellow : color.gray, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "P(Short)", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, str.tostring(pShort) + "%", text_color=pShort >= 55 ? color.red : pShort >= 40 ? color.yellow : color.gray, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Next Move", text_color=color.gray, text_size=tableTxtSize)
+    nmCol = pLong > pShort + 10 ? color.lime : pShort > pLong + 10 ? color.red : color.yellow
+    table.cell(tbl, 1, r, nextMoveTxt, text_color=nmCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Trend", text_color=color.gray, text_size=tableTxtSize)
+    tCol = trendUp ? color.lime : trendDown ? color.red : color.gray
+    table.cell(tbl, 1, r, trendUp ? "UP" : trendDown ? "DOWN" : "MIXED", text_color=tCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Session", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, sessionTxt, text_color=sessionCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Asset", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, assetTxt + (useUnderlying ? " (" + underlyingSymbol + ")" : ""), text_color=color.white, text_size=tableTxtSize)
+    r += 1
+
+    // EQ context
+    eqTxt = eqReady ? "EQ " + str.tostring(eq, format.mintick) : "EQ —"
+    table.cell(tbl, 0, r, "EQ", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, eqTxt, text_color=color.aqua, text_size=tableTxtSize)
+    r += 1
+
+    // Breakout/Breakdown probability
+    table.cell(tbl, 0, r, "Break↑ Prob", text_color=color.gray, text_size=tableTxtSize)
+    boCol = breakoutUpProbInt >= 50 ? color.yellow : breakoutUpProbInt >= 30 ? color.orange : color.gray
+    table.cell(tbl, 1, r, str.tostring(breakoutUpProbInt) + "%", text_color=boCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Break↓ Prob", text_color=color.gray, text_size=tableTxtSize)
+    bdCol = breakdownProbInt >= 50 ? color.yellow : breakdownProbInt >= 30 ? color.orange : color.gray
+    table.cell(tbl, 1, r, str.tostring(breakdownProbInt) + "%", text_color=bdCol, text_size=tableTxtSize)
+    r += 1
+
+    // Zone test counts
+    table.cell(tbl, 0, r, "Buyer Tests", text_color=color.gray, text_size=tableTxtSize)
+    btCol = buyerTestCount >= 4 ? color.orange : buyerTestCount >= 2 ? color.yellow : color.lime
+    table.cell(tbl, 1, r, str.tostring(buyerTestCount), text_color=btCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Seller Tests", text_color=color.gray, text_size=tableTxtSize)
+    stTestCol = sellerTestCount >= 4 ? color.orange : sellerTestCount >= 2 ? color.yellow : color.lime
+    table.cell(tbl, 1, r, str.tostring(sellerTestCount), text_color=stTestCol, text_size=tableTxtSize)
+
+else if not showTable and barstate.islast
+    table.clear(tbl, 0, 0, 1, 17)

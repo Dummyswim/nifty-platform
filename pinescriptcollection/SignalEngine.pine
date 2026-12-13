@@ -1,0 +1,1225 @@
+//@version=6
+indicator("Signal Engine", shorttitle="SIG", overlay=true, max_boxes_count=50, max_labels_count=300, max_lines_count=100)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 1) INPUTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ── Asset ──────────────────────────────────────────────────────────────────
+grpAsset = "Asset"
+chartMode       = input.string("Auto", "Chart Mode", options=["Auto", "Spot/Future", "Option"], group=grpAsset)
+underlyingSymbol = input.symbol("NSE:NIFTY", "Underlying Symbol (for options)", group=grpAsset)
+
+// ── HTF Bias ───────────────────────────────────────────────────────────────
+grpHTF = "HTF Bias"
+htf1Tf       = input.timeframe("60",  "HTF 1", group=grpHTF)
+htf2Tf       = input.timeframe("240", "HTF 2", group=grpHTF)
+htfEmaLen    = input.int(200, "HTF EMA Length", minval=20, group=grpHTF)
+htfFastLen   = input.int(9,   "HTF Fast EMA",  minval=3, group=grpHTF)
+htfMidLen    = input.int(21,  "HTF Mid EMA",   minval=5, group=grpHTF)
+
+// ── Structure ──────────────────────────────────────────────────────────────
+grpStruct = "Structure"
+zoneLookback = input.int(30,    "Zone Lookback", minval=10, maxval=200, group=grpStruct)
+buyerPct     = input.float(0.30, "Buyer Zone %", minval=0.10, maxval=0.45, step=0.01, group=grpStruct)
+sellerPct    = input.float(0.30, "Seller Zone %", minval=0.10, maxval=0.45, step=0.01, group=grpStruct)
+zoneNearATR  = input.float(0.20, "Near-Zone Buffer x ATR", minval=0.0, maxval=1.0, step=0.05, group=grpStruct)
+swingLen     = input.int(3,     "Pivot Lookback", minval=2, maxval=10, group=grpStruct)
+liqCap       = input.int(10,    "Max Liquidity Levels", minval=3, maxval=20, group=grpStruct)
+
+// ── EMAs ───────────────────────────────────────────────────────────────────
+grpEMA = "EMAs"
+emaFastLen = input.int(9,  "Fast EMA", minval=2, group=grpEMA)
+emaMidLen  = input.int(21, "Mid EMA",  minval=5, group=grpEMA)
+emaSlowLen = input.int(55, "Slow EMA", minval=10, group=grpEMA)
+
+// ── Signal Tuning ──────────────────────────────────────────────────────────
+grpSig = "Signal Tuning"
+wickThresh    = input.float(0.35, "Rejection Wick Threshold", minval=0.20, maxval=0.80, step=0.05, group=grpSig)
+bodyThresh    = input.float(0.50, "Displacement Body Threshold", minval=0.30, maxval=0.90, step=0.05, group=grpSig)
+fvgBodyThresh = input.float(0.55, "FVG Body Threshold", minval=0.30, maxval=0.90, step=0.05, group=grpSig)
+fvgVolMult    = input.float(1.00, "FVG Candle Size x ATR", minval=0.50, maxval=3.0, step=0.1, group=grpSig)
+instVolMult   = input.float(1.30, "Institutional Vol Mult", minval=1.0, maxval=5.0, step=0.1, group=grpSig)
+antiChaseATR  = input.float(1.60, "Anti-Chase Distance x ATR", minval=0.5, maxval=4.0, step=0.1, group=grpSig)
+cooldownBars  = input.int(7,      "Signal Cooldown Bars", minval=0, maxval=60, group=grpSig)
+trailATR      = input.float(1.20, "Trail Stop x ATR (after T1)", minval=0.3, maxval=5.0, step=0.1, group=grpSig)
+maxSLATR      = input.float(2.00, "Max Stop Distance x ATR", minval=0.5, maxval=5.0, step=0.1, group=grpSig)
+bosLen        = input.int(4,      "Micro-BOS Lookback", minval=2, maxval=20, group=grpSig, tooltip="Bars for close > highest-high check. Adds +10 trigger bonus, not a gate.")
+useZoneTargets = input.bool(true, "Use Zone-Based TP", group=grpSig, tooltip="TP1 targets nearest opposite zone instead of fixed R:R when available")
+
+// ── Expiry ─────────────────────────────────────────────────────────────────
+grpExpiry = "Signal Expiry"
+reversalExpiry     = input.int(15, "Reversal Expiry Bars", minval=2, maxval=60, group=grpExpiry)
+continuationExpiry = input.int(12, "Continuation Expiry Bars", minval=2, maxval=60, group=grpExpiry)
+sweepExpiry        = input.int(10, "Sweep Expiry Bars", minval=2, maxval=60, group=grpExpiry)
+momentumExpiry     = input.int(8,  "Momentum Expiry Bars", minval=2, maxval=60, group=grpExpiry)
+
+// ── Session ────────────────────────────────────────────────────────────────
+grpSess = "Session"
+useSession   = input.bool(true, "Use Session Filter", group=grpSess)
+sessionStr   = input.session("0915-1530", "Main Session", group=grpSess)
+avoidFirst   = input.int(2, "Avoid First N Bars", minval=0, maxval=10, group=grpSess)
+useMidday    = input.bool(true, "Avoid Midday Chop", group=grpSess)
+middayStr    = input.session("1200-1315", "Midday Window", group=grpSess)
+
+// ── Visuals ────────────────────────────────────────────────────────────────
+grpVis = "Visuals"
+showTable    = input.bool(true,  "Show Signal Table", group=grpVis)
+tablePos     = input.string("Top Right", "Table Position", options=["Top Left", "Top Center", "Top Right", "Bottom Left", "Bottom Center", "Bottom Right"], group=grpVis)
+tableSize    = input.string("Tiny", "Table Text Size", options=["Tiny", "Small"], group=grpVis)
+showExecBox  = input.bool(true,  "Show Entry/Stop/Target Visuals", group=grpVis)
+showLiqLevels = input.bool(true, "Show Nearest Liquidity", group=grpVis)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 2) HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+sec_confirmed(tf, expr) =>
+    request.security(syminfo.tickerid, tf, expr[1], barmerge.gaps_off, barmerge.lookahead_off)
+
+sec_sym_confirmed(sym, tf, expr) =>
+    request.security(sym, tf, expr[1], barmerge.gaps_off, barmerge.lookahead_off)
+
+f_clamp(v, lo, hi) => math.max(lo, math.min(hi, v))
+f_fmt(v) => na(v) ? "—" : str.tostring(v, format.mintick)
+safeDiv(n, d) => d != 0 ? n / d : na
+
+tableAnchor = switch tablePos
+    "Top Left"      => position.top_left
+    "Top Center"    => position.top_center
+    "Top Right"     => position.top_right
+    "Bottom Left"   => position.bottom_left
+    "Bottom Center" => position.bottom_center
+    => position.bottom_right
+
+tableTxtSize = tableSize == "Tiny" ? size.tiny : size.small
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 3) ASSET DETECTION
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Detect option type from ticker SUFFIX (NSE: NIFTY24500CE / NIFTY24500PE)
+// Using suffix avoids false positives from "CE"/"PE" appearing inside other words
+tickerUpper = str.upper(syminfo.ticker)
+tickerLen   = str.length(tickerUpper)
+tickerSuffix = tickerLen >= 2 ? str.substring(tickerUpper, tickerLen - 2) : ""
+descUpper = str.upper(syminfo.description)
+
+// CE/PE at end of ticker (NSE convention) or CALL/PUT as word in description (international)
+hasCE = tickerSuffix == "CE" or str.contains(descUpper, "CALL")
+hasPE = tickerSuffix == "PE" or str.contains(descUpper, "PUT")
+
+autoOption = syminfo.type == "option" or hasCE or hasPE
+isOption = chartMode == "Option" or (chartMode == "Auto" and autoOption)
+
+// CALL/PUT classification — only meaningful when isOption is true
+// If somehow both match, don't classify (safer than guessing wrong)
+isPut  = isOption and hasPE and not hasCE
+isCall = isOption and hasCE and not hasPE
+
+useUnderlying = isOption and underlyingSymbol != ""
+
+// Warn if the underlying symbol looks like an option itself (CE/PE suffix)
+// This means the user accidentally set it to the option contract instead of the spot index
+underlyingUpper = str.upper(underlyingSymbol)
+underlyingLen   = str.length(underlyingUpper)
+underlyingSuffix2 = underlyingLen >= 2 ? str.substring(underlyingUpper, underlyingLen - 2) : ""
+// Check if underlying ends with digits+CE/PE pattern (option-like symbol)
+underlyingLooksOption = (str.contains(underlyingUpper, "CE") and str.length(underlyingUpper) > 10) or (str.contains(underlyingUpper, "PE") and str.length(underlyingUpper) > 10) or str.contains(underlyingUpper, "PUT") or str.contains(underlyingUpper, "CALL")
+underlyingWarn = useUnderlying and underlyingLooksOption
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 4) CORE SERIES
+// ═══════════════════════════════════════════════════════════════════════════
+
+atr       = ta.atr(14)
+rangeBar  = math.max(high - low, syminfo.mintick)
+bodySize  = math.abs(close - open)
+bodyFrac  = bodySize / rangeBar
+upperWick = high - math.max(open, close)
+lowerWick = math.min(open, close) - low
+upperWickFrac = upperWick / rangeBar
+lowerWickFrac = lowerWick / rangeBar
+closePos  = (close - low) / rangeBar
+bullCandle = close > open
+bearCandle = close < open
+
+emaFast = ta.ema(close, emaFastLen)
+emaMid  = ta.ema(close, emaMidLen)
+emaSlow = ta.ema(close, emaSlowLen)
+vwapVal = ta.vwap(hlc3)
+volMA   = ta.sma(volume, 20)
+relVol  = na(volMA) or volMA == 0.0 ? 1.0 : volume / volMA
+
+trendUp   = emaFast > emaMid and emaMid > emaSlow
+trendDown = emaFast < emaMid and emaMid < emaSlow
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 5) HTF BIAS ENGINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+htf1Close = sec_confirmed(htf1Tf, close)
+htf1Fast  = sec_confirmed(htf1Tf, ta.ema(close, htfFastLen))
+htf1Mid   = sec_confirmed(htf1Tf, ta.ema(close, htfMidLen))
+htf1Ema   = sec_confirmed(htf1Tf, ta.ema(close, htfEmaLen))
+htf2Close = sec_confirmed(htf2Tf, close)
+htf2Fast  = sec_confirmed(htf2Tf, ta.ema(close, htfFastLen))
+htf2Mid   = sec_confirmed(htf2Tf, ta.ema(close, htfMidLen))
+htf2Ema   = sec_confirmed(htf2Tf, ta.ema(close, htfEmaLen))
+
+htf1Bias = htf1Close > htf1Ema and htf1Fast > htf1Mid ? 1 : htf1Close < htf1Ema and htf1Fast < htf1Mid ? -1 : 0
+htf2Bias = htf2Close > htf2Ema and htf2Fast > htf2Mid ? 1 : htf2Close < htf2Ema and htf2Fast < htf2Mid ? -1 : 0
+
+u1Bias = 0
+u2Bias = 0
+if useUnderlying
+    u1C = sec_sym_confirmed(underlyingSymbol, htf1Tf, close)
+    u1F = sec_sym_confirmed(underlyingSymbol, htf1Tf, ta.ema(close, htfFastLen))
+    u1M = sec_sym_confirmed(underlyingSymbol, htf1Tf, ta.ema(close, htfMidLen))
+    u1E = sec_sym_confirmed(underlyingSymbol, htf1Tf, ta.ema(close, htfEmaLen))
+    u2C = sec_sym_confirmed(underlyingSymbol, htf2Tf, close)
+    u2F = sec_sym_confirmed(underlyingSymbol, htf2Tf, ta.ema(close, htfFastLen))
+    u2M = sec_sym_confirmed(underlyingSymbol, htf2Tf, ta.ema(close, htfMidLen))
+    u2E = sec_sym_confirmed(underlyingSymbol, htf2Tf, ta.ema(close, htfEmaLen))
+    u1Bias := not na(u1C) ? (u1C > u1E and u1F > u1M ? 1 : u1C < u1E and u1F < u1M ? -1 : 0) : 0
+    u2Bias := not na(u2C) ? (u2C > u2E and u2F > u2M ? 1 : u2C < u2E and u2F < u2M ? -1 : 0) : 0
+
+bullCount = (htf1Bias == 1 ? 1 : 0) + (htf2Bias == 1 ? 1 : 0)
+bearCount = (htf1Bias == -1 ? 1 : 0) + (htf2Bias == -1 ? 1 : 0)
+strongBullHTF = bullCount == 2
+strongBearHTF = bearCount == 2
+bullHTF = bullCount >= 1 and bearCount == 0
+bearHTF = bearCount >= 1 and bullCount == 0
+htfLongOk  = bullHTF or strongBullHTF
+htfShortOk = bearHTF or strongBearHTF
+htfNeutral = not htfLongOk and not htfShortOk
+
+// Underlying bias check - inverted for PUT options since PUT price rises when underlying falls
+// For CALL: LONG allowed when underlying bullish, SHORT allowed when underlying bearish
+// For PUT:  LONG allowed when underlying bearish, SHORT allowed when underlying bullish
+// RELAXED: require only ONE TF to agree (not both). The strict version blocked LONGs
+// when 4H was still bullish from morning but 1H had already turned — killing the whole move.
+// The `underlyingConfirmsLong` (both TFs) is still used for bonus scoring + bypasses.
+longUnderlyingOk  = not useUnderlying or (isPut ? (u1Bias <= 0 or u2Bias <= 0) : (u1Bias >= 0 or u2Bias >= 0))
+shortUnderlyingOk = not useUnderlying or (isPut ? (u1Bias >= 0 or u2Bias >= 0) : (u1Bias <= 0 or u2Bias <= 0))
+
+// Strong underlying confirmation — underlying BOTH timeframes agree WITH the option direction
+// This flag means: "the underlying move is real and strong, trust the option's price action"
+underlyingConfirmsLong = useUnderlying and (isPut ? (u1Bias == -1 and u2Bias == -1) : (u1Bias == 1 and u2Bias == 1))
+underlyingConfirmsShort = useUnderlying and (isPut ? (u1Bias == 1 and u2Bias == 1) : (u1Bias == -1 and u2Bias == -1))
+
+// Softer underlying confirmation — at least ONE timeframe agrees (used for no-entry bypass)
+// Catches the case where 4H hasn't flipped yet but 1H is already trending
+underlyingSoftLong = useUnderlying and (isPut ? (u1Bias == -1 or u2Bias == -1) : (u1Bias == 1 or u2Bias == 1))
+underlyingSoftShort = useUnderlying and (isPut ? (u1Bias == 1 or u2Bias == 1) : (u1Bias == -1 or u2Bias == -1))
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 6) ZONES
+// ═══════════════════════════════════════════════════════════════════════════
+
+balHigh = ta.highest(high, zoneLookback)
+balLow  = ta.lowest(low, zoneLookback)
+balRange = math.max(balHigh - balLow, syminfo.mintick * 20)
+balMid  = (balHigh + balLow) * 0.5
+
+buyerZoneLow   = balLow
+buyerZoneHigh  = balLow + balRange * buyerPct
+sellerZoneLow  = balHigh - balRange * sellerPct
+sellerZoneHigh = balHigh
+noEntryLow     = buyerZoneHigh
+noEntryHigh    = sellerZoneLow
+
+inBuyerZone  = close <= buyerZoneHigh or low <= buyerZoneHigh + atr * 0.05
+inSellerZone = close >= sellerZoneLow or high >= sellerZoneLow - atr * 0.05
+nearBuyer    = close <= buyerZoneHigh + atr * zoneNearATR
+nearSeller   = close >= sellerZoneLow - atr * zoneNearATR
+noEntryValid = noEntryHigh > noEntryLow
+inNoEntry    = noEntryValid and close > noEntryLow and close < noEntryHigh
+
+// Zone health — persistent test counting with zone-shift resets
+var int buyerTestCount  = 0
+var int sellerTestCount = 0
+var float lastBuyerZoneHigh = na
+var float lastSellerZoneLow = na
+
+// Reset counts when zone boundaries shift significantly (new balance range)
+zoneShiftBuyer  = na(lastBuyerZoneHigh) or math.abs(buyerZoneHigh - lastBuyerZoneHigh) > atr * 0.5
+zoneShiftSeller = na(lastSellerZoneLow) or math.abs(sellerZoneLow - lastSellerZoneLow) > atr * 0.5
+if zoneShiftBuyer
+    buyerTestCount := 0
+    lastBuyerZoneHigh := buyerZoneHigh
+if zoneShiftSeller
+    sellerTestCount := 0
+    lastSellerZoneLow := sellerZoneLow
+
+// Detect actual zone tests (wick into zone + close back out)
+buyerTouched  = low <= buyerZoneHigh + atr * 0.05 and close > buyerZoneHigh and low[1] > buyerZoneHigh + atr * 0.05
+sellerTouched = high >= sellerZoneLow - atr * 0.05 and close < sellerZoneLow and high[1] < sellerZoneLow - atr * 0.05
+if buyerTouched and barstate.isconfirmed
+    buyerTestCount += 1
+if sellerTouched and barstate.isconfirmed
+    sellerTestCount += 1
+
+// Health: 3=STRONG (0-1 tests), 2=TESTED (2-3), 1=WEAK (4+)
+buyerHealth  = buyerTestCount <= 1 ? 3 : buyerTestCount <= 3 ? 2 : 1
+sellerHealth = sellerTestCount <= 1 ? 3 : sellerTestCount <= 3 ? 2 : 1
+
+// Zone pressure: multiple tests in short time = zone likely to break
+buyerPressure  = buyerTestCount >= 2 and not na(ta.barssince(buyerTouched)) and ta.barssince(buyerTouched) <= 5
+sellerPressure = sellerTestCount >= 2 and not na(ta.barssince(sellerTouched)) and ta.barssince(sellerTouched) <= 5
+
+f_healthTxt(h) =>
+    h == 3 ? "STRONG" : h == 2 ? "TESTED" : "WEAK"
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 7) LIQUIDITY POOLS
+// ═══════════════════════════════════════════════════════════════════════════
+
+var float[] topLiq = array.new_float()
+var float[] botLiq = array.new_float()
+
+ph = ta.pivothigh(high, swingLen, swingLen)
+pl = ta.pivotlow(low, swingLen, swingLen)
+
+if not na(ph)
+    array.push(topLiq, ph)
+    if array.size(topLiq) > liqCap
+        array.remove(topLiq, 0)
+
+if not na(pl)
+    array.push(botLiq, pl)
+    if array.size(botLiq) > liqCap
+        array.remove(botLiq, 0)
+
+// Mitigate on close-through
+if array.size(topLiq) > 0
+    int i = array.size(topLiq) - 1
+    while i >= 0
+        if close > array.get(topLiq, i)
+            array.remove(topLiq, i)
+        i -= 1
+
+if array.size(botLiq) > 0
+    int i = array.size(botLiq) - 1
+    while i >= 0
+        if close < array.get(botLiq, i)
+            array.remove(botLiq, i)
+        i -= 1
+
+float nearRes = na
+float nearSup = na
+
+if array.size(topLiq) > 0
+    float best = 1e15
+    for i = 0 to array.size(topLiq) - 1
+        lvl = array.get(topLiq, i)
+        d = lvl - high
+        if d > 0 and d < best
+            best := d
+            nearRes := lvl
+
+if array.size(botLiq) > 0
+    float best = 1e15
+    for i = 0 to array.size(botLiq) - 1
+        lvl = array.get(botLiq, i)
+        d = low - lvl
+        if d > 0 and d < best
+            best := d
+            nearSup := lvl
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 8) FLOW
+// ═══════════════════════════════════════════════════════════════════════════
+
+barDelta = close >= open ? volume * bodyFrac : -(volume * bodyFrac)
+bullFlag = close >= open ? 1.0 : 0.0
+cvdBullScore = nz(ta.sma(bullFlag, 20), 0.5)
+cvdSlope = ta.ema(nz(ta.sma(barDelta, 20), 0.0) * 20.0, 5) - ta.ema(nz(ta.sma(barDelta, 20), 0.0) * 20.0, 5)[1]
+
+bullFlow = cvdBullScore >= 0.58 and cvdSlope > 0 and close >= vwapVal - atr * 0.15
+bearFlow = cvdBullScore <= 0.42 and cvdSlope < 0 and close <= vwapVal + atr * 0.15
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 9) SESSION STATE
+// ═══════════════════════════════════════════════════════════════════════════
+
+inSession = useSession ? not na(time(timeframe.period, sessionStr)) : true
+middayBlocked = useMidday and not na(time(timeframe.period, middayStr))
+
+var int sessBars = 0
+newSess = inSession and not inSession[1]
+if newSess
+    sessBars := 1
+else if inSession
+    sessBars += 1
+else
+    sessBars := 0
+
+firstBlocked = inSession and sessBars > 0 and sessBars <= avoidFirst
+
+// For options: midday chop doesn't apply when underlying is trending directionally
+// (PUT premium surges when NIFTY breaks down during midday — that's NOT chop)
+underlyingDirectional = useUnderlying and (math.abs(u1Bias) + math.abs(u2Bias) >= 1)
+middayBypassed = isOption and underlyingDirectional
+tradeWindow  = inSession and not firstBlocked and (not middayBlocked or middayBypassed)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 10) SIGNAL PATH 1: ZONE REVERSAL
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Rejection candle in zone
+rejBull = (inBuyerZone or nearBuyer) and lowerWickFrac >= wickThresh and closePos >= 0.55 and bullCandle
+rejBear = (inSellerZone or nearSeller) and upperWickFrac >= wickThresh and closePos <= 0.45 and bearCandle
+
+// Sweep + reclaim in zone
+sweepLow  = not na(nearSup) and low < nearSup and close > nearSup and lowerWickFrac >= wickThresh * 0.80 and rangeBar > atr * 0.8
+sweepHigh = not na(nearRes) and high > nearRes and close < nearRes and upperWickFrac >= wickThresh * 0.80 and rangeBar > atr * 0.8
+
+// Zone-boundary sweep: price wicks below buyer zone bottom and closes back in (complements liquidity sweep)
+zoneSweepLow  = low < buyerZoneLow and close > buyerZoneLow and lowerWickFrac >= wickThresh * 0.70
+zoneSweepHigh = high > sellerZoneHigh and close < sellerZoneHigh and upperWickFrac >= wickThresh * 0.70
+
+// Micro-BOS: close breaks recent structure (additive bonus, not a gate)
+microBosLong  = close > ta.highest(high[1], bosLen)
+microBosShort = close < ta.lowest(low[1], bosLen)
+
+// Institutional absorption
+instBuy  = relVol >= instVolMult and lowerWickFrac >= 0.35 and closePos >= 0.65 and (inBuyerZone or nearBuyer)
+instSell = relVol >= instVolMult and upperWickFrac >= 0.35 and closePos <= 0.35 and (inSellerZone or nearSeller)
+
+// Reclaim: close crosses back above/below key level
+reclaimLong  = close > emaFast and close[1] <= emaFast[1] and (inBuyerZone or nearBuyer)
+reclaimShort = close < emaFast and close[1] >= emaFast[1] and (inSellerZone or nearSeller)
+
+reversalLongRaw  = (rejBull or (sweepLow and inBuyerZone) or (zoneSweepLow and inBuyerZone) or instBuy) and (reclaimLong or close > emaFast)
+reversalShortRaw = (rejBear or (sweepHigh and inSellerZone) or (zoneSweepHigh and inSellerZone) or instSell) and (reclaimShort or close < emaFast)
+
+// Waterfall guard: block reversal if 3+ consecutive bear/bull candles (catching falling knives)
+waterfallDown = close[1] < open[1] and close[2] < open[2] and close[3] < open[3] and (low < low[1] and low[1] < low[2])
+waterfallUp   = close[1] > open[1] and close[2] > open[2] and close[3] > open[3] and (high > high[1] and high[1] > high[2])
+reversalLongRaw  := reversalLongRaw and not waterfallDown
+reversalShortRaw := reversalShortRaw and not waterfallUp
+
+// Zone health gate: allow even in weak zone if HTF strong or underlying confirms, but warn
+// For options: underlying confirmation replaces option's own HTF requirement
+reversalLongZoneOk  = buyerHealth >= 2 or strongBullHTF or underlyingConfirmsLong
+reversalShortZoneOk = sellerHealth >= 2 or strongBearHTF or underlyingConfirmsShort
+
+reversalLong  = reversalLongRaw and reversalLongZoneOk
+reversalShort = reversalShortRaw and reversalShortZoneOk
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 11) SIGNAL PATH 2: TREND CONTINUATION
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Pullback to EMA + displacement candle
+// Use 2-EMA trend (fast vs mid) so CONT fires sooner on 1-min
+// Relaxed pullback: allow entry if low touched EMA zone OR if strong displacement from near EMA
+trendUp2   = emaFast > emaMid
+trendDown2 = emaFast < emaMid
+// For options with underlying confirmation: allow wider pullback distance
+// (option premium expands faster than EMA can track when underlying is trending hard)
+pullbackLong = trendUp2 and (low <= math.max(emaFast, emaMid) + atr * 0.20 or close - emaFast < atr * (underlyingSoftLong ? 0.80 : 0.40)) and close > emaFast and closePos >= 0.50
+pullbackShort = trendDown2 and (high >= math.min(emaFast, emaMid) - atr * 0.20 or emaFast - close < atr * (underlyingSoftShort ? 0.80 : 0.40)) and close < emaFast and closePos <= 0.50
+
+// Displacement confirmation - relaxed body threshold
+dispBull = bullCandle and bodyFrac >= bodyThresh and bodySize >= atr * 0.40
+dispBear = bearCandle and bodyFrac >= bodyThresh and bodySize >= atr * 0.40
+
+// Displacement is required; volume is a bonus, not a substitute
+contLong  = pullbackLong and dispBull and close > emaMid
+contShort = pullbackShort and dispBear and close < emaMid
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 11.5) SIGNAL PATH 4: MOMENTUM TRIGGER (Quick entry on obvious moves)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Anti-chase filter (needed here for momentum trigger)
+// For options: relax anti-chase when underlying strongly confirms direction
+// (PUT surging because NIFTY is dropping is not "chasing" — it's the correct move)
+antiChaseLong  = close > vwapVal + atr * antiChaseATR and close > emaFast + atr * 0.85 and not inBuyerZone and not underlyingConfirmsLong and not underlyingSoftLong
+antiChaseShort = close < vwapVal - atr * antiChaseATR and close < emaFast - atr * 0.85 and not inSellerZone and not underlyingConfirmsShort and not underlyingSoftShort
+
+// Strong momentum candle with volume - don't wait for perfect setup
+momentumBull = bullCandle and bodyFrac >= 0.60 and bodySize >= atr * 0.70 and relVol >= 1.15 and close > emaFast and close > vwapVal
+momentumBear = bearCandle and bodyFrac >= 0.60 and bodySize >= atr * 0.70 and relVol >= 1.15 and close < emaFast and close < vwapVal
+
+// Momentum trigger: strong move from zone without waiting for perfect rejection
+// For options with confirmed underlying: relax zone requirement (the underlying IS the zone context)
+// For options: soft underlying (one TF) is enough to bypass zone requirement
+// (PUT surging because NIFTY 1H just turned bearish = valid even if 4H hasn't caught up)
+momentumLong  = momentumBull and (nearBuyer or inBuyerZone or close <= balMid or underlyingConfirmsLong or underlyingSoftLong) and trendUp2 and not antiChaseLong
+momentumShort = momentumBear and (nearSeller or inSellerZone or close >= balMid or underlyingConfirmsShort or underlyingSoftShort) and trendDown2 and not antiChaseShort
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 12) SIGNAL PATH 3: SWEEP → FVG → ENTRY (SMC)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Track sweep events
+var int   sweepLowBar  = na
+var int   sweepHighBar = na
+var float sweepLowSL   = na
+var float sweepHighSL  = na
+
+if sweepLow and barstate.isconfirmed
+    sweepLowBar := bar_index
+    sweepLowSL  := low
+
+if sweepHigh and barstate.isconfirmed
+    sweepHighBar := bar_index
+    sweepHighSL  := high
+
+// FVG detection (gap between bar[2] and bar[0])
+barRange1 = math.max(high[1] - low[1], syminfo.mintick)
+fvgBody1  = safeDiv(math.abs(close[1] - open[1]), barRange1)
+
+fvgLong  = low > high[2] and not na(fvgBody1) and fvgBody1 >= fvgBodyThresh and barRange1 > atr[1] * fvgVolMult and close[1] > high[1] - barRange1 * 0.10
+fvgShort = high < low[2] and not na(fvgBody1) and fvgBody1 >= fvgBodyThresh and barRange1 > atr[1] * fvgVolMult and close[1] < low[1] + barRange1 * 0.10
+
+// MSS break (Market Structure Shift)
+mssLong  = close > ta.highest(high[1], swingLen)
+mssShort = close < ta.lowest(low[1], swingLen)
+
+// Sweep → FVG within window
+sweepLongActive  = not na(sweepLowBar) and bar_index - sweepLowBar <= sweepExpiry
+sweepShortActive = not na(sweepHighBar) and bar_index - sweepHighBar <= sweepExpiry
+
+smcLong  = sweepLongActive and fvgLong and mssLong
+smcShort = sweepShortActive and fvgShort and mssShort
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 12.5) FAKE MOVE DETECTION (suppresses signals into trapped breakouts)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Strict fake: price broke zone boundary, closed back with rejection wick + low volume
+fakeUpStrict = inSellerZone and high > sellerZoneHigh and
+     close < sellerZoneLow + (sellerZoneHigh - sellerZoneLow) * 0.5 and
+     upperWickFrac >= 0.50 and bodyFrac <= 0.30 and relVol < 1.3 and bearCandle
+
+fakeDnStrict = inBuyerZone and low < buyerZoneLow and
+     close > buyerZoneHigh - (buyerZoneHigh - buyerZoneLow) * 0.5 and
+     lowerWickFrac >= 0.50 and bodyFrac <= 0.30 and relVol < 1.3 and bullCandle
+
+// Soft fake: wick rejection without full break (less confident)
+fakeUpSoft = inSellerZone and high >= sellerZoneLow and
+     upperWickFrac >= 0.45 and bodyFrac <= 0.32 and close < high[1] and
+     not fakeUpStrict and bearFlow
+
+fakeDnSoft = inBuyerZone and low <= buyerZoneHigh and
+     lowerWickFrac >= 0.45 and bodyFrac <= 0.32 and close > low[1] and
+     not fakeDnStrict and bullFlow
+
+fakeUp = fakeUpStrict or fakeUpSoft
+fakeDn = fakeDnStrict or fakeDnSoft
+
+// Memory: recent fakes within 3 bars suppress chasing the fake direction
+barsSinceFakeUp = ta.barssince(fakeUp)
+barsSinceFakeDn = ta.barssince(fakeDn)
+recentFakeUp = not na(barsSinceFakeUp) and barsSinceFakeUp <= 3
+recentFakeDn = not na(barsSinceFakeDn) and barsSinceFakeDn <= 3
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 13) VALIDATION & ANTI-FAKE FILTER
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Hard vetoes (antiChaseLong/Short already defined in section 11.5)
+var int   lastSignalBar   = na
+var float lastSignalPrice = na
+cooldownOk = na(lastSignalBar) or (bar_index - lastSignalBar > cooldownBars)
+// Also block if price hasn't moved meaningfully from last signal (anti-cluster)
+priceShift = not na(lastSignalPrice) ? math.abs(close - lastSignalPrice) : atr * 99.0
+clusterOk  = priceShift > atr * 0.60 or na(lastSignalPrice)
+
+// For options with confirmed underlying: inNoEntry zone is not a veto
+// (option in mid-range while underlying is trending strongly is valid)
+// Also bypass option's own HTF veto when underlying strongly confirms direction
+// (option's HTF EMAs lag — they can still show bearish when the underlying has already turned)
+hardVetoLong  = antiChaseLong or (inNoEntry and not underlyingConfirmsLong and not underlyingSoftLong) or (strongBearHTF and not inBuyerZone and buyerHealth < 3 and not underlyingConfirmsLong and not underlyingSoftLong) or not tradeWindow or recentFakeUp
+hardVetoShort = antiChaseShort or (inNoEntry and not underlyingConfirmsShort and not underlyingSoftShort) or (strongBullHTF and not inSellerZone and sellerHealth < 3 and not underlyingConfirmsShort and not underlyingSoftShort) or not tradeWindow or recentFakeDn
+
+// Soft filters (warnings, not blocks)
+// CT only when HTF actively opposes — neutral HTF is not countertrend
+// For options: underlying confirmation overrides option's own HTF countertrend flag
+// (option's HTF may still show bearish from prior move while underlying has flipped)
+isCountertrendLong  = (bearHTF or strongBearHTF) and not underlyingConfirmsLong
+isCountertrendShort = (bullHTF or strongBullHTF) and not underlyingConfirmsShort
+isWeakZoneLong  = inBuyerZone and buyerHealth == 1
+isWeakZoneShort = inSellerZone and sellerHealth == 1
+isLowVol = relVol < 0.80
+isZonePressureLong  = inBuyerZone and buyerPressure
+isZonePressureShort = inSellerZone and sellerPressure
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 14) PROBABILITY SCORE (for label context)
+// ═══════════════════════════════════════════════════════════════════════════
+
+dirLong = (strongBullHTF ? 40.0 : bullHTF ? 25.0 : 5.0) +
+     (trendUp ? 20.0 : emaFast > emaMid ? 10.0 : 0.0) +
+     (bullFlow ? 15.0 : 0.0) +
+     (underlyingConfirmsLong ? 15.0 : 0.0)
+
+dirShort = (strongBearHTF ? 40.0 : bearHTF ? 25.0 : 5.0) +
+     (trendDown ? 20.0 : emaFast < emaMid ? 10.0 : 0.0) +
+     (bearFlow ? 15.0 : 0.0) +
+     (underlyingConfirmsShort ? 15.0 : 0.0)
+
+locLong = inBuyerZone ? 35.0 : nearBuyer ? 20.0 : inNoEntry ? 5.0 : 10.0
+locLong := locLong + (inBuyerZone and buyerHealth >= 2 ? 10.0 : 0.0)
+// Underlying confirmation replaces zone context for options
+// (PUT in seller zone with bearish underlying = structurally correct location)
+locLong := locLong + (underlyingConfirmsLong ? 25.0 : 0.0)
+locShort = inSellerZone ? 35.0 : nearSeller ? 20.0 : inNoEntry ? 5.0 : 10.0
+locShort := locShort + (inSellerZone and sellerHealth >= 2 ? 10.0 : 0.0)
+locShort := locShort + (underlyingConfirmsShort ? 25.0 : 0.0)
+
+trigLong = (reversalLong ? 35.0 : contLong ? 30.0 : smcLong ? 40.0 : momentumLong ? 32.0 : 0.0)
+trigLong := trigLong + (microBosLong and (inBuyerZone or nearBuyer) ? 10.0 : 0.0)
+trigLong := trigLong + (zoneSweepLow and inBuyerZone ? 8.0 : 0.0)
+trigShort = (reversalShort ? 35.0 : contShort ? 30.0 : smcShort ? 40.0 : momentumShort ? 32.0 : 0.0)
+trigShort := trigShort + (microBosShort and (inSellerZone or nearSeller) ? 10.0 : 0.0)
+trigShort := trigShort + (zoneSweepHigh and inSellerZone ? 8.0 : 0.0)
+
+pLong  = int(math.round(f_clamp(dirLong * 0.35 + locLong * 0.35 + trigLong * 0.30, 0.0, 100.0)))
+pShort = int(math.round(f_clamp(dirShort * 0.35 + locShort * 0.35 + trigShort * 0.30, 0.0, 100.0)))
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 15) SIGNAL EMISSION
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Anti-deadlock: strong trend + high P% bypasses cooldown/cluster/low-vol gates
+strongTrendLong  = pLong >= 70 and trendUp and (bullHTF or underlyingConfirmsLong)
+strongTrendShort = pShort >= 70 and trendDown and (bearHTF or underlyingConfirmsShort)
+
+rawLong  = barstate.isconfirmed and (cooldownOk or strongTrendLong) and (clusterOk or strongTrendLong) and not hardVetoLong and longUnderlyingOk and (not isLowVol or strongTrendLong) and (reversalLong or contLong or smcLong or momentumLong)
+rawShort = barstate.isconfirmed and (cooldownOk or strongTrendShort) and (clusterOk or strongTrendShort) and not hardVetoShort and shortUnderlyingOk and (not isLowVol or strongTrendShort) and (reversalShort or contShort or smcShort or momentumShort)
+
+// Determine signal path (4=momentum, 3=sweep, 2=cont, 1=reversal, 6=bounce-fail)
+sigPathLong  = smcLong ? 3 : momentumLong ? 4 : contLong ? 2 : reversalLong ? 1 : 0
+sigPathShort = smcShort ? 3 : momentumShort ? 4 : contShort ? 2 : reversalShort ? 1 : 0
+
+// Trade archetype: 1=TREND_RIDE, 2=COUNTERTREND, 3=REVERSAL
+longArchetype  = isCountertrendLong ? 2 : (sigPathLong == 1 and inBuyerZone and buyerHealth >= 2) ? 3 : 1
+shortArchetype = isCountertrendShort ? 2 : (sigPathShort == 1 and inSellerZone and sellerHealth >= 2) ? 3 : 1
+
+// Compute entry / stop / targets
+// Zone-based dynamic TP: use nearest opposite zone as T1 when available and better than fixed R:R
+longEntry = rawLong ? close : na
+// SL: use emaMid (21) not emaSlow (55) — emaSlow lags too far on 1-min for scalping
+// MOM path gets tighter stop (momentum = tight risk). All capped at maxSLATR.
+longStopRaw = rawLong ? (sigPathLong == 3 and not na(sweepLowSL) ? sweepLowSL - atr * 0.20 : sigPathLong == 4 ? low - atr * 0.30 : sigPathLong == 1 ? math.max(inBuyerZone ? buyerZoneLow - atr * 0.20 : low - atr * 0.40, low - atr * 0.40) : emaMid - atr * 0.30) : na
+longStop  = rawLong and not na(longStopRaw) ? math.max(longStopRaw, close - atr * maxSLATR) : na
+longRisk  = rawLong and not na(longEntry) and not na(longStop) ? math.max(longEntry - longStop, atr * 0.10) : na
+// Dynamic T1: prefer nearest seller zone bottom (structural target) over fixed 1.5R
+longZoneT1 = rawLong and useZoneTargets and not na(longRisk) and sellerZoneLow > close + longRisk * 0.80 ? sellerZoneLow : na
+longT1    = rawLong and not na(longRisk) ? (not na(longZoneT1) ? longZoneT1 : longEntry + longRisk * 1.5) : na
+longT2    = rawLong and not na(longRisk) ? (not na(longZoneT1) ? longZoneT1 + longRisk * 1.0 : longEntry + longRisk * 2.5) : na
+
+shortEntry = rawShort ? close : na
+shortStopRaw = rawShort ? (sigPathShort == 3 and not na(sweepHighSL) ? sweepHighSL + atr * 0.20 : sigPathShort == 4 ? high + atr * 0.30 : sigPathShort == 1 ? math.min(inSellerZone ? sellerZoneHigh + atr * 0.20 : high + atr * 0.40, high + atr * 0.40) : emaMid + atr * 0.30) : na
+shortStop = rawShort and not na(shortStopRaw) ? math.min(shortStopRaw, close + atr * maxSLATR) : na
+shortRisk  = rawShort and not na(shortEntry) and not na(shortStop) ? math.max(shortStop - shortEntry, atr * 0.10) : na
+// Dynamic T1: prefer nearest buyer zone top (structural target) over fixed 1.5R
+shortZoneT1 = rawShort and useZoneTargets and not na(shortRisk) and buyerZoneHigh < close - shortRisk * 0.80 ? buyerZoneHigh : na
+shortT1    = rawShort and not na(shortRisk) ? (not na(shortZoneT1) ? shortZoneT1 : shortEntry - shortRisk * 1.5) : na
+shortT2    = rawShort and not na(shortRisk) ? (not na(shortZoneT1) ? shortZoneT1 - shortRisk * 1.0 : shortEntry - shortRisk * 2.5) : na
+
+longRR = not na(longRisk) and longRisk > 0 and not na(longT1) ? (longT1 - longEntry) / longRisk : na
+shortRR = not na(shortRisk) and shortRisk > 0 and not na(shortT1) ? (shortEntry - shortT1) / shortRisk : na
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 16) SIGNAL STATE MACHINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+var int    activeDir     = 0      // 1 long, -1 short, 0 none
+var int    activePath    = 0      // 1=reversal, 2=continuation, 3=sweep
+var int    activeArchetype = 0    // 1=TREND_RIDE, 2=COUNTERTREND, 3=REVERSAL
+var int    activeBar     = na
+var int    activeExpiry  = 0
+var float  activeEntry   = na
+var float  activeStop    = na
+var float  activeT1      = na
+var float  activeT2      = na
+var float  activeRisk    = na
+var string activeLabel   = ""
+var string activeSuffix  = ""
+var bool   activeInvalid = false
+var label  activeLbl     = na
+var line   activeStopLine = na
+var line   activeT1Line   = na
+var line   activeT2Line   = na
+var box    activeBox      = na
+var bool   activeT1Reached = false
+var float  activeTrail     = na
+
+// Bounce-failure continuation tracking
+var int   lastFailDir  = 0     // 1 = long failed, -1 = short failed
+var int   lastFailBar  = na
+
+// Early invalidation detection - strong opposite momentum
+earlySLBull = bearCandle and bodyFrac >= 0.65 and bodySize >= atr * 0.80 and relVol >= 1.2  // Strong bear candle against long
+earlySLBear = bullCandle and bodyFrac >= 0.65 and bodySize >= atr * 0.80 and relVol >= 1.2  // Strong bull candle against short
+
+// Break of structure invalidation
+bosInvalidLong  = close < emaMid and close[1] >= emaMid[1] and close < activeEntry - atr * 0.3
+bosInvalidShort = close > emaMid and close[1] <= emaMid[1] and close > activeEntry + atr * 0.3
+
+// Two consecutive opposite candles with displacement
+consecBearish = bearCandle and bearCandle[1] and (close < close[1]) and bodyFrac >= 0.50
+consecBullish = bullCandle and bullCandle[1] and (close > close[1]) and bodyFrac >= 0.50
+
+// Check invalidation of existing signal
+if activeDir == 1 and not na(activeStop)
+    if close < activeStop
+        activeInvalid := true
+    // Early invalidation: strong opposite momentum before SL
+    if earlySLBull and close < activeEntry - atr * 0.25
+        activeInvalid := true
+    // Break of mid EMA structure
+    if bosInvalidLong
+        activeInvalid := true
+    // Two consecutive bear candles pulling away
+    if consecBearish and close < activeEntry - atr * 0.40
+        activeInvalid := true
+    // HTF bias flip: strong counter-trend invalidates
+    // For options: skip this when underlying still confirms our direction
+    // (option's own HTF EMAs lag behind underlying moves)
+    if strongBearHTF and not inBuyerZone and not underlyingConfirmsLong
+        activeInvalid := true
+    // For options: underlying flipping against the trade invalidates faster
+    // (no point holding LONG when NIFTY is now rising → PUT should go SHORT)
+    if useUnderlying and underlyingSoftShort and close < activeEntry - atr * 0.15
+        activeInvalid := true
+if activeDir == -1 and not na(activeStop)
+    if close > activeStop
+        activeInvalid := true
+    // Early invalidation: strong opposite momentum before SL
+    if earlySLBear and close > activeEntry + atr * 0.25
+        activeInvalid := true
+    // Break of mid EMA structure
+    if bosInvalidShort
+        activeInvalid := true
+    // Two consecutive bull candles pulling away
+    if consecBullish and close > activeEntry + atr * 0.40
+        activeInvalid := true
+    if strongBullHTF and not inSellerZone and not underlyingConfirmsShort
+        activeInvalid := true
+    // For options: underlying flipping against the trade invalidates faster
+    // (no point holding SHORT when NIFTY is now dropping → PUT should go LONG)
+    if useUnderlying and underlyingSoftLong and close > activeEntry + atr * 0.15
+        activeInvalid := true
+
+// Check expiry
+activeAge = activeDir != 0 and not na(activeBar) ? bar_index - activeBar : 0
+activeExpired = activeDir != 0 and activeAge > activeExpiry
+
+// Check target hit
+activeT1Hit = activeDir == 1 and not na(activeT1) and high >= activeT1
+activeT1Hit := activeT1Hit or (activeDir == -1 and not na(activeT1) and low <= activeT1)
+activeT2Hit = activeDir == 1 and not na(activeT2) and high >= activeT2
+activeT2Hit := activeT2Hit or (activeDir == -1 and not na(activeT2) and low <= activeT2)
+
+// On T1 hit: activate trailing stop, move stop to breakeven
+if activeT1Hit and not activeT1Reached
+    activeT1Reached := true
+    activeStop := activeEntry  // Breakeven
+    activeTrail := activeDir == 1 ? (hl2 - atr * trailATR) : (hl2 + atr * trailATR)
+    if not na(activeLbl)
+        label.set_text(activeLbl, activeLabel + " T1 HIT" + activeSuffix)
+    // Update stop line to show breakeven
+    if not na(activeStopLine)
+        line.set_y1(activeStopLine, activeStop)
+        line.set_y2(activeStopLine, activeStop)
+        line.set_color(activeStopLine, color.new(color.teal, 0))
+
+// Ratchet trail while T1 reached and position active
+if activeT1Reached and activeDir != 0 and not activeInvalid
+    newTrail = activeDir == 1 ? (hl2 - atr * trailATR) : (hl2 + atr * trailATR)
+    if activeDir == 1
+        activeTrail := math.max(nz(activeTrail, newTrail), newTrail)
+    else
+        activeTrail := math.min(nz(activeTrail, newTrail), newTrail)
+    // Update stop line to show trail level
+    if not na(activeStopLine)
+        line.set_y1(activeStopLine, activeTrail)
+        line.set_y2(activeStopLine, activeTrail)
+
+// Trail exit: price closes through the ratcheting trail
+trailExit = activeT1Reached and activeDir != 0 and not na(activeTrail) and
+     ((activeDir == 1 and close < activeTrail) or (activeDir == -1 and close > activeTrail))
+
+// Clear signal
+shouldClear = activeInvalid or activeExpired or activeT2Hit or trailExit
+
+if shouldClear and activeDir != 0
+    // Track failure for bounce-failure continuation
+    if activeInvalid or (not na(activeStop) and ((activeDir == 1 and close < activeStop) or (activeDir == -1 and close > activeStop)))
+        lastFailDir := activeDir
+        lastFailBar := bar_index
+    // Exit labels (on confirmed bars to avoid flicker)
+    if barstate.isconfirmed
+        exitLblY = activeDir == 1 ? high + atr * 0.15 : low - atr * 0.15
+        exitLblStyle = activeDir == 1 ? label.style_label_down : label.style_label_up
+        if activeT2Hit
+            label.new(bar_index, exitLblY, "T2 HIT \u2714", style=exitLblStyle, color=color.new(color.blue, 0), textcolor=color.white, size=size.tiny)
+        else if trailExit
+            label.new(bar_index, exitLblY, "TRAIL EXIT", style=exitLblStyle, color=color.new(color.teal, 0), textcolor=color.white, size=size.tiny)
+        else if activeExpired
+            label.new(bar_index, exitLblY, "EXPIRED", style=exitLblStyle, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
+    // Dim the label on invalidation
+    if not na(activeLbl) and activeInvalid
+        label.set_color(activeLbl, color.new(color.gray, 40))
+        label.set_textcolor(activeLbl, color.new(color.white, 60))
+    // Clean up lines and box
+    if not na(activeStopLine)
+        line.delete(activeStopLine)
+    if not na(activeT1Line)
+        line.delete(activeT1Line)
+    if not na(activeT2Line)
+        line.delete(activeT2Line)
+    if not na(activeBox)
+        box.delete(activeBox)
+    activeDir     := 0
+    activePath    := 0
+    activeBar     := na
+    activeEntry   := na
+    activeStop    := na
+    activeT1      := na
+    activeT2      := na
+    activeRisk    := na
+    activeLabel   := ""
+    activeSuffix  := ""
+    activeInvalid := false
+    activeT1Reached := false
+    activeTrail  := na
+    activeArchetype := 0
+    activeLbl     := na
+    activeStopLine := na
+    activeT1Line   := na
+    activeT2Line   := na
+    activeBox      := na
+
+// Invalidation label
+if activeInvalid and activeDir != 0 and barstate.isconfirmed
+    invTxt = activeDir == 1 ? "INVALID ▼" : "INVALID ▲"
+    invY = activeDir == 1 ? high + atr * 0.15 : low - atr * 0.15
+    invStyle = activeDir == 1 ? label.style_label_down : label.style_label_up
+    label.new(bar_index, invY, invTxt, style=invStyle, color=color.new(color.gray, 20), textcolor=color.white, size=size.tiny)
+
+// Emit new signal (only if flat)
+emitLong  = rawLong and activeDir == 0
+emitShort = rawShort and activeDir == 0
+
+// Build suffix warnings
+f_suffix(isCT, isWZ, isLV, isZP) =>
+    string s = ""
+    if isCT
+        s += " CT"
+    if isWZ
+        s += " WEAK"
+    if isLV
+        s += " LOW VOL"
+    if isZP
+        s += " PRESSURE"
+    s
+
+pathTxt(p) =>
+    p == 4 ? "MOM" : p == 3 ? "SWEEP" : p == 2 ? "CONT" : p == 6 ? "FLIP" : "REV"
+
+archTxt(a) =>
+    a == 3 ? "REVERSAL" : a == 2 ? "CT" : "RIDE"
+
+if emitLong
+    activeDir    := 1
+    activePath   := sigPathLong
+    activeBar    := bar_index
+    activeExpiry := sigPathLong == 1 ? reversalExpiry : sigPathLong == 2 ? continuationExpiry : sigPathLong == 4 ? momentumExpiry : sweepExpiry
+    activeEntry  := longEntry
+    activeStop   := longStop
+    activeT1     := longT1
+    activeT2     := longT2
+    activeRisk   := longRisk
+    activeLabel  := archTxt(longArchetype) + " " + pathTxt(sigPathLong) + " LONG"
+    activeSuffix := f_suffix(isCountertrendLong, isWeakZoneLong, isLowVol, isZonePressureLong)
+    activeArchetype := longArchetype
+    activeInvalid := false
+    lastSignalBar   := bar_index
+    lastSignalPrice := close
+
+    // Label
+    lblTxt = activeLabel + activeSuffix + "\nP:" + str.tostring(pLong) + "% | R:" + f_fmt(longRisk) + "\nT1:" + f_fmt(longT1) + " | T2:" + f_fmt(longT2) + "\nSL:" + f_fmt(longStop)
+    lblCol = isCountertrendLong ? color.new(color.orange, 0) : isWeakZoneLong ? color.new(color.yellow, 0) : color.new(color.lime, 0)
+    activeLbl := label.new(bar_index, low - atr * 0.40, lblTxt, style=label.style_label_up, color=lblCol, textcolor=color.white, size=size.small)
+
+    // Execution visuals
+    if showExecBox
+        activeStopLine := line.new(bar_index, longStop, bar_index + activeExpiry, longStop, color=color.new(color.red, 0), width=1, style=line.style_dashed)
+        activeT1Line   := line.new(bar_index, longT1, bar_index + activeExpiry, longT1, color=color.new(color.aqua, 0), width=1, style=line.style_dashed)
+        activeT2Line   := line.new(bar_index, longT2, bar_index + activeExpiry, longT2, color=color.new(color.blue, 0), width=1, style=line.style_dashed)
+        activeBox      := box.new(bar_index, longT1, bar_index + activeExpiry, longEntry, bgcolor=color.new(color.lime, 90), border_color=color.new(color.lime, 50))
+
+if emitShort
+    activeDir    := -1
+    activePath   := sigPathShort
+    activeBar    := bar_index
+    activeExpiry := sigPathShort == 1 ? reversalExpiry : sigPathShort == 2 ? continuationExpiry : sigPathShort == 4 ? momentumExpiry : sweepExpiry
+    activeEntry  := shortEntry
+    activeStop   := shortStop
+    activeT1     := shortT1
+    activeT2     := shortT2
+    activeRisk   := shortRisk
+    activeLabel  := archTxt(shortArchetype) + " " + pathTxt(sigPathShort) + " SHORT"
+    activeSuffix := f_suffix(isCountertrendShort, isWeakZoneShort, isLowVol, isZonePressureShort)
+    activeArchetype := shortArchetype
+    activeInvalid := false
+    lastSignalBar   := bar_index
+    lastSignalPrice := close
+
+    lblTxt = activeLabel + activeSuffix + "\nP:" + str.tostring(pShort) + "% | R:" + f_fmt(shortRisk) + "\nT1:" + f_fmt(shortT1) + " | T2:" + f_fmt(shortT2) + "\nSL:" + f_fmt(shortStop)
+    lblCol = isCountertrendShort ? color.new(color.orange, 0) : isWeakZoneShort ? color.new(color.yellow, 0) : color.new(color.red, 0)
+    activeLbl := label.new(bar_index, high + atr * 0.40, lblTxt, style=label.style_label_down, color=lblCol, textcolor=color.white, size=size.small)
+
+    if showExecBox
+        activeStopLine := line.new(bar_index, shortStop, bar_index + activeExpiry, shortStop, color=color.new(color.red, 0), width=1, style=line.style_dashed)
+        activeT1Line   := line.new(bar_index, shortT1, bar_index + activeExpiry, shortT1, color=color.new(color.orange, 0), width=1, style=line.style_dashed)
+        activeT2Line   := line.new(bar_index, shortT2, bar_index + activeExpiry, shortT2, color=color.new(color.maroon, 0), width=1, style=line.style_dashed)
+        activeBox      := box.new(bar_index, shortEntry, bar_index + activeExpiry, shortT1, bgcolor=color.new(color.red, 90), border_color=color.new(color.red, 50))
+
+// Update execution visual right edges while active
+if activeDir != 0 and not na(activeBar) and not activeInvalid and not activeExpired
+    endBar = activeBar + activeExpiry
+    if not na(activeStopLine)
+        line.set_x2(activeStopLine, endBar)
+    if not na(activeT1Line)
+        line.set_x2(activeT1Line, endBar)
+    if not na(activeT2Line)
+        line.set_x2(activeT2Line, endBar)
+    if not na(activeBox)
+        box.set_right(activeBox, endBar)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 17) WATCH ADVISORY LABELS (smaller, auto-expire)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// WATCH conditions - now with auto-promotion when follow-through appears
+// IMPORTANT: Must also check underlying bias for options (PUT/CALL inversion)
+watchLongBase = not rawLong and activeDir == 0 and tradeWindow and not hardVetoLong and longUnderlyingOk and
+     ((inBuyerZone and bullFlow and htfLongOk) or
+      (nearBuyer and rejBull and not antiChaseLong) or
+      (sweepLongActive and close > emaFast) or
+      (close < balMid and trendUp2 and bullCandle and bodyFrac >= 0.45) or
+      (underlyingConfirmsLong and trendUp2 and bullCandle and bodyFrac >= 0.45))
+
+watchShortBase = not rawShort and activeDir == 0 and tradeWindow and not hardVetoShort and shortUnderlyingOk and
+     ((inSellerZone and bearFlow and htfShortOk) or
+      (nearSeller and rejBear and not antiChaseShort) or
+      (sweepShortActive and close < emaFast) or
+      (close > balMid and trendDown2 and bearCandle and bodyFrac >= 0.45) or
+      (underlyingConfirmsShort and trendDown2 and bearCandle and bodyFrac >= 0.45))
+
+// Track WATCH state to auto-promote on follow-through
+var int  watchLongBar  = na
+var int  watchShortBar = na
+
+if barstate.isconfirmed and watchLongBase and na(watchLongBar)
+    watchLongBar := bar_index
+if barstate.isconfirmed and watchShortBase and na(watchShortBar)
+    watchShortBar := bar_index
+
+// Clear stale watch state
+if not na(watchLongBar) and bar_index - watchLongBar > 5
+    watchLongBar := na
+if not na(watchShortBar) and bar_index - watchShortBar > 5
+    watchShortBar := na
+
+// Auto-promote WATCH to signal if follow-through candle appears within window
+watchPromoteLong  = not na(watchLongBar) and bar_index - watchLongBar <= 3 and bullCandle and bodyFrac >= 0.50 and close > emaFast and not rawLong
+watchPromoteShort = not na(watchShortBar) and bar_index - watchShortBar <= 3 and bearCandle and bodyFrac >= 0.50 and close < emaFast and not rawShort
+
+// Final watch output
+watchLong  = watchLongBase and not watchPromoteLong
+watchShort = watchShortBase and not watchPromoteShort
+
+var int lastWatchBar = na
+watchCooldownOk = na(lastWatchBar) or (bar_index - lastWatchBar > 8)
+
+// Handle promoted WATCH signals as actual signals
+if barstate.isconfirmed and watchPromoteLong and activeDir == 0 and cooldownOk
+    activeDir    := 1
+    activePath   := 5  // 5 = promoted watch
+    activeBar    := bar_index
+    activeExpiry := continuationExpiry
+    activeEntry  := close
+    activeStop   := low - atr * 0.40
+    activeRisk   := math.max(close - activeStop, atr * 0.10)
+    activeT1     := close + activeRisk * 1.5
+    activeT2     := close + activeRisk * 2.5
+    activeLabel  := "WATCH→" + archTxt(isCountertrendLong ? 2 : 1) + " LONG"
+    activeSuffix := f_suffix(isCountertrendLong, isWeakZoneLong, isLowVol, isZonePressureLong)
+    activeArchetype := isCountertrendLong ? 2 : 1
+    activeInvalid := false
+    lastSignalBar   := bar_index
+    lastSignalPrice := close
+    watchLongBar := na
+    lblTxt = activeLabel + activeSuffix + "\nP:" + str.tostring(pLong) + "% | R:" + f_fmt(activeRisk) + "\nT1:" + f_fmt(activeT1) + " | T2:" + f_fmt(activeT2) + "\nSL:" + f_fmt(activeStop)
+    activeLbl := label.new(bar_index, low - atr * 0.40, lblTxt, style=label.style_label_up, color=color.new(color.teal, 0), textcolor=color.white, size=size.small)
+    if showExecBox
+        activeStopLine := line.new(bar_index, activeStop, bar_index + activeExpiry, activeStop, color=color.new(color.red, 0), width=1, style=line.style_dashed)
+        activeT1Line   := line.new(bar_index, activeT1, bar_index + activeExpiry, activeT1, color=color.new(color.aqua, 0), width=1, style=line.style_dashed)
+        activeT2Line   := line.new(bar_index, activeT2, bar_index + activeExpiry, activeT2, color=color.new(color.blue, 0), width=1, style=line.style_dashed)
+        activeBox      := box.new(bar_index, activeT1, bar_index + activeExpiry, close, bgcolor=color.new(color.teal, 90), border_color=color.new(color.teal, 50))
+
+if barstate.isconfirmed and watchPromoteShort and activeDir == 0 and cooldownOk
+    activeDir    := -1
+    activePath   := 5
+    activeBar    := bar_index
+    activeExpiry := continuationExpiry
+    activeEntry  := close
+    activeStop   := high + atr * 0.40
+    activeRisk   := math.max(activeStop - close, atr * 0.10)
+    activeT1     := close - activeRisk * 1.5
+    activeT2     := close - activeRisk * 2.5
+    activeLabel  := "WATCH→" + archTxt(isCountertrendShort ? 2 : 1) + " SHORT"
+    activeSuffix := f_suffix(isCountertrendShort, isWeakZoneShort, isLowVol, isZonePressureShort)
+    activeArchetype := isCountertrendShort ? 2 : 1
+    activeInvalid := false
+    lastSignalBar   := bar_index
+    lastSignalPrice := close
+    watchShortBar := na
+    lblTxt = activeLabel + activeSuffix + "\nP:" + str.tostring(pShort) + "% | R:" + f_fmt(activeRisk) + "\nT1:" + f_fmt(activeT1) + " | T2:" + f_fmt(activeT2) + "\nSL:" + f_fmt(activeStop)
+    activeLbl := label.new(bar_index, high + atr * 0.40, lblTxt, style=label.style_label_down, color=color.new(color.maroon, 0), textcolor=color.white, size=size.small)
+    if showExecBox
+        activeStopLine := line.new(bar_index, activeStop, bar_index + activeExpiry, activeStop, color=color.new(color.red, 0), width=1, style=line.style_dashed)
+        activeT1Line   := line.new(bar_index, activeT1, bar_index + activeExpiry, activeT1, color=color.new(color.orange, 0), width=1, style=line.style_dashed)
+        activeT2Line   := line.new(bar_index, activeT2, bar_index + activeExpiry, activeT2, color=color.new(color.maroon, 0), width=1, style=line.style_dashed)
+        activeBox      := box.new(bar_index, close, bar_index + activeExpiry, activeT1, bgcolor=color.new(color.maroon, 90), border_color=color.new(color.maroon, 50))
+
+if barstate.isconfirmed and watchLong and watchCooldownOk and activeDir == 0
+    label.new(bar_index, low - atr * 0.20, "WATCH LONG", style=label.style_label_up, color=color.new(color.teal, 30), textcolor=color.white, size=size.tiny)
+    lastWatchBar := bar_index
+
+if barstate.isconfirmed and watchShort and watchCooldownOk and activeDir == 0
+    label.new(bar_index, high + atr * 0.20, "WATCH SHORT", style=label.style_label_down, color=color.new(color.maroon, 30), textcolor=color.white, size=size.tiny)
+    lastWatchBar := bar_index
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 17.5) BOUNCE-FAILURE CONTINUATION (failed trade → flip with trend)
+// ═══════════════════════════════════════════════════════════════════════════
+
+bounceFailWindow = 10
+longFailedRecent  = lastFailDir == 1 and not na(lastFailBar) and bar_index - lastFailBar <= bounceFailWindow
+shortFailedRecent = lastFailDir == -1 and not na(lastFailBar) and bar_index - lastFailBar <= bounceFailWindow
+
+// Long failed → price breaks buyer zone → short continuation
+bounceFailShort = barstate.isconfirmed and longFailedRecent and close < buyerZoneLow and
+     bearCandle and bodyFrac >= 0.40 and trendDown2 and not hardVetoShort and shortUnderlyingOk and activeDir == 0
+
+// Short failed → price breaks seller zone → long continuation
+bounceFailLong = barstate.isconfirmed and shortFailedRecent and close > sellerZoneHigh and
+     bullCandle and bodyFrac >= 0.40 and trendUp2 and not hardVetoLong and longUnderlyingOk and activeDir == 0
+
+if bounceFailLong
+    activeDir    := 1
+    activePath   := 6
+    activeArchetype := 1  // TREND_RIDE
+    activeBar    := bar_index
+    activeExpiry := continuationExpiry
+    activeEntry  := close
+    activeStop   := math.max(sellerZoneLow - atr * 0.30, close - atr * maxSLATR)
+    activeRisk   := math.max(close - activeStop, atr * 0.10)
+    activeT1     := close + activeRisk * 1.5
+    activeT2     := close + activeRisk * 2.5
+    activeLabel  := "RIDE FLIP LONG"
+    activeSuffix := ""
+    activeInvalid := false
+    lastSignalBar   := bar_index
+    lastSignalPrice := close
+    lastFailDir  := 0
+    lastFailBar  := na
+    lblTxt = activeLabel + "\nP:" + str.tostring(pLong) + "% | R:" + f_fmt(activeRisk) + "\nT1:" + f_fmt(activeT1) + " | T2:" + f_fmt(activeT2) + "\nSL:" + f_fmt(activeStop)
+    activeLbl := label.new(bar_index, low - atr * 0.40, lblTxt, style=label.style_label_up, color=color.new(color.purple, 0), textcolor=color.white, size=size.small)
+    if showExecBox
+        activeStopLine := line.new(bar_index, activeStop, bar_index + activeExpiry, activeStop, color=color.new(color.red, 0), width=1, style=line.style_dashed)
+        activeT1Line   := line.new(bar_index, activeT1, bar_index + activeExpiry, activeT1, color=color.new(color.aqua, 0), width=1, style=line.style_dashed)
+        activeT2Line   := line.new(bar_index, activeT2, bar_index + activeExpiry, activeT2, color=color.new(color.blue, 0), width=1, style=line.style_dashed)
+        activeBox      := box.new(bar_index, activeT1, bar_index + activeExpiry, close, bgcolor=color.new(color.purple, 90), border_color=color.new(color.purple, 50))
+
+if bounceFailShort
+    activeDir    := -1
+    activePath   := 6
+    activeArchetype := 1
+    activeBar    := bar_index
+    activeExpiry := continuationExpiry
+    activeEntry  := close
+    activeStop   := math.min(buyerZoneHigh + atr * 0.30, close + atr * maxSLATR)
+    activeRisk   := math.max(activeStop - close, atr * 0.10)
+    activeT1     := close - activeRisk * 1.5
+    activeT2     := close - activeRisk * 2.5
+    activeLabel  := "RIDE FLIP SHORT"
+    activeSuffix := ""
+    activeInvalid := false
+    lastSignalBar   := bar_index
+    lastSignalPrice := close
+    lastFailDir  := 0
+    lastFailBar  := na
+    lblTxt = activeLabel + "\nP:" + str.tostring(pShort) + "% | R:" + f_fmt(activeRisk) + "\nT1:" + f_fmt(activeT1) + " | T2:" + f_fmt(activeT2) + "\nSL:" + f_fmt(activeStop)
+    activeLbl := label.new(bar_index, high + atr * 0.40, lblTxt, style=label.style_label_down, color=color.new(color.purple, 0), textcolor=color.white, size=size.small)
+    if showExecBox
+        activeStopLine := line.new(bar_index, activeStop, bar_index + activeExpiry, activeStop, color=color.new(color.red, 0), width=1, style=line.style_dashed)
+        activeT1Line   := line.new(bar_index, activeT1, bar_index + activeExpiry, activeT1, color=color.new(color.orange, 0), width=1, style=line.style_dashed)
+        activeT2Line   := line.new(bar_index, activeT2, bar_index + activeExpiry, activeT2, color=color.new(color.maroon, 0), width=1, style=line.style_dashed)
+        activeBox      := box.new(bar_index, close, bar_index + activeExpiry, activeT1, bgcolor=color.new(color.purple, 90), border_color=color.new(color.purple, 50))
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 18) PLOTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Liquidity levels — 2 plots
+plot(showLiqLevels ? nearRes : na, "Near Resistance", color=color.new(color.red, 40), linewidth=1, style=plot.style_stepline)
+plot(showLiqLevels ? nearSup : na, "Near Support", color=color.new(color.green, 40), linewidth=1, style=plot.style_stepline)
+
+// Signal plotshapes — 4 plots
+plotshape(emitLong, title="LONG", style=shape.labelup, location=location.belowbar, color=color.new(color.lime, 0), textcolor=color.white, text="▲", size=size.small)
+plotshape(emitShort, title="SHORT", style=shape.labeldown, location=location.abovebar, color=color.new(color.red, 0), textcolor=color.white, text="▼", size=size.small)
+
+// Trail stop — 1 plot
+plot(activeT1Reached and activeDir != 0 ? activeTrail : na, "Trail Stop", color=color.new(color.teal, 0), linewidth=2, style=plot.style_steplinebr)
+
+// Active signal tint — 1 plot
+barcolor(activeDir == 1 ? color.new(color.lime, 80) : activeDir == -1 ? color.new(color.red, 80) : na)
+
+// Total: 2 + 2 + 1 + 1 = 6 plots (well within 64)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 19) SIGNAL TABLE
+// ═══════════════════════════════════════════════════════════════════════════
+
+var table tbl = table.new(tableAnchor, 2, 17, bgcolor=color.new(color.black, 55), border_color=color.new(color.gray, 65), border_width=1)
+
+if showTable and barstate.islast
+    // Compute "Why Wait" reason when flat
+    string waitReason = "No fresh trigger"
+    if activeDir == 0
+        if not inSession
+            waitReason := "Session closed"
+        else if firstBlocked
+            waitReason := "Avoiding first bars"
+        else if middayBlocked and not middayBypassed
+            waitReason := "Midday chop"
+        else if middayBlocked and middayBypassed
+            waitReason := "Midday (bypassed for option)"
+        else if not cooldownOk and not strongTrendLong and not strongTrendShort
+            waitReason := "Cooldown active"
+        else if not clusterOk and not strongTrendLong and not strongTrendShort
+            waitReason := "Anti-cluster"
+        else if isLowVol and not strongTrendLong and not strongTrendShort
+            waitReason := "Low volume"
+        else if antiChaseLong and antiChaseShort
+            waitReason := "Anti-chase (extended)"
+        else if recentFakeUp and not recentFakeDn
+            waitReason := "Fake breakout above"
+        else if recentFakeDn and not recentFakeUp
+            waitReason := "Fake breakdown below"
+        else if inNoEntry and not underlyingConfirmsLong and not underlyingSoftLong and not underlyingConfirmsShort and not underlyingSoftShort
+            waitReason := "No-entry zone"
+        else if strongBearHTF and not inBuyerZone and not underlyingConfirmsLong and not underlyingSoftLong
+            waitReason := "HTF strongly bearish"
+        else if strongBullHTF and not inSellerZone and not underlyingConfirmsShort and not underlyingSoftShort
+            waitReason := "HTF strongly bullish"
+        else if buyerPressure and inBuyerZone
+            waitReason := "Buyer zone under pressure"
+        else if sellerPressure and inSellerZone
+            waitReason := "Seller zone under pressure"
+
+    r = 0
+    table.cell(tbl, 0, r, "SIGNAL ENGINE", text_color=color.white, text_size=tableTxtSize, bgcolor=color.new(color.navy, 30))
+    table.cell(tbl, 1, r, syminfo.ticker + " " + timeframe.period, text_color=color.white, text_size=tableTxtSize, bgcolor=color.new(color.navy, 30))
+    r += 1
+
+    sigTxt = activeDir == 0 ? "FLAT" : activeLabel + activeSuffix
+    sigCol = activeDir == 1 ? color.lime : activeDir == -1 ? color.red : color.gray
+    table.cell(tbl, 0, r, "Signal", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, sigTxt, text_color=sigCol, text_size=tableTxtSize)
+    r += 1
+
+    ageTxt = activeDir != 0 ? str.tostring(activeAge) + " / " + str.tostring(activeExpiry) + " bars" : "\u2014"
+    ageCol = activeDir != 0 and activeAge > activeExpiry - 2 ? color.orange : color.white
+    table.cell(tbl, 0, r, "Age", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, ageTxt, text_color=ageCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Entry", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, f_fmt(activeEntry), text_color=color.white, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "Stop", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, f_fmt(activeStop), text_color=color.red, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "T1", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, f_fmt(activeT1), text_color=color.aqua, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "T2", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, f_fmt(activeT2), text_color=color.blue, text_size=tableTxtSize)
+    r += 1
+
+    rrTxt = activeDir == 1 ? (not na(longRR) ? str.tostring(longRR, "#.#") + ":1" : "\u2014") : activeDir == -1 ? (not na(shortRR) ? str.tostring(shortRR, "#.#") + ":1" : "\u2014") : "\u2014"
+    table.cell(tbl, 0, r, "R:R T1", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, rrTxt, text_color=color.white, text_size=tableTxtSize)
+    r += 1
+
+    invTxt = activeInvalid ? "INVALIDATED" : activeDir == 1 ? "< " + f_fmt(activeStop) : activeDir == -1 ? "> " + f_fmt(activeStop) : "\u2014"
+    invCol = activeInvalid ? color.red : color.gray
+    table.cell(tbl, 0, r, "Invalidation", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, invTxt, text_color=invCol, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "P(Long)", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, str.tostring(pLong) + "%", text_color=pLong >= 55 ? color.lime : color.gray, text_size=tableTxtSize)
+    r += 1
+
+    table.cell(tbl, 0, r, "P(Short)", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, str.tostring(pShort) + "%", text_color=pShort >= 55 ? color.red : color.gray, text_size=tableTxtSize)
+    r += 1
+
+    htfTxt = strongBullHTF ? "STRONG BULL" : strongBearHTF ? "STRONG BEAR" : bullHTF ? "BULL" : bearHTF ? "BEAR" : "NEUTRAL"
+    htfCol = strongBullHTF ? color.lime : strongBearHTF ? color.red : bullHTF ? color.aqua : bearHTF ? color.orange : color.gray
+    table.cell(tbl, 0, r, "HTF", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, htfTxt, text_color=htfCol, text_size=tableTxtSize)
+    r += 1
+
+    trailTxt = activeT1Reached ? "BE + Trail " + f_fmt(activeTrail) : activeDir != 0 ? "Targeting T1" : "\u2014"
+    trailCol = activeT1Reached ? color.teal : activeDir != 0 ? color.yellow : color.gray
+    table.cell(tbl, 0, r, "Trail", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, trailTxt, text_color=trailCol, text_size=tableTxtSize)
+    r += 1
+
+    // Archetype row
+    archDispTxt = activeDir != 0 ? archTxt(activeArchetype) : "\u2014"
+    archDispCol = activeArchetype == 1 ? color.lime : activeArchetype == 2 ? color.orange : activeArchetype == 3 ? color.yellow : color.gray
+    table.cell(tbl, 0, r, "Archetype", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, archDispTxt, text_color=archDispCol, text_size=tableTxtSize)
+    r += 1
+
+    // Zone + Health row
+    zTxt = inBuyerZone ? "BUYER " + f_healthTxt(buyerHealth) : nearBuyer ? "NEAR BUYER" : inSellerZone ? "SELLER " + f_healthTxt(sellerHealth) : nearSeller ? "NEAR SELLER" : inNoEntry ? "NO ENTRY" : "TRANSITION"
+    zCol = inBuyerZone ? (buyerHealth == 1 ? color.orange : color.lime) : inSellerZone ? (sellerHealth == 1 ? color.orange : color.red) : color.gray
+    zTxt := zTxt + (buyerPressure and (inBuyerZone or nearBuyer) ? " \u26A0" : sellerPressure and (inSellerZone or nearSeller) ? " \u26A0" : "")
+    table.cell(tbl, 0, r, "Zone", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, zTxt, text_color=zCol, text_size=tableTxtSize)
+    r += 1
+
+    // Why Wait row (shows reason when flat, shows archetype context when active)
+    waitDispTxt = activeDir == 0 ? waitReason : (longFailedRecent ? "Long failed " + str.tostring(bar_index - lastFailBar) + "b ago" : shortFailedRecent ? "Short failed " + str.tostring(bar_index - lastFailBar) + "b ago" : "\u2014")
+    waitDispCol = activeDir == 0 ? color.yellow : color.gray
+    table.cell(tbl, 0, r, "Why Wait", text_color=color.gray, text_size=tableTxtSize)
+    table.cell(tbl, 1, r, waitDispTxt, text_color=waitDispCol, text_size=tableTxtSize)
+    r += 1
+
+    // Underlying symbol sanity warning
+    if underlyingWarn
+        table.cell(tbl, 0, r, "\u26A0 UNDERLYING", text_color=color.red, text_size=tableTxtSize, bgcolor=color.new(color.red, 80))
+        table.cell(tbl, 1, r, "Looks like option! Use NSE:NIFTY", text_color=color.red, text_size=tableTxtSize, bgcolor=color.new(color.red, 80))
+
+else if not showTable and barstate.islast
+    table.clear(tbl, 0, 0, 1, 16)

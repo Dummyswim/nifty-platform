@@ -1,0 +1,850 @@
+//@version=6
+indicator("Mobile Hybrid Smart Buy/Sell v2.2", shorttitle="Hyb v2.2", overlay=true, max_labels_count=300, max_lines_count=100)
+
+// =====================================================
+// v2 CHANGES (see Script_Review_Balu_Hybrid.md)
+// - No-volume feeds (NSE:NIFTY spot): VWAP falls back to session TWAP (or proxy-symbol volume),
+//   relative volume falls back to relative bar range. In v1 Momentum signals could never fire here.
+// - Higher-timeframe values use expr[1] + lookahead_on: identical live and after reload (no repaint).
+// - Session rules: entry window, flat before the close, cooldown reset each day.
+// - Counter-trend Reversal and Continuation fast-tracks are OFF by default (worst measured paths).
+// - Planned risk: stop beyond the setup swing; reject setups exceeding the risk cap.
+//   The script simulates stops; it does NOT place broker orders or guarantee fills.
+// - Exits are labelled honestly ("Exit +x" / "Stop -x") and a live self-scorecard is shown.
+// - Optional "setup?" marker on the forming bar. It can still be cancelled before the bar closes.
+// v2.1 FIXES
+// - Entry window no longer blocks every bar on 2m/3m/15m charts ("No new entries (time)" all day).
+// - Table readable on light themes; no blank debug rows covering price.
+// v2.2 ZONE SCALP PATH
+// - New fast entry: price taps a pivot zone (recent swing, prior-day H/L/C, opening range), then a bar
+//   closes beyond the last 'Unlock Pivot Lookback' bars and back outside the zone. It does NOT wait for
+//   the EMA/VWAP trend, premium/discount location or score gates. Confirmation must follow the tap bar.
+//   Stop = beyond BOTH the zone edge and tap extreme; never tightened inside the zone to pass the cap.
+// - This is an independent level pool, not a read of Balu's displayed boxes. Classic exits still apply.
+// - Experimental: prototype results are not TradingView-verified results for this implementation.
+// =====================================================
+
+// =====================================================
+// INPUTS
+// =====================================================
+grpFix = "0) Feed + Session (v2)"
+noVolMode       = input.string("Bar range / TWAP", "If Chart Has No Volume", options=["Bar range / TWAP", "Proxy symbol volume"], group=grpFix, tooltip="For a no-volume index feed, use relative bar range as effort and an equal-bar session average (TWAP) as the anchor. Neither is true volume or order flow. Optional proxy volume is unvalidated.")
+volProxySym     = input.symbol("NSE:NIFTY1!", "Proxy Volume Symbol", group=grpFix)
+useSessionRules = input.bool(true, "Use Session Rules (intraday)", group=grpFix)
+entryWindow     = input.session("0920-1510", "New Entries Allowed", group=grpFix, tooltip="Exchange time. The entire signal bar must fit in this window. Signals are confirmed at its close, not its opening time.")
+flatHour        = input.int(15, "Flat At Hour", minval=0, maxval=23, group=grpFix, inline="flat")
+flatMinute      = input.int(20, "Minute", minval=0, maxval=59, group=grpFix, inline="flat", tooltip="Exit at the first available bar close at or after this time. Missing bars can delay it; a remaining position is marked out at the next session's open. No broker order is placed.")
+grpMap = "1) Value Map"
+rangeLen        = input.int(60, "Map Lookback", minval=20, maxval=300, group=grpMap)
+zonePct         = input.float(0.18, "Buyer / Seller Zone %", minval=0.05, maxval=0.40, step=0.01, group=grpMap)
+nearZoneATR     = input.float(0.20, "Near Zone Buffer x ATR", minval=0.0, maxval=2.0, step=0.05, group=grpMap)
+
+grpTrend = "2) Trend + Trigger"
+emaFastLen      = input.int(9, "Fast EMA", minval=2, maxval=100, group=grpTrend)
+emaSlowLen      = input.int(21, "Slow EMA", minval=5, maxval=200, group=grpTrend)
+emaTrendLen     = input.int(50, "Trend EMA", minval=10, maxval=300, group=grpTrend)
+atrLen          = input.int(14, "ATR Length", minval=5, maxval=100, group=grpTrend)
+unlockLookback  = input.int(3, "Unlock Pivot Lookback", minval=1, maxval=20, group=grpTrend)
+touchBufferATR  = input.float(0.08, "Retest Buffer x ATR", minval=0.0, maxval=1.0, step=0.01, group=grpTrend)
+wickBodyRatio   = input.float(1.30, "Rejection Wick / Body Ratio", minval=0.5, maxval=5.0, step=0.1, group=grpTrend)
+instVolMult     = input.float(1.40, "Directional Effort Mult", minval=1.0, maxval=5.0, step=0.1, group=grpTrend, tooltip="Relative volume, or relative range on a no-volume feed. Not evidence of institutional participation.")
+expBreakoutLen  = input.int(5, "Momentum Breakout Lookback", minval=2, maxval=30, group=grpTrend)
+expRangeATR     = input.float(1.10, "Momentum Range x ATR", minval=0.5, maxval=5.0, step=0.05, group=grpTrend)
+expBodyFrac     = input.float(0.58, "Momentum Body Fraction", minval=0.30, maxval=0.95, step=0.01, group=grpTrend)
+expVolMult      = input.float(1.05, "Momentum Volume Mult", minval=0.50, maxval=5.0, step=0.05, group=grpTrend)
+
+grpZS = "2b) Zone Scalp (v2.2)"
+useZonePath     = input.bool(true, "Zone Scalp Path (experimental)", group=grpZS, tooltip="Tap a confirmed level zone, then a LATER bar closes beyond the prior 'Unlock Pivot Lookback' bars and outside the zone. Skips classic trend, location and score gates, but respects session, cooldown, underlying context and risk limits. Stop beyond both the zone edge and tap extreme. This independent pool does not exactly match Balu's displayed boxes. No validated trading edge.")
+zsMinTf         = input.int(2, "Zone Scalp: Min Chart TF (minutes)", minval=1, maxval=60, group=grpZS, tooltip="Configurable noise safeguard, not evidence that 2m or 3m is profitable. Set 1 to evaluate 1m signals. Intraday charts only.")
+zsSwingLen      = input.int(3, "Zone: Swing Strength", minval=1, maxval=10, group=grpZS, tooltip="Bars each side to confirm a swing level, as in Balu Zone Scalper.")
+zsThickATR      = input.float(0.35, "Zone: Half-Height x ATR", minval=0.05, maxval=2.0, step=0.05, group=grpZS)
+zsMergeATR      = input.float(0.50, "Zone: Merge Levels Within x ATR", minval=0.05, maxval=3.0, step=0.05, group=grpZS)
+zsArmBars       = input.int(6, "Trigger Within Bars Of Tap", minval=1, maxval=30, group=grpZS, tooltip="After a tap the setup stays armed this many bars, unless a close breaks through the zone.")
+zsOrMinutes     = input.int(15, "Opening Range Minutes", minval=1, maxval=120, group=grpZS)
+useClassicPath  = input.bool(true, "Also Use Classic Score Path", group=grpZS, tooltip="The original score-gated Smart / Momentum entries. Turn off to see Zone Scalp signals only.")
+
+grpHTF = "3) Higher Timeframe Filter"
+useHTF          = input.bool(true, "Use HTF Bias", group=grpHTF)
+htfTf           = input.timeframe("15", "HTF Timeframe", group=grpHTF)
+htfRangeLen     = input.int(60, "HTF Range Lookback", minval=20, maxval=300, group=grpHTF)
+
+grpScore = "4) Score Engine"
+watchThreshold      = input.int(55, "Watch Threshold", minval=1, maxval=100, group=grpScore)
+prepThreshold       = input.int(64, "Prep Threshold", minval=1, maxval=100, group=grpScore)
+finalScoreThreshold = input.int(72, "Final Buy/Sell Threshold", minval=1, maxval=100, group=grpScore)
+edgeThreshold       = input.int(8, "Edge Threshold", minval=1, maxval=50, group=grpScore)
+cooldownBars        = input.int(5, "Cooldown Bars", minval=0, maxval=50, group=grpScore)
+minRoomATR          = input.float(0.80, "Minimum Room To Opposite Zone x ATR", minval=0.10, maxval=5.0, step=0.05, group=grpScore)
+expansionRoomATR    = input.float(0.50, "Momentum Room x ATR", minval=0.10, maxval=5.0, step=0.05, group=grpScore)
+useExpPath          = input.bool(true, "Momentum (Expansion) Path", group=grpScore)
+useRevPath          = input.bool(false, "Counter-Trend Reversal Fast-Track", group=grpScore, tooltip="Off by default: bypasses the full core gate. A different, unvalidated entry hypothesis, not a proven early signal.")
+useContPath         = input.bool(false, "Continuation Re-Entry (full core gate)", group=grpScore, tooltip="Unlike v1, continuation cannot bypass the full core threshold. Core signals remain enabled regardless of this switch.")
+
+grpTrail = "5) Risk + Exits"
+exitMode        = input.string("Stop + trail after +1R", "Exit Mode", options=["Stop + trail after +1R", "Stop + trail from entry", "Stop + fixed target"], group=grpTrail, tooltip="Every mode models a price stop. This indicator cannot place a protective broker order. 1R = entry-to-stop distance; gaps, costs and execution delay can lose more.")
+swingBars       = input.int(5, "Stop: Setup Swing Lookback (bars)", minval=1, maxval=50, group=grpTrail, tooltip="Initial stop goes just beyond the lowest low (long) / highest high (short) of this many bars, including the signal bar.")
+stopBufATR      = input.float(0.10, "Stop Buffer x ATR", minval=0.0, maxval=2.0, step=0.05, group=grpTrail)
+minStopATR      = input.float(0.50, "Min Stop Distance x ATR", minval=0.10, maxval=5.0, step=0.05, group=grpTrail)
+maxStopATR      = input.float(1.50, "Max Stop Distance x ATR", minval=0.20, maxval=10.0, step=0.05, group=grpTrail, tooltip="Reject the entry if a stop beyond the swing is wider than this cap. Never move the stop inside the swing to force a trade.")
+trailAfterR     = input.float(1.0, "Trail Activates After +R", minval=0.0, maxval=10.0, step=0.1, group=grpTrail)
+targetR         = input.float(1.5, "Target (R) – fixed-target mode", minval=0.2, maxval=10.0, step=0.1, group=grpTrail)
+timeStopBars    = input.int(12, "Time Stop Bars (0 = off)", minval=0, maxval=500, group=grpTrail, tooltip="Exit at the close after this many bars if the trade has not yet moved +'Trail Activates After' R in your favour.")
+trailFastATR    = input.float(1.20, "Fast Trail x ATR", minval=0.20, maxval=10.0, step=0.05, group=grpTrail)
+trailSlowATR    = input.float(1.80, "Slow Trail x ATR", minval=0.20, maxval=10.0, step=0.05, group=grpTrail)
+exitOnOppPrep   = input.bool(true, "Exit On Opposite Core Signal", group=grpTrail)
+costPts         = input.float(2.0, "Round-Trip Cost (points) For Scorecard", minval=0.0, maxval=100.0, step=0.5, group=grpTrail, tooltip="Hypothetical cost in chart-price points. The default is an illustration, not a measured cost. NIFTY spot is not directly tradable; this cannot model option premium P&L, changing delta, volatility, theta or actual fills.")
+
+grpStyle = "6) Visuals"
+showZones       = input.bool(true, "Show Buyer / Seller Zones", group=grpStyle)
+showEMAs        = input.bool(false, "Show EMAs", group=grpStyle)
+showLabels      = input.bool(true, "Show Smart Labels", group=grpStyle)
+showTable       = input.bool(true, "Show Compact Table", group=grpStyle)
+tableLayout     = input.string("Mobile Compact", "Table Layout", options=["Mobile Compact", "Full"], group=grpStyle)
+tablePosition   = input.string("Bottom Right", "Table Position", options=["Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"], group=grpStyle)
+showBarTint     = input.bool(true, "Tint Bars By Active State", group=grpStyle)
+showSetup       = input.bool(true, "Show 'setup?' On Forming Bar", group=grpStyle, tooltip="A provisional LIVE-bar marker. It can disappear before the close and is not preserved in history. Its cancellation rate has not been validated on live ticks.")
+showScorecard   = input.bool(true, "Show Scorecard", group=grpStyle, tooltip="Descriptive simulated results on the loaded chart history, net of the assumed cost. Not actual fills or proof of predictive edge; repeated trades can be dependent.")
+showDebugTable  = input.bool(false, "Show Gate Debug", group=grpStyle)
+
+grpContext = "7) Underlying Context"
+useUnderlyingContext = input.bool(false, "Use Underlying Context", group=grpContext)
+underlyingTicker = input.symbol("NSE:NIFTY", "Underlying Symbol", group=grpContext)
+optionMode = input.string("NONE", "Instrument Mode", options=["NONE", "CALL", "PUT"], group=grpContext)
+
+// =====================================================
+// HELPERS
+// =====================================================
+f_clamp(v, lo, hi) =>
+    math.max(lo, math.min(hi, v))
+
+f_bool_text(v) =>
+    v ? "Y" : "N"
+
+f_signed(v, fmt) =>
+    (v >= 0 ? "+" : "") + str.tostring(v, fmt)
+
+// Zone Scalp level pool: merge a new level into the first one within tol (average), else append.
+f_zsAdd(array<float> lv, float px, float tol) =>
+    int hit = -1
+    if not na(px) and not na(tol)
+        int n = lv.size()
+        if n > 0
+            for k = 0 to n - 1
+                if math.abs(lv.get(k) - px) <= tol
+                    hit := k
+                    break
+        if hit >= 0
+            lv.set(hit, (lv.get(hit) + px) * 0.5)
+        else
+            lv.push(px)
+    hit
+
+// Drop levels farther than maxDist from price, then keep only the newest keepN.
+f_zsPrune(array<float> lv, float px, float maxDist, int keepN) =>
+    int n = lv.size()
+    if n > 0 and not na(maxDist)
+        for k = n - 1 to 0
+            if math.abs(lv.get(k) - px) > maxDist
+                lv.remove(k)
+    while lv.size() > keepN
+        lv.shift()
+    lv.size()
+
+EXIT_T1R = "Stop + trail after +1R"
+EXIT_T0  = "Stop + trail from entry"
+EXIT_TGT = "Stop + fixed target"
+
+isCompactTable = tableLayout == "Mobile Compact"
+tableTextSize = isCompactTable ? size.tiny : size.small
+tableAnchor = tablePosition == "Top Left" ? position.top_left :
+     tablePosition == "Top Center" ? position.top_center :
+     tablePosition == "Top Right" ? position.top_right :
+     tablePosition == "Middle Left" ? position.middle_left :
+     tablePosition == "Middle Center" ? position.middle_center :
+     tablePosition == "Middle Right" ? position.middle_right :
+     tablePosition == "Bottom Left" ? position.bottom_left :
+     tablePosition == "Bottom Center" ? position.bottom_center : position.bottom_right
+
+// =====================================================
+// CORE SERIES
+// =====================================================
+atr = ta.atr(atrLen)
+rangeBar = math.max(high - low, syminfo.mintick)
+body = math.abs(close - open)
+bodyFrac = body / rangeBar
+upperWick = high - math.max(open, close)
+lowerWick = math.min(open, close) - low
+closePos = (close - low) / rangeBar
+
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+emaTrend = ta.ema(close, emaTrendLen)
+
+// ---- Volume-free anchor + effort (v1 used ta.vwap / volume, which are na / 0 on an index) ----
+isIntraday = timeframe.isintraday
+isNewSession = isIntraday ? (session.isfirstbar or timeframe.change("D")) : timeframe.change("D")
+if barstate.isfirst
+    if maxStopATR < minStopATR
+        runtime.error("Max Stop Distance must be at least Min Stop Distance.")
+useProxyVol = noVolMode == "Proxy symbol volume"
+proxyVol = request.security(volProxySym, timeframe.period, volume, gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+var bool chartVolSeen = false
+var bool proxyVolSeen = false
+chartVolSeen := chartVolSeen or nz(volume) > 0
+proxyVolSeen := proxyVolSeen or (useProxyVol and nz(proxyVol) > 0)
+volSourceTxt = chartVolSeen ? "Chart volume" : (useProxyVol and proxyVolSeen) ? "Proxy volume" : useProxyVol ? "Proxy unavailable: TWAP + range" : "None: TWAP + range"
+
+var float chartPV = 0.0
+var float chartW = 0.0
+var float proxyPV = 0.0
+var float proxyW = 0.0
+var float sumP = 0.0
+var int cntP = 0
+if isNewSession
+    chartPV := 0.0
+    chartW := 0.0
+    proxyPV := 0.0
+    proxyW := 0.0
+    sumP := 0.0
+    cntP := 0
+chartPV += hlc3 * nz(volume)
+chartW += nz(volume)
+proxyPV += hlc3 * nz(proxyVol)
+proxyW += nz(proxyVol)
+sumP += hlc3
+cntP += 1
+vwapVal = chartW > 0 ? chartPV / chartW : useProxyVol and proxyW > 0 ? proxyPV / proxyW : sumP / math.max(cntP, 1)
+
+effort = chartVolSeen ? nz(volume) : (useProxyVol and proxyVolSeen) ? nz(proxyVol) : rangeBar
+volMA = ta.sma(effort, 20)
+relVol = na(volMA) or volMA == 0.0 ? 1.0 : effort / volMA
+
+// ---- Session rules ----
+// v2.1: plain minute-of-day checks. time_close(tf, session) aligns bars to the window start (09:20),
+// which never matches 2m/3m/15m bars that start at 09:15, so entries were blocked all day there.
+openMinOfDay = hour(time, syminfo.timezone) * 60 + minute(time, syminfo.timezone)
+closeMinOfDay = hour(time_close, syminfo.timezone) * 60 + minute(time_close, syminfo.timezone)
+entryStartMin = str.tonumber(str.substring(entryWindow, 0, 2)) * 60 + str.tonumber(str.substring(entryWindow, 2, 4))
+entryEndMin = str.tonumber(str.substring(entryWindow, 5, 7)) * 60 + str.tonumber(str.substring(entryWindow, 7, 9))
+entryWindowOk = not useSessionRules or not isIntraday or (openMinOfDay >= entryStartMin and closeMinOfDay <= entryEndMin)
+flatNow = useSessionRules and isIntraday and (closeMinOfDay >= flatHour * 60 + flatMinute or session.islastbar)
+tfMinutes = timeframe.in_seconds() / 60.0
+
+bullFlow = emaFast > emaSlow and close > emaTrend and close >= vwapVal
+bearFlow = emaFast < emaSlow and close < emaTrend and close <= vwapVal
+
+mapHigh = ta.highest(high, rangeLen)
+mapLow = ta.lowest(low, rangeLen)
+mapRange = math.max(mapHigh - mapLow, syminfo.mintick * 20)
+mapMid = (mapHigh + mapLow) * 0.5
+buyerZoneHigh = mapLow + mapRange * zonePct
+sellerZoneLow = mapHigh - mapRange * zonePct
+buyerZoneLow = mapLow
+sellerZoneHigh = mapHigh
+
+inBuyerZone = close <= buyerZoneHigh or low <= buyerZoneHigh + atr * nearZoneATR
+inSellerZone = close >= sellerZoneLow or high >= sellerZoneLow - atr * nearZoneATR
+inDiscount = close <= mapMid
+inPremium = close >= mapMid
+inMiddle = close > buyerZoneHigh and close < sellerZoneLow
+
+// Previous completed HTF bars; explicit requests avoid helper-parameter compiler limitations.
+htfClose = useHTF ? request.security(syminfo.tickerid, htfTf, close[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on) : close
+htfTrend = useHTF ? request.security(syminfo.tickerid, htfTf, ta.ema(close, emaTrendLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on) : emaTrend
+htfHigh = useHTF ? request.security(syminfo.tickerid, htfTf, ta.highest(high, htfRangeLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on) : mapHigh
+htfLow = useHTF ? request.security(syminfo.tickerid, htfTf, ta.lowest(low, htfRangeLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on) : mapLow
+htfMid = (htfHigh + htfLow) * 0.5
+htfBull = htfClose > htfTrend
+htfBear = htfClose < htfTrend
+
+ctxConfigured = underlyingTicker != ""
+ctxInvalid = useUnderlyingContext and optionMode != "NONE" and ctxConfigured and underlyingTicker == syminfo.tickerid
+ctxActive = useUnderlyingContext and ctxConfigured and not ctxInvalid
+ctxSymbol = ctxActive ? underlyingTicker : syminfo.tickerid
+ctxClose = request.security(ctxSymbol, timeframe.period, close, gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+ctxTrend = request.security(ctxSymbol, timeframe.period, ta.ema(close, emaTrendLen), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+ctxHtfClose = request.security(ctxSymbol, htfTf, close[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+ctxHtfTrend = request.security(ctxSymbol, htfTf, ta.ema(close, emaTrendLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+ctxBull = ctxClose > ctxTrend and ctxHtfClose > ctxHtfTrend
+ctxBear = ctxClose < ctxTrend and ctxHtfClose < ctxHtfTrend
+ctxLongOk = not ctxActive ? true : optionMode == "CALL" ? ctxBull : optionMode == "PUT" ? ctxBear : true
+ctxShortOk = not ctxActive ? true : optionMode == "CALL" ? ctxBear : optionMode == "PUT" ? ctxBull : true
+
+bullReject = lowerWick > body * wickBodyRatio and closePos >= 0.60 and close > open
+bearReject = upperWick > body * wickBodyRatio and closePos <= 0.40 and close < open
+institutionalBuy = relVol >= instVolMult and close > open and bodyFrac >= 0.55
+institutionalSell = relVol >= instVolMult and close < open and bodyFrac >= 0.55
+
+longTouch = low <= math.max(emaFast, emaSlow) + atr * touchBufferATR and close > emaFast and closePos >= 0.55
+shortTouch = high >= math.min(emaFast, emaSlow) - atr * touchBufferATR and close < emaFast and closePos <= 0.45
+
+unlockLongPivot = ta.highest(high[1], unlockLookback)
+unlockShortPivot = ta.lowest(low[1], unlockLookback)
+unlockLong = close > unlockLongPivot
+unlockShort = close < unlockShortPivot
+expBreakoutHigh = ta.highest(high[1], expBreakoutLen)
+expBreakoutLow = ta.lowest(low[1], expBreakoutLen)
+
+// Expansion logic covers strong mid-range breakouts that the original pullback-only path misses.
+bullExpansion = bullFlow and close > expBreakoutHigh and emaFast > emaFast[1] and emaTrend >= emaTrend[1] and closePos >= 0.70 and bodyFrac >= expBodyFrac and rangeBar >= atr * expRangeATR and relVol >= expVolMult
+bearExpansion = bearFlow and close < expBreakoutLow and emaFast < emaFast[1] and emaTrend <= emaTrend[1] and closePos <= 0.30 and bodyFrac >= expBodyFrac and rangeBar >= atr * expRangeATR and relVol >= expVolMult
+
+longMeanRevertRoomOk = close < mapMid and (sellerZoneLow - close) > atr * minRoomATR
+shortMeanRevertRoomOk = close > mapMid and (close - buyerZoneHigh) > atr * minRoomATR
+longTrendRoomOk = close >= mapMid and (sellerZoneHigh - close) > atr * expansionRoomATR
+shortTrendRoomOk = close <= mapMid and (close - buyerZoneLow) > atr * expansionRoomATR
+longRoomOk = longMeanRevertRoomOk or (bullExpansion and longTrendRoomOk)
+shortRoomOk = shortMeanRevertRoomOk or (bearExpansion and shortTrendRoomOk)
+ctxBullFast = ctxClose > ctxTrend and ctxTrend >= ctxTrend[1]
+ctxBearFast = ctxClose < ctxTrend and ctxTrend <= ctxTrend[1]
+ctxLongEntryOk = not ctxActive ? true : optionMode == "CALL" ? (ctxBull or (bullExpansion and ctxBullFast)) : optionMode == "PUT" ? (ctxBear or (bearExpansion and ctxBearFast)) : true
+ctxShortEntryOk = not ctxActive ? true : optionMode == "CALL" ? (ctxBear or (bearExpansion and ctxBearFast)) : optionMode == "PUT" ? (ctxBull or (bullExpansion and ctxBullFast)) : true
+
+// =====================================================
+// HYBRID SCORE ENGINE
+// =====================================================
+longTrendComp = bullFlow ? 100.0 : emaFast > emaSlow ? 76.0 : close > emaTrend ? 58.0 : 22.0
+shortTrendComp = bearFlow ? 100.0 : emaFast < emaSlow ? 76.0 : close < emaTrend ? 58.0 : 22.0
+
+longValueComp = inBuyerZone ? 96.0 : inDiscount ? 70.0 : inMiddle ? 26.0 : 12.0
+shortValueComp = inSellerZone ? 96.0 : inPremium ? 70.0 : inMiddle ? 26.0 : 12.0
+
+longTriggerComp = unlockLong and (longTouch or bullReject or institutionalBuy or bullExpansion) ? 100.0 : bullExpansion ? 92.0 : longTouch ? 74.0 : bullReject ? 66.0 : institutionalBuy ? 82.0 : 20.0
+shortTriggerComp = unlockShort and (shortTouch or bearReject or institutionalSell or bearExpansion) ? 100.0 : bearExpansion ? 92.0 : shortTouch ? 74.0 : bearReject ? 66.0 : institutionalSell ? 82.0 : 20.0
+
+longHTFComp = not useHTF ? 50.0 : htfBull ? (close <= htfMid ? 92.0 : 72.0) : inBuyerZone ? 58.0 : inDiscount ? 46.0 : 28.0
+shortHTFComp = not useHTF ? 50.0 : htfBear ? (close >= htfMid ? 92.0 : 72.0) : inSellerZone ? 58.0 : inPremium ? 46.0 : 28.0
+
+longFlowComp = institutionalBuy ? 94.0 : bullExpansion ? 86.0 : bullReject ? 62.0 : 28.0
+shortFlowComp = institutionalSell ? 94.0 : bearExpansion ? 86.0 : bearReject ? 62.0 : 28.0
+
+wTrend = 0.28
+wValue = 0.24
+wTrigger = 0.27
+wHTF = 0.10
+wFlow = 0.11
+
+pLong = longTrendComp * wTrend + longValueComp * wValue + longTriggerComp * wTrigger + longHTFComp * wHTF + longFlowComp * wFlow
+pShort = shortTrendComp * wTrend + shortValueComp * wValue + shortTriggerComp * wTrigger + shortHTFComp * wHTF + shortFlowComp * wFlow
+
+pLongRounded = int(math.round(f_clamp(pLong, 0.0, 100.0)))
+pShortRounded = int(math.round(f_clamp(pShort, 0.0, 100.0)))
+longEdge = pLongRounded - pShortRounded
+shortEdge = pShortRounded - pLongRounded
+dominantSide = pLongRounded > pShortRounded ? 1 : pShortRounded > pLongRounded ? -1 : 0
+
+watchEdgeMin = math.max(4, int(math.floor(edgeThreshold * 0.50)))
+prepEdgeMin = math.max(6, int(math.floor(edgeThreshold * 0.70)))
+
+longTriggerPresent = bullFlow or bullReject or institutionalBuy or longTouch or bullExpansion
+shortTriggerPresent = bearFlow or bearReject or institutionalSell or shortTouch or bearExpansion
+
+longWatchReady = ctxLongEntryOk and dominantSide == 1 and pLongRounded >= watchThreshold and longEdge >= watchEdgeMin and longTriggerPresent and not inSellerZone
+shortWatchReady = ctxShortEntryOk and dominantSide == -1 and pShortRounded >= watchThreshold and shortEdge >= watchEdgeMin and shortTriggerPresent and not inBuyerZone
+
+longCountertrendOk = htfBull or (inBuyerZone and bullReject and close > emaFast and close >= vwapVal) or institutionalBuy or bullExpansion
+shortCountertrendOk = htfBear or (inSellerZone and bearReject and close < emaFast and close <= vwapVal) or institutionalSell or bearExpansion
+
+longPrepReady = longWatchReady and pLongRounded >= prepThreshold and longEdge >= prepEdgeMin and longRoomOk and (longTouch or bullReject or institutionalBuy or bullExpansion) and longCountertrendOk
+shortPrepReady = shortWatchReady and pShortRounded >= prepThreshold and shortEdge >= prepEdgeMin and shortRoomOk and (shortTouch or bearReject or institutionalSell or bearExpansion) and shortCountertrendOk
+
+var int lastActionBar = na
+var int lastLongExitBar = na
+var int lastShortExitBar = na
+if useSessionRules and isIntraday and isNewSession
+    lastActionBar := na
+    lastLongExitBar := na
+    lastShortExitBar := na
+cooldownOk = na(lastActionBar) or (bar_index - lastActionBar > cooldownBars)
+
+longCorePass = longPrepReady and unlockLong and pLongRounded >= finalScoreThreshold and longEdge >= edgeThreshold and longRoomOk and (not useHTF or htfBull or inBuyerZone or bullExpansion)
+shortCorePass = shortPrepReady and unlockShort and pShortRounded >= finalScoreThreshold and shortEdge >= edgeThreshold and shortRoomOk and (not useHTF or htfBear or inSellerZone or bearExpansion)
+
+// True fast-track overrides: do not depend on prep readiness.
+longReversalPass = useRevPath and unlockLong and longRoomOk and inDiscount and bullReject and longEdge >= edgeThreshold + 4 and pLongRounded >= watchThreshold
+shortReversalPass = useRevPath and unlockShort and shortRoomOk and inPremium and bearReject and shortEdge >= edgeThreshold + 4 and pShortRounded >= watchThreshold
+longExpansionPass = useExpPath and bullExpansion and unlockLong and longRoomOk and longEdge >= watchEdgeMin and pLongRounded >= prepThreshold and ctxLongEntryOk
+shortExpansionPass = useExpPath and bearExpansion and unlockShort and shortRoomOk and shortEdge >= watchEdgeMin and pShortRounded >= prepThreshold and ctxShortEntryOk
+
+barsSinceLongExit = na(lastLongExitBar) ? 100000 : bar_index - lastLongExitBar
+barsSinceShortExit = na(lastShortExitBar) ? 100000 : bar_index - lastShortExitBar
+longContinuationPass = useContPath and barsSinceLongExit <= 15 and longCorePass
+shortContinuationPass = useContPath and barsSinceShortExit <= 15 and shortCorePass
+
+buyOverride = longReversalPass or longContinuationPass or longExpansionPass
+sellOverride = shortReversalPass or shortContinuationPass or shortExpansionPass
+
+// Swing used for the initial stop (computed every bar so ta.* history is consistent).
+setupLow = ta.lowest(low, swingBars)
+setupHigh = ta.highest(high, swingBars)
+longStopCandidate = math.floor((close - math.max(close - setupLow + stopBufATR * atr, minStopATR * atr)) / syminfo.mintick) * syminfo.mintick
+shortStopCandidate = math.ceil((close + math.max(setupHigh - close + stopBufATR * atr, minStopATR * atr)) / syminfo.mintick) * syminfo.mintick
+longRiskPts = close - longStopCandidate
+shortRiskPts = shortStopCandidate - close
+longRiskOk = not na(atr) and atr > 0 and longRiskPts > 0 and longRiskPts <= maxStopATR * atr
+shortRiskOk = not na(atr) and atr > 0 and shortRiskPts > 0 and shortRiskPts <= maxStopATR * atr
+
+// =====================================================
+// ZONE SCALP PATH (v2.2)
+// ARM: a bar taps a pivot zone (swing / prior-day H-L-C / opening range) from the far side.
+// TRIGGER: within 'Trigger Within Bars Of Tap', a bar closes beyond the last 'Unlock Pivot
+// Lookback' bars AND back outside the zone, on a later bar. Stop beyond the zone and tap extreme.
+// =====================================================
+var int state = 0
+zsTfOk = isIntraday and tfMinutes >= zsMinTf
+zsOn = useZonePath and zsTfOk
+[pdHigh, pdLow, pdClose] = request.security(syminfo.tickerid, "D", [high[1], low[1], close[1]], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+
+// Compatibility runtimes replay preceding code in request contexts. Keep this guard after all requests.
+if barstate.isfirst and (useHTF or useUnderlyingContext) and timeframe.in_seconds(htfTf) <= timeframe.in_seconds()
+    runtime.error("HTF Timeframe must be strictly higher than the chart timeframe.")
+
+zsPivH = ta.pivothigh(high, zsSwingLen, zsSwingLen)
+zsPivL = ta.pivotlow(low, zsSwingLen, zsSwingLen)
+zsOrBars = math.max(1, int(math.ceil(zsOrMinutes / tfMinutes)))
+nextUnlockLong = ta.highest(high, unlockLookback)
+nextUnlockShort = ta.lowest(low, unlockLookback)
+prevClose = close[1]
+
+var array<float> zsLevels = array.new<float>()
+var int zsDayLen = 0
+var float zsOrHigh = na
+var float zsOrLow = na
+var float zsLTop = na
+var float zsLBot = na
+var float zsLLvl = na
+var float zsLExt = na
+var int zsLBar = na
+var float zsSTop = na
+var float zsSBot = na
+var float zsSLvl = na
+var float zsSExt = na
+var int zsSBar = na
+
+if isNewSession
+    zsDayLen := 1
+    zsOrHigh := high
+    zsOrLow := low
+    zsLBar := na
+    zsSBar := na
+    if zsOn
+        f_zsAdd(zsLevels, pdHigh, atr * zsMergeATR)
+        f_zsAdd(zsLevels, pdLow, atr * zsMergeATR)
+        f_zsAdd(zsLevels, pdClose, atr * zsMergeATR)
+else
+    zsDayLen += 1
+    if zsDayLen <= zsOrBars
+        zsOrHigh := math.max(nz(zsOrHigh, high), high)
+        zsOrLow := math.min(nz(zsOrLow, low), low)
+
+zsReady = zsOn and not na(atr) and atr > 0 and bar_index > 20
+if zsReady and state == 0
+    // Update / cancel existing arms first: a close through the zone or an expired window disarms.
+    if not na(zsLBar)
+        zsLExt := math.min(zsLExt, low)
+        if close < zsLBot or bar_index - zsLBar > zsArmBars
+            zsLBar := na
+    if not na(zsSBar)
+        zsSExt := math.max(zsSExt, high)
+        if close > zsSTop or bar_index - zsSBar > zsArmBars
+            zsSBar := na
+    zsHalf = atr * zsThickATR
+    useOrLv = isIntraday and zsDayLen > zsOrBars
+    nLv = zsLevels.size()
+    nCand = nLv + (useOrLv ? 2 : 0)
+    if nCand > 0
+        for k = 0 to nCand - 1
+            float v = na
+            if k < nLv
+                v := zsLevels.get(k)
+            else
+                v := k == nLv ? zsOrHigh : zsOrLow
+            if not na(v)
+                zTop = v + zsHalf
+                zBot = v - zsHalf
+                if na(zsLBar) and zTop < prevClose and low <= zTop and close >= zBot
+                    zsLTop := zTop
+                    zsLBot := zBot
+                    zsLLvl := v
+                    zsLExt := low
+                    zsLBar := bar_index
+                if na(zsSBar) and zBot > prevClose and high >= zBot and close <= zTop
+                    zsSTop := zTop
+                    zsSBot := zBot
+                    zsSLvl := v
+                    zsSExt := high
+                    zsSBar := bar_index
+
+zsLongArmed = zsReady and not na(zsLBar)
+zsShortArmed = zsReady and not na(zsSBar)
+zsLongStop = zsLongArmed ? math.floor((close - math.max(close - math.min(zsLExt, zsLBot) + stopBufATR * atr, minStopATR * atr)) / syminfo.mintick) * syminfo.mintick : na
+zsShortStop = zsShortArmed ? math.ceil((close + math.max(math.max(zsSExt, zsSTop) - close + stopBufATR * atr, minStopATR * atr)) / syminfo.mintick) * syminfo.mintick : na
+zsLongRisk = close - zsLongStop
+zsShortRisk = zsShortStop - close
+zsLongRiskOk = zsLongArmed and zsLongRisk > 0 and zsLongRisk <= maxStopATR * atr
+zsShortRiskOk = zsShortArmed and zsShortRisk > 0 and zsShortRisk <= maxStopATR * atr
+longZonePass = zsLongRiskOk and bar_index > zsLBar and unlockLong and close > zsLTop
+shortZonePass = zsShortRiskOk and bar_index > zsSBar and unlockShort and close < zsSBot
+zsNewLongArm = zsLongArmed and zsLBar == bar_index
+zsNewShortArm = zsShortArmed and zsSBar == bar_index
+
+// New swing levels join the pool AFTER this bar's arm check (usable from the next bar).
+if zsOn
+    zsTol = atr * zsMergeATR
+    if not na(zsPivH)
+        f_zsAdd(zsLevels, zsPivH, zsTol)
+    if not na(zsPivL)
+        f_zsAdd(zsLevels, zsPivL, zsTol)
+    if not na(atr)
+        f_zsPrune(zsLevels, close, atr * 14.0, 60)
+
+longClassicOk = useClassicPath and longRiskOk and (longCorePass or buyOverride)
+shortClassicOk = useClassicPath and shortRiskOk and (shortCorePass or sellOverride)
+longSetupNow = cooldownOk and ctxLongEntryOk and entryWindowOk and (longClassicOk or longZonePass)
+shortSetupNow = cooldownOk and ctxShortEntryOk and entryWindowOk and (shortClassicOk or shortZonePass)
+rawBuySignal = barstate.isconfirmed and longSetupNow
+rawSellSignal = barstate.isconfirmed and shortSetupNow
+
+// =====================================================
+// CAMPAIGN STATE: HARD STOP + TRAIL + TIME / SESSION EXITS (v2)
+// Exits are evaluated on CONFIRMED bars only, so a label never appears and then vanishes.
+// =====================================================
+var float trailFast = na
+var float trailSlow = na
+var float entryPrice = na
+var float stopPrice = na
+var float targetPrice = na
+var float riskPts = na
+var float mfePts = 0.0
+var int entryBar = na
+var bool trailActive = false
+var string entryKind = ""
+
+// Self-scorecard of closed trades on the loaded chart, net of costPts.
+var int scN = 0
+var int scWins = 0
+var float scSumR = 0.0
+var float scSumPts = 0.0
+
+longBaseFast = hl2 - atr * trailFastATR
+longBaseSlow = hl2 - atr * trailSlowATR
+shortBaseFast = hl2 + atr * trailFastATR
+shortBaseSlow = hl2 + atr * trailSlowATR
+
+bool longExit = false
+bool shortExit = false
+float exitPx = na
+string exitWhy = ""
+float lastGrossPts = na
+
+if barstate.isconfirmed and state != 0
+    barsIn = bar_index - entryBar
+    // 1) Hard stop / fixed target, checked against this bar's range (stop first = conservative).
+    if useSessionRules and isIntraday and isNewSession
+        exitPx := open
+        exitWhy := "Session gap"
+    else if state == 1
+        mfePts := math.max(mfePts, high - entryPrice)
+        if low <= stopPrice
+            exitPx := math.min(open, stopPrice)
+            exitWhy := "Stop"
+        else if exitMode == EXIT_TGT and high >= targetPrice
+            exitPx := math.max(open, targetPrice)
+            exitWhy := "Target"
+    else
+        mfePts := math.max(mfePts, entryPrice - low)
+        if high >= stopPrice
+            exitPx := math.max(open, stopPrice)
+            exitWhy := "Stop"
+        else if exitMode == EXIT_TGT and low <= targetPrice
+            exitPx := math.min(open, targetPrice)
+            exitWhy := "Target"
+    // 2) Close-based exits: trail (only once active), opposite core signal, time stop, session end.
+    if na(exitPx)
+        trailActive := exitMode == EXIT_T0 or (exitMode == EXIT_T1R and mfePts >= trailAfterR * riskPts)
+        bool trailHit = false
+        bool oppHit = false
+        if state == 1
+            trailFast := math.max(nz(trailFast, longBaseFast), longBaseFast)
+            trailSlow := math.max(nz(trailSlow, longBaseSlow), longBaseSlow)
+            trailHit := trailActive and close < trailFast and (close < emaFast or close < trailSlow)
+            oppHit := exitOnOppPrep and ctxShortOk and shortCorePass
+        else
+            trailFast := math.min(nz(trailFast, shortBaseFast), shortBaseFast)
+            trailSlow := math.min(nz(trailSlow, shortBaseSlow), shortBaseSlow)
+            trailHit := trailActive and close > trailFast and (close > emaFast or close > trailSlow)
+            oppHit := exitOnOppPrep and ctxLongOk and longCorePass
+        timeHit = timeStopBars > 0 and barsIn >= timeStopBars and mfePts < trailAfterR * riskPts
+        if trailHit or oppHit or timeHit or flatNow
+            exitPx := close
+            exitWhy := trailHit ? "Trail" : oppHit ? "Opp. signal" : timeHit ? "Time" : "Session end"
+    if not na(exitPx)
+        grossPts = (exitPx - entryPrice) * state
+        netPts = grossPts - costPts
+        netR = netPts / riskPts
+        lastGrossPts := grossPts
+        scN += 1
+        scWins += netPts > 0 ? 1 : 0
+        scSumR += netR
+        scSumPts += netPts
+        exitTxt = exitWhy == "Stop" ? "Stop " + f_signed(grossPts, "0.0") : "Exit " + f_signed(grossPts, "0.0") + " | " + exitWhy
+        exitCol = grossPts >= 0 ? color.new(color.teal, 0) : color.new(color.maroon, 0)
+        if showLabels
+            if state == 1
+                label.new(bar_index, high + atr * 0.20, exitTxt, style=label.style_label_down, color=exitCol, textcolor=color.white, size=size.small)
+            else
+                label.new(bar_index, low - atr * 0.20, exitTxt, style=label.style_label_up, color=exitCol, textcolor=color.white, size=size.small)
+        alert("Hybrid v2 " + (state == 1 ? "EXIT LONG " : "EXIT SHORT ") + syminfo.ticker + " " + timeframe.period + ": " + exitTxt + " pts (gross) @ " + str.tostring(exitPx, format.mintick), alert.freq_once_per_bar_close)
+        if state == 1
+            longExit := true
+            lastLongExitBar := bar_index
+        else
+            shortExit := true
+            lastShortExitBar := bar_index
+        state := 0
+        trailFast := na
+        trailSlow := na
+        entryPrice := na
+        stopPrice := na
+        targetPrice := na
+        riskPts := na
+        mfePts := 0.0
+        entryBar := na
+        trailActive := false
+        lastActionBar := bar_index
+
+justExited = longExit or shortExit
+entryAllowed = state == 0 and not justExited and not na(atr) and not flatNow
+buySignal = rawBuySignal and entryAllowed
+sellSignal = rawSellSignal and entryAllowed and not buySignal
+
+if buySignal or sellSignal
+    dir = buySignal ? 1 : -1
+    // Classic path keeps priority (unchanged v2.1 behaviour); otherwise the Zone Scalp stop is used.
+    classicEntry = dir == 1 ? longClassicOk : shortClassicOk
+    riskPts := classicEntry ? (dir == 1 ? longRiskPts : shortRiskPts) : (dir == 1 ? zsLongRisk : zsShortRisk)
+    state := dir
+    entryPrice := close
+    entryBar := bar_index
+    stopPrice := close - dir * riskPts
+    targetPrice := exitMode == EXIT_TGT ? close + dir * targetR * riskPts : na
+    mfePts := 0.0
+    trailActive := exitMode == EXIT_T0
+    trailFast := dir == 1 ? longBaseFast : shortBaseFast
+    trailSlow := dir == 1 ? longBaseSlow : shortBaseSlow
+    lastActionBar := bar_index
+    entryKind := not classicEntry ? "Zone" : (dir == 1 ? longExpansionPass : shortExpansionPass) ? "Momentum" : "Smart"
+    zsLBar := na
+    zsSBar := na
+    entryTxt = entryKind + (dir == 1 ? " Buy" : " Sell") + "\nSL " + str.tostring(stopPrice, format.mintick) + " (" + str.tostring(riskPts, "0.0") + " pts)"
+    if showLabels
+        if dir == 1
+            label.new(bar_index, low - atr * 0.25, entryTxt, style=label.style_label_up, color=color.new(color.blue, 0), textcolor=color.white, size=size.small)
+        else
+            label.new(bar_index, high + atr * 0.25, entryTxt, style=label.style_label_down, color=color.new(color.orange, 0), textcolor=color.white, size=size.small)
+    alert("Hybrid v2 " + (dir == 1 ? "BUY " : "SELL ") + syminfo.ticker + " " + timeframe.period + " @ " + str.tostring(close, format.mintick) + " | SL " + str.tostring(stopPrice, format.mintick) + " | 1R = " + str.tostring(riskPts, "0.0") + " pts | " + entryKind, alert.freq_once_per_bar_close)
+
+// Live-bar only: stop touched before the bar closes (exit label itself waits for the close).
+stopTouchNow = not barstate.isconfirmed and ((state == 1 and low <= stopPrice) or (state == -1 and high >= stopPrice))
+if stopTouchNow
+    alert("Hybrid v2 STOP TOUCHED " + syminfo.ticker + " " + timeframe.period + " | SL " + str.tostring(stopPrice, format.mintick), alert.freq_once_per_bar)
+
+// Provisional setup on the forming bar: may still be cancelled before the bar closes.
+earlyLong = not barstate.isconfirmed and state == 0 and not na(atr) and not flatNow and longSetupNow
+earlyShort = not barstate.isconfirmed and state == 0 and not na(atr) and not flatNow and shortSetupNow and not earlyLong
+
+// Zone Scalp "get ready" beacon: a tap armed a setup at this bar's close (no position, window open).
+zsArmAlertLong = barstate.isconfirmed and zsNewLongArm and state == 0 and not justExited and cooldownOk and ctxLongEntryOk and entryWindowOk and not flatNow and not buySignal and not sellSignal
+zsArmAlertShort = barstate.isconfirmed and zsNewShortArm and state == 0 and not justExited and cooldownOk and ctxShortEntryOk and entryWindowOk and not flatNow and not buySignal and not sellSignal
+if zsArmAlertLong
+    alert("Hybrid v2.2 ZONE LONG WATCH " + syminfo.ticker + " " + timeframe.period + ": tapped " + str.tostring(zsLLvl, format.mintick) + ". Next-bar close trigger > " + str.tostring(math.max(nextUnlockLong, zsLTop), format.mintick) + ". Trigger rolls each bar; expires after " + str.tostring(zsArmBars) + " bars. Not an entry: risk, time and context must still pass.", alert.freq_once_per_bar_close)
+if zsArmAlertShort
+    alert("Hybrid v2.2 ZONE SHORT WATCH " + syminfo.ticker + " " + timeframe.period + ": tapped " + str.tostring(zsSLvl, format.mintick) + ". Next-bar close trigger < " + str.tostring(math.min(nextUnlockShort, zsSBot), format.mintick) + ". Trigger rolls each bar; expires after " + str.tostring(zsArmBars) + " bars. Not an entry: risk, time and context must still pass.", alert.freq_once_per_bar_close)
+
+// =====================================================
+// PLOTS
+// =====================================================
+plot(showEMAs ? emaFast : na, "EMA Fast", color=color.new(color.aqua, 0), linewidth=1)
+plot(showEMAs ? emaSlow : na, "EMA Slow", color=color.new(color.blue, 15), linewidth=1)
+plot(showEMAs ? emaTrend : na, "EMA Trend", color=color.new(color.yellow, 25), linewidth=1)
+
+buyZoneTopPlot = plot(showZones ? buyerZoneHigh : na, "Buyer Zone High", color=color.new(color.lime, 95), linewidth=1, style=plot.style_linebr)
+buyZoneBotPlot = plot(showZones ? buyerZoneLow : na, "Buyer Zone Low", color=color.new(color.lime, 100), linewidth=1, style=plot.style_linebr)
+fill(buyZoneTopPlot, buyZoneBotPlot, color=showZones ? color.new(color.lime, 92) : na, title="Buyer Zone Fill")
+
+sellZoneTopPlot = plot(showZones ? sellerZoneHigh : na, "Seller Zone High", color=color.new(color.red, 100), linewidth=1, style=plot.style_linebr)
+sellZoneBotPlot = plot(showZones ? sellerZoneLow : na, "Seller Zone Low", color=color.new(color.red, 95), linewidth=1, style=plot.style_linebr)
+fill(sellZoneTopPlot, sellZoneBotPlot, color=showZones ? color.new(color.red, 92) : na, title="Seller Zone Fill")
+
+plot(state != 0 ? stopPrice : na, "Stop Loss", color=color.new(color.fuchsia, 0), linewidth=2, style=plot.style_linebr)
+plot(state != 0 and exitMode == EXIT_TGT ? targetPrice : na, "Target", color=color.new(color.lime, 0), linewidth=2, style=plot.style_linebr)
+plot(state == 1 and trailActive ? trailFast : na, "Long Fast Trail", color=color.new(color.blue, 0), linewidth=2, style=plot.style_linebr)
+plot(state == 1 and trailActive ? trailSlow : na, "Long Slow Trail", color=color.new(color.blue, 30), linewidth=2, style=plot.style_linebr)
+plot(state == -1 and trailActive ? trailFast : na, "Short Fast Trail", color=color.new(color.red, 0), linewidth=2, style=plot.style_linebr)
+plot(state == -1 and trailActive ? trailSlow : na, "Short Slow Trail", color=color.new(color.red, 30), linewidth=2, style=plot.style_linebr)
+plot(zsLongArmed and state == 0 ? zsLLvl : na, "Zone Long Armed (level)", color=color.new(color.aqua, 20), linewidth=2, style=plot.style_circles)
+plot(zsShortArmed and state == 0 ? zsSLvl : na, "Zone Short Armed (level)", color=color.new(color.red, 20), linewidth=2, style=plot.style_circles)
+
+barcolor(showBarTint ? state == 1 ? color.new(color.blue, 70) : state == -1 ? color.new(color.red, 70) : na : na)
+
+plotshape(buySignal, title="BUY", style=shape.labelup, location=location.belowbar, color=color.new(color.blue, 0), textcolor=color.white, text="BUY", size=size.tiny)
+plotshape(sellSignal, title="SELL", style=shape.labeldown, location=location.abovebar, color=color.new(color.orange, 0), textcolor=color.white, text="SELL", size=size.tiny)
+plotshape(not showLabels and longExit, title="Exit Long", style=shape.xcross, location=location.abovebar, color=color.new(color.blue, 0), size=size.tiny)
+plotshape(not showLabels and shortExit, title="Exit Short", style=shape.xcross, location=location.belowbar, color=color.new(color.orange, 0), size=size.tiny)
+plotshape(showSetup and earlyLong, title="Setup Buy? (live bar)", style=shape.labelup, location=location.belowbar, color=color.new(color.blue, 60), textcolor=color.white, text="buy?", size=size.tiny)
+plotshape(showSetup and earlyShort, title="Setup Sell? (live bar)", style=shape.labeldown, location=location.abovebar, color=color.new(color.orange, 60), textcolor=color.white, text="sell?", size=size.tiny)
+
+// =====================================================
+// COMPACT TABLE
+// Rows 0-9: market read | 10: zone scalp | 11: trade | 12-14: scorecard | 15: feed | 16: warning | 17-25: debug
+// =====================================================
+// v2.1: near-opaque background so the table is readable on light themes; debug rows exist only when enabled.
+dashRows = showDebugTable ? 26 : 17
+var table dash = table.new(position.top_right, 2, dashRows, bgcolor=color.new(color.black, 20), border_color=color.new(color.gray, 65), border_width=1)
+
+if barstate.islast
+    table.set_position(dash, tableAnchor)
+    if showTable
+        positionTxt = state == 1 ? "LONG" : state == -1 ? "SHORT" : "FLAT"
+        positionCol = state == 1 ? color.aqua : state == -1 ? color.red : color.gray
+        leanLongReady = dominantSide == 1 and pLongRounded >= watchThreshold - 2 and longEdge >= watchEdgeMin and longTriggerPresent
+        leanShortReady = dominantSide == -1 and pShortRounded >= watchThreshold - 2 and shortEdge >= watchEdgeMin and shortTriggerPresent
+        earlyWatchLong = ctxLongEntryOk and bullReject and inDiscount and longEdge >= 2
+        earlyWatchShort = ctxShortEntryOk and bearReject and inPremium and shortEdge >= 2
+        expWatchLong = ctxLongEntryOk and bullExpansion and longRoomOk
+        expWatchShort = ctxShortEntryOk and bearExpansion and shortRoomOk
+        marketBiasTxt = ctxInvalid ? "CTX INVALID" :
+             earlyLong ? "SETUP BUY?" :
+             earlyShort ? "SETUP SELL?" :
+             buySignal ? "SIGNAL BUY" :
+             sellSignal ? "SIGNAL SELL" :
+             expWatchLong ? "WATCH EXP LONG" :
+             expWatchShort ? "WATCH EXP SHORT" :
+             longPrepReady ? (htfBull ? "PREP LONG" : "CT PREP LONG") :
+             shortPrepReady ? (htfBear ? "PREP SHORT" : "CT PREP SHORT") :
+             longWatchReady ? (htfBull ? "WATCH LONG" : "CT WATCH LONG") :
+             shortWatchReady ? (htfBear ? "WATCH SHORT" : "CT WATCH SHORT") :
+             earlyWatchLong ? "WATCH LONG" :
+             earlyWatchShort ? "WATCH SHORT" :
+             leanLongReady ? "LEAN LONG" :
+             leanShortReady ? "LEAN SHORT" : "WAIT"
+        isLongBias = marketBiasTxt == "SETUP BUY?" or marketBiasTxt == "SIGNAL BUY" or marketBiasTxt == "PREP LONG" or marketBiasTxt == "CT PREP LONG" or marketBiasTxt == "WATCH LONG" or marketBiasTxt == "CT WATCH LONG" or marketBiasTxt == "WATCH EXP LONG" or marketBiasTxt == "LEAN LONG"
+        isShortBias = marketBiasTxt == "SETUP SELL?" or marketBiasTxt == "SIGNAL SELL" or marketBiasTxt == "PREP SHORT" or marketBiasTxt == "CT PREP SHORT" or marketBiasTxt == "WATCH SHORT" or marketBiasTxt == "CT WATCH SHORT" or marketBiasTxt == "WATCH EXP SHORT" or marketBiasTxt == "LEAN SHORT"
+        marketBiasCol = isLongBias ? color.aqua : isShortBias ? color.red : color.gray
+        compactBiasTxt = marketBiasTxt == "SETUP BUY?" ? "BUY?" :
+             marketBiasTxt == "SETUP SELL?" ? "SELL?" :
+             marketBiasTxt == "SIGNAL BUY" ? "BUY" :
+             marketBiasTxt == "SIGNAL SELL" ? "SELL" :
+             marketBiasTxt == "PREP LONG" ? "P LONG" :
+             marketBiasTxt == "PREP SHORT" ? "P SHORT" :
+             marketBiasTxt == "CT PREP LONG" ? "CT P LONG" :
+             marketBiasTxt == "CT PREP SHORT" ? "CT P SHORT" :
+             marketBiasTxt == "WATCH EXP LONG" ? "W EXP L" :
+             marketBiasTxt == "WATCH EXP SHORT" ? "W EXP S" :
+             marketBiasTxt == "WATCH LONG" ? "W LONG" :
+             marketBiasTxt == "WATCH SHORT" ? "W SHORT" :
+             marketBiasTxt == "CT WATCH LONG" ? "CT W LONG" :
+             marketBiasTxt == "CT WATCH SHORT" ? "CT W SHORT" :
+             marketBiasTxt == "LEAN LONG" ? "LEAN L" :
+             marketBiasTxt == "LEAN SHORT" ? "LEAN S" : marketBiasTxt
+        table.cell(dash, 0, 0, "Position", text_color=color.white, text_size=tableTextSize)
+        table.cell(dash, 1, 0, positionTxt, text_color=positionCol, text_size=tableTextSize)
+        table.cell(dash, 0, 1, "Bias", text_color=color.white, text_size=tableTextSize)
+        table.cell(dash, 1, 1, isCompactTable ? compactBiasTxt : marketBiasTxt, text_color=marketBiasCol, text_size=tableTextSize, tooltip="'?' = forming bar only, can still be cancelled before the close.")
+        table.cell(dash, 0, 2, isCompactTable ? "L Score" : "Long Score", text_color=color.white, text_size=tableTextSize, tooltip="0-100 points score. NOT a probability of winning.")
+        table.cell(dash, 1, 2, str.tostring(pLongRounded), text_color=color.aqua, text_size=tableTextSize)
+        table.cell(dash, 0, 3, isCompactTable ? "S Score" : "Short Score", text_color=color.white, text_size=tableTextSize, tooltip="0-100 points score. NOT a probability of winning.")
+        table.cell(dash, 1, 3, str.tostring(pShortRounded), text_color=color.red, text_size=tableTextSize)
+        table.cell(dash, 0, 4, "Score gap", text_color=color.white, text_size=tableTextSize, tooltip="Difference between heuristic scores, not a measured statistical edge.")
+        table.cell(dash, 1, 4, dominantSide == 1 ? "+" + str.tostring(longEdge) : dominantSide == -1 ? "+" + str.tostring(shortEdge) : "0", text_color=dominantSide == 1 ? color.aqua : dominantSide == -1 ? color.red : color.gray, text_size=tableTextSize)
+        table.cell(dash, 0, 5, "Unlock", text_color=color.white, text_size=tableTextSize)
+        table.cell(dash, 1, 5, dominantSide == 1 ? "> " + str.tostring(unlockLongPivot, format.mintick) : dominantSide == -1 ? "< " + str.tostring(unlockShortPivot, format.mintick) : "NA", text_color=color.yellow, text_size=tableTextSize)
+        table.cell(dash, 0, 6, "Location", text_color=color.white, text_size=tableTextSize)
+        table.cell(dash, 1, 6, inBuyerZone ? "BUYER ZONE" : inSellerZone ? "SELLER ZONE" : inDiscount ? "DISCOUNT" : inPremium ? "PREMIUM" : "MIDDLE", text_color=inBuyerZone ? color.aqua : inSellerZone ? color.red : color.silver, text_size=tableTextSize)
+        table.cell(dash, 0, 7, "HTF", text_color=color.white, text_size=tableTextSize)
+        table.cell(dash, 1, 7, not useHTF ? "OFF" : htfBull ? "BULL" : htfBear ? "BEAR" : "FLAT", text_color=htfBull ? color.aqua : htfBear ? color.red : color.gray, text_size=tableTextSize)
+        table.cell(dash, 0, 8, "Room", text_color=color.white, text_size=tableTextSize)
+        table.cell(dash, 1, 8, dominantSide == 1 ? (longRoomOk ? "OK" : "TIGHT") : dominantSide == -1 ? (shortRoomOk ? "OK" : "TIGHT") : "NA", text_color=(dominantSide == 1 and longRoomOk) or (dominantSide == -1 and shortRoomOk) ? color.lime : color.orange, text_size=tableTextSize)
+        ctxTxt = ctxInvalid ? "INVALID" : not ctxActive ? "OFF" : dominantSide == 1 ? (ctxLongEntryOk ? "LONG OK" : "LONG BLOCK") : dominantSide == -1 ? (ctxShortEntryOk ? "SHORT OK" : "SHORT BLOCK") : (ctxLongEntryOk and ctxShortEntryOk ? "OK" : "BLOCK")
+        ctxCol = ctxInvalid ? color.orange : not ctxActive ? color.gray : dominantSide == 1 ? (ctxLongEntryOk ? color.lime : color.orange) : dominantSide == -1 ? (ctxShortEntryOk ? color.lime : color.orange) : color.silver
+        table.cell(dash, 0, 9, "Ctx", text_color=color.white, text_size=tableTextSize)
+        table.cell(dash, 1, 9, ctxTxt, text_color=ctxCol, text_size=tableTextSize)
+
+        // Row 10: zone scalp path (armed = a zone was tapped; a BAR CLOSE beyond the trigger is still needed)
+        zLongBreak = barstate.isconfirmed ? nextUnlockLong : unlockLongPivot
+        zShortBreak = barstate.isconfirmed ? nextUnlockShort : unlockShortPivot
+        zLongTrig = math.max(zLongBreak, nz(zsLTop, zLongBreak))
+        zShortTrig = math.min(zShortBreak, nz(zsSBot, zShortBreak))
+        zoneTxt = not useZonePath ? "Off" :
+             not zsTfOk ? "Intraday >= " + str.tostring(zsMinTf) + "m only" :
+             state != 0 ? "In trade" :
+             flatNow or not entryWindowOk ? "Blocked: time" :
+             justExited or not cooldownOk ? "Blocked: cooldown" :
+             zsLongArmed and zsShortArmed ? "Both armed: L " + str.tostring(zsLLvl, "0") + " / S " + str.tostring(zsSLvl, "0") :
+             zsLongArmed ? (not ctxLongEntryOk ? "Long blocked: context" : not zsLongRiskOk ? "Long armed: risk exceeds cap" : "Watch close > " + str.tostring(zLongTrig, format.mintick)) :
+             zsShortArmed ? (not ctxShortEntryOk ? "Short blocked: context" : not zsShortRiskOk ? "Short armed: risk exceeds cap" : "Watch close < " + str.tostring(zShortTrig, format.mintick)) :
+             "Waiting for a zone tap"
+        zoneCol = state != 0 or not zsOn ? color.gray : zsLongArmed and zsShortArmed ? color.yellow : zsLongArmed ? color.aqua : zsShortArmed ? color.red : color.silver
+        table.cell(dash, 0, 10, "Zone", text_color=color.white, text_size=tableTextSize, tooltip="Watch only, not a BUY/SELL. The rolling trigger is for the current forming bar, or the next bar after a confirmed close. A later close beyond it must still pass risk, time, cooldown and context checks. Stop is beyond both the zone and tap extreme.")
+        table.cell(dash, 1, 10, zoneTxt, text_color=zoneCol, text_size=tableTextSize)
+
+        // Row 11: live trade
+        openPts = state != 0 ? (close - entryPrice) * state : na
+        tradeTxt = state != 0 ? entryKind + " | SL " + str.tostring(stopPrice, format.mintick) + " | " + f_signed(openPts / riskPts, "0.00") + "R" : (flatNow or not entryWindowOk ? "No new entries (time)" : useClassicPath and not zsOn and not longRiskOk and not shortRiskOk ? "Swing risk exceeds cap" : "Entry window open")
+        table.cell(dash, 0, 11, "Trade", text_color=color.white, text_size=tableTextSize, tooltip="1R = entry to initial stop. Open R is gross, at the current price.")
+        table.cell(dash, 1, 11, tradeTxt, text_color=state != 0 ? (openPts >= 0 ? color.lime : color.orange) : entryWindowOk ? color.silver : color.orange, text_size=tableTextSize)
+
+        // Rows 12-14: scorecard (closed trades on this chart, net of cost)
+        if showScorecard
+            scMean = scN > 0 ? scSumR / scN : na
+            table.cell(dash, 0, 12, "Sim trades | Win", text_color=color.white, text_size=tableTextSize, tooltip="Hypothetical closed trades on loaded history. Same-close entries and stop fills are assumptions, not actual execution.")
+            table.cell(dash, 1, 12, str.tostring(scN) + " | " + (scN > 0 ? str.tostring(100.0 * scWins / scN, "0") + "%" : "-"), text_color=color.silver, text_size=tableTextSize)
+            table.cell(dash, 0, 13, "Avg R (sample)", text_color=color.white, text_size=tableTextSize, tooltip="Descriptive mean only. Trades can be dependent and rules selected from history; no calibrated confidence interval or proven edge is claimed.")
+            table.cell(dash, 1, 13, na(scMean) ? "-" : f_signed(scMean, "0.00"), text_color=color.silver, text_size=tableTextSize)
+            table.cell(dash, 0, 14, "Sim net pts", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 14, scN > 0 ? f_signed(scSumPts, "0") + " (avg " + f_signed(scSumPts / scN, "0.0") + ")" : "-", text_color=color.silver, text_size=tableTextSize)
+        else
+            table.clear(dash, 0, 12, 1, 14)
+
+        // Row 15: volume source / Row 16: timeframe warning
+        table.cell(dash, 0, 15, "Volume", text_color=color.white, text_size=tableTextSize, tooltip="Uses volume when supplied by the feed; otherwise session TWAP + relative bar range. Feed differences affect classic signals and opposite-core exits.")
+        table.cell(dash, 1, 15, volSourceTxt, text_color=chartVolSeen ? color.lime : color.yellow, text_size=tableTextSize)
+        tfWarn = isIntraday and tfMinutes < 3 ? "1-2m: costs/noise; edge unproven" : "Simulated only; edge unproven"
+        table.cell(dash, 0, 16, tfWarn == "" ? "" : "Warning", text_color=color.white, text_size=tableTextSize)
+        table.cell(dash, 1, 16, tfWarn, text_color=color.orange, text_size=tableTextSize)
+
+        if showDebugTable
+            table.cell(dash, 0, 17, "State/Cool", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 17, "S " + str.tostring(state) + " | C " + f_bool_text(cooldownOk), text_color=color.silver, text_size=tableTextSize)
+            table.cell(dash, 0, 18, "Unlock L/S", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 18, f_bool_text(unlockLong) + " / " + f_bool_text(unlockShort), text_color=color.yellow, text_size=tableTextSize)
+            table.cell(dash, 0, 19, "Watch L/S", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 19, f_bool_text(longWatchReady) + " / " + f_bool_text(shortWatchReady), text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 0, 20, "Prep L/S", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 20, f_bool_text(longPrepReady) + " / " + f_bool_text(shortPrepReady), text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 0, 21, "Core L/S", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 21, f_bool_text(longCorePass) + " / " + f_bool_text(shortCorePass), text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 0, 22, "Ovr L/S", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 22, f_bool_text(buyOverride) + " / " + f_bool_text(sellOverride), text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 0, 23, "Raw L/S", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 23, f_bool_text(rawBuySignal) + " / " + f_bool_text(rawSellSignal), text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 0, 24, "Win | Flat", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 24, f_bool_text(entryWindowOk) + " | " + f_bool_text(flatNow), text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 0, 25, "Ctx L/S", text_color=color.white, text_size=tableTextSize)
+            table.cell(dash, 1, 25, f_bool_text(ctxLongEntryOk) + " / " + f_bool_text(ctxShortEntryOk), text_color=ctxCol, text_size=tableTextSize)
+    else
+        table.clear(dash, 0, 0, 1, dashRows - 1)
+
+// =====================================================
+// ALERTS
+// =====================================================
+// Tip: for entries/exits with stop and points in the message, create ONE alert with
+// condition "Any alert() function call". The alertconditions below are the simple versions.
+alertcondition(buySignal, title="Hybrid v2 BUY (bar close)", message="Hybrid v2 BUY on {{ticker}} {{interval}} at {{close}}")
+alertcondition(sellSignal, title="Hybrid v2 SELL (bar close)", message="Hybrid v2 SELL on {{ticker}} {{interval}} at {{close}}")
+alertcondition(longExit or shortExit, title="Hybrid v2 EXIT (bar close)", message="Hybrid v2 EXIT on {{ticker}} {{interval}} at {{close}}")
+alertcondition(stopTouchNow, title="Hybrid v2 STOP TOUCHED (live)", message="Hybrid v2 stop touched on {{ticker}} {{interval}}")
+alertcondition(earlyLong, title="Hybrid v2 EARLY buy setup (may cancel)", message="Hybrid v2 possible BUY forming on {{ticker}} {{interval}} - not confirmed until bar close")
+alertcondition(earlyShort, title="Hybrid v2 EARLY sell setup (may cancel)", message="Hybrid v2 possible SELL forming on {{ticker}} {{interval}} - not confirmed until bar close")
+alertcondition(zsArmAlertLong, title="Hybrid v2.2 ZONE LONG ARMED (get ready)", message="Hybrid v2.2 zone long WATCH on {{ticker}} {{interval}} - not an entry; later breakout, risk, time and context must pass")
+alertcondition(zsArmAlertShort, title="Hybrid v2.2 ZONE SHORT ARMED (get ready)", message="Hybrid v2.2 zone short WATCH on {{ticker}} {{interval}} - not an entry; later breakout, risk, time and context must pass")
