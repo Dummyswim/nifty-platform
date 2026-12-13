@@ -19,6 +19,7 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 | DEPTH | done | `tick_depth` (migration 0011): all 5 bid/ask levels (px, qty, orders) of every full-mode tick, arrays best-first, NULL = empty level; written with `ticks` in one flush; compressed after 7 days. First freeze-allowed data-capture change |
 | SMAP | done | `research.scalp_map` (3m, UNTESTED): PDH/PDL/PDC, OR, swing S/R, order blocks, FVG, BOS/CHoCH, compression boxes, trendlines/channels, flow candle colours; one setup (reversal candle at a marked zone, floor-lock-trail exit, NO TRADE reasons). Added to `main2` at the user's request despite the freeze (2026-12-11). 1–10 Dec: 8 trades, 2 wins, about -75 pts net (sample too small) |
 | C23 | done | price-first state (BULLISH/BEARISH/CONFLICT/NO CLEAR DIRECTION), price checks, watch lines, 10-min hold pop-ups, bell "(forming)", per-rule pop-ups opt-in |
+| NVS-TF | done | `pine.nvs_scalper` follows the chart timeframe 1m–1h (`tf_adapt`, `vwap_source`; `nvs/timeframe.py`). At the user's request despite the freeze (2026-12-12). 5m unchanged (oracle 15/15). No edge claimed on any timeframe |
 
 ## Interfaces (index; full one-line specs per module in `docs/STATE-archive.md` → Interfaces)
 - Core: `nifty.config.get_settings`, `nifty.db.session.get_engine`, `nifty.timeutil` (Calendar, IST), `nifty.contracts` (Bar, Instrument, units), `nifty.db.bars` (upsert/read/snapshot), CLI `nifty.cli` (import-csv, bars, snapshot, run-engine, backtest, parity, kite-*, strategy-test, set-tick-size, demo-replay).
@@ -34,6 +35,7 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 
 ## Deviations (recent; older ones in `docs/STATE-archive.md` → Deviations)
 - NVS VWAP uses NIFTY futures 1m volume by default (`vwap_fut_volume`), deviating from D20/Pine (user decision 2026-12-02); parity runs stay TWAP.
+- NVS-TF (user decision 2026-12-12, lifts the freeze for this change only): NVS adapts to the chart timeframe (`tf_adapt` on, `vwap_source` auto): 5m-duration bar counts, 1m-built VWAP above 5m, no indicator update or entry on the short last bucket; `ConfigError` above 1h. 5m byte-identical (oracle 15/15). New params change every NVS `config_hash` (event ids), engine version unchanged. Spec `docs/engines/nvs.md` → Chart timeframe.
 - C20/C21b roll rules: `nearest` (NVS and engines without `fut_roll`), `volume` (fut_vwap / flow_candles). NVS verified byte-identical across the change.
 - C21 yellow rule source `yellow_src` (default volume as briefed; ladder notes say delta).
 - C21d: step plots and VWAP lines break at session gaps (`splitRuns`, `sessionGapSec`); scroll-to-latest button.

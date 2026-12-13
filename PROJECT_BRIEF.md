@@ -343,7 +343,10 @@ STRETCH_STALL, RSI_FADE, TIME, EOD, SESSION_END. Commission 0.0125 % per side.
 **Deviation (user decision 2 Dec):** VWAP weights the index's hlc3 by the NIFTY front-month future's 1m volume
 (`vwap_fut_volume`, default on); TWAP when a session has none (all sessions before late Nov 2026). Parity runs stay TWAP.
 Thresholds use the chart timeframe's ATR/RSI/EMAs, while the cost filter is in fixed points, so on 1m most setups are
-blocked.
+blocked. **Deviation (user decision, NVS-TF):** on charts other than 5m the clock-type bar counts (warm-up, minimum
+session bars, cooldown, max hold, chop window, speed/RSI-cross windows) keep their 5m duration, VWAP above 5m is built
+from 1m bars, and the short last bucket (10m 15:25–15:30, 30m/1h 15:15–15:30) does not update indicators or enter
+(`tf_adapt`, `vwap_source`; `docs/engines/nvs.md`). 5m is unchanged.
 Oracle (Python twin, 17 sessions, 5m): entries 15/15, exits 14/15 (differences from target anchoring and rounding).
 
 ### 9.2 `pine.balu_zone` — Balu Zone Scalper v2.2 (port of `reference/pine/Balu_Zone_Scalper_v2.pine`, 5m default)

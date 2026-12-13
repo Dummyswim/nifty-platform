@@ -4,7 +4,9 @@ Per bar (docs/pine/NVS.md): broker fills first, then the script runs at the bar 
 names follow the Pine source so the two can be read side by side.
 """
 
+import copy
 import math
+from datetime import timedelta
 from typing import Any
 
 import nifty.engines.pinekit as pk
@@ -12,6 +14,7 @@ from nifty.contracts import Bar, EngineOutput, Ev, OverlayElement, PlotSpec, Tra
 from nifty.engines.base import register_engine
 from nifty.engines.context import EngineContext
 from nifty.engines.nvs.params import NvsParams
+from nifty.engines.nvs.timeframe import REF_MIN, resolve_bars
 from nifty.execution.broker import BrokerEmulator
 
 NaN = pk.NaN
@@ -35,7 +38,7 @@ _SCALARS: dict[str, Any] = {
     "dir": 0, "wait_fill": False, "cur_stop": NaN, "cur_tp": NaN, "cur_risk": NaN,
     "be_on": False, "mfe": 0.0, "hold_bars": 0, "trades_today": 0, "r_today": 0.0,
     "since_exit": 1000, "prev_side": 0, "cum_pv": 0.0, "cum_v": 0.0, "cum_tp": 0.0,
-    "n_sess": 0, "n_bars": 0, "prev_close": NaN, "prev_session": None,
+    "n_sess": 0, "n_tw": 0, "n_bars": 0, "prev_close": NaN, "prev_session": None,
     "sig_atr": NaN, "sig_start": None, "init_stop": NaN, "init_tp": NaN,
     "loss_tag": "SL", "sig_why": "", "fut_w": False, "fut_miss": 0,
 }  # fmt: skip
@@ -76,6 +79,7 @@ class NvsScalper:
     cum_v: float
     cum_tp: float
     n_sess: int
+    n_tw: int  # bars in today's VWAP/TWAP (1m bars with a 1m VWAP)
     n_bars: int
     prev_close: float
     prev_session: str | None
@@ -90,13 +94,21 @@ class NvsScalper:
 
     def __init__(self, params: NvsParams, ctx: EngineContext) -> None:
         self.p, self.ctx = params, ctx
+        self.nb = nb = resolve_bars(params, ctx.timeframe)  # bar counts for this chart
+        # on 5m (the Pine chart) the adaptation is the identity
+        self.adapt = params.tf_adapt and nb.tf_min != REF_MIN
+        self.bar_len = timedelta(minutes=nb.tf_min)
+        src = params.vwap_source
+        if src == "auto":
+            src = "1m" if self.adapt and nb.tf_min > REF_MIN else "chart"
+        self.vwap_1m = src == "1m" and nb.tf_min > 1
         self.ema_f = pk.Ema(params.ema_fast_len, params.ema_seed)
         self.ema_s = pk.Ema(params.ema_slow_len, params.ema_seed)
         self.rsi_ind = pk.Rsi(params.rsi_len)
         self.atr_ind = pk.AtrSess(params.atr_len)
-        self.rsi_h = pk.Series(params.rsi_cross_bars)  # rsi[1..N] (pushed after use)
-        self.dev_h = pk.Series(params.speed_bars)  # devAtr[1..speed_bars]
-        self.flip_h = pk.Series(max(params.chop_bars, 2))
+        self.rsi_h = pk.Series(nb.rsi_cross)  # rsi[1..N] (pushed after use)
+        self.dev_h = pk.Series(nb.speed)  # devAtr[1..speed]
+        self.flip_h = pk.Series(max(nb.chop, 2))
         self.broker = BrokerEmulator(
             self.id, ctx.instrument.instrument_id, 1.0, params.commission_pct
         )
@@ -153,9 +165,25 @@ class NvsScalper:
         self.r_today += r
         self.since_exit = 0
 
+    def _add_vwap(self, b: Bar) -> None:
+        """Add one bar (the chart bar, or one 1m bar of it) to today's VWAP/TWAP sums."""
+        hlc3 = (b.high + b.low + b.close) / 3
+        v = 0.0 if b.volume_kind == "absent" else pk.nz(b.volume)
+        if v <= 0 and self.p.vwap_fut_volume:
+            fv = self.ctx.proxy_volume(b)  # None: a futures minute is missing
+            if fv is not None and fv > 0:
+                v, self.fut_w = fv, True
+            else:
+                self.fut_miss += 1  # left out of the VWAP if the day gets weighted at all
+        self.n_tw += 1
+        self.cum_tp += hlc3
+        if v > 0:
+            self.cum_pv += hlc3 * v
+            self.cum_v += v
+
     # ---- per bar ------------------------------------------------------------------------------
     def _step(self, bar: Bar) -> EngineOutput:
-        p, out = self.p, EngineOutput()
+        p, nb, out = self.p, self.nb, EngineOutput()
         cal, mintick = self.ctx.calendar, self.ctx.mintick
         dir_start = self.dir
         # 1. clock
@@ -166,6 +194,8 @@ class NvsScalper:
         new_sess = in_sess and (self.prev_session is None or sdate != self.prev_session)
         self.prev_session = sdate
         self.n_bars += 1
+        # session-clipped last bar (15:15-15:30 on 30m/1h, 15:25-15:30 on 10m)
+        stub = self.adapt and in_sess and bar.bar_end_utc - bar.bar_start_utc < self.bar_len
 
         # fill_price anchor: re-anchor the bracket to the actual fill open, or decline (twin)
         declined = False
@@ -208,36 +238,29 @@ class NvsScalper:
                                    style={"role": "buy" if self.dir == 1 else "sell"})
                 )  # fmt: skip
 
-        # 2. indicators
-        atr = self.atr_ind.update(bar.high, bar.low, bar.close, new_sess)
-        rsi = self.rsi_ind.update(bar.close)
-        ema_f, ema_s = self.ema_f.update(bar.close), self.ema_s.update(bar.close)
+        # 2. indicators (a stub bar is read on copies: it never enters ATR/RSI/EMA)
+        ind = (self.atr_ind, self.rsi_ind, self.ema_f, self.ema_s)
+        atr_i, rsi_i, ema_fi, ema_si = copy.deepcopy(ind) if stub else ind
+        atr = atr_i.update(bar.high, bar.low, bar.close, new_sess)
+        rsi = rsi_i.update(bar.close)
+        ema_f, ema_s = ema_fi.update(bar.close), ema_si.update(bar.close)
         if new_sess:
             self.cum_pv = self.cum_v = self.cum_tp = 0.0
-            self.n_sess = 0
+            self.n_sess = self.n_tw = 0
             self.fut_w, self.fut_miss = False, 0
             self.prev_side = 0
-        hlc3 = (bar.high + bar.low + bar.close) / 3
         if in_sess:
-            v = 0.0 if bar.volume_kind == "absent" else pk.nz(bar.volume)
-            if v <= 0 and p.vwap_fut_volume:
-                fv = self.ctx.proxy_volume(bar)  # None: a futures minute is missing
-                if fv is not None and fv > 0:
-                    v, self.fut_w = fv, True
-                else:
-                    self.fut_miss += 1  # left out of the VWAP if the day gets weighted at all
             self.n_sess += 1
-            self.cum_tp += hlc3
-            if v > 0:
-                self.cum_pv += hlc3 * v
-                self.cum_v += v
+            subs = self.ctx.sub_bars(bar, "1m") if self.vwap_1m else []
+            for b in subs or [bar]:  # no 1m buffer (chart-tf input): the chart bar
+                self._add_vwap(b)
         weighted = self.cum_v > 0
-        vwap = self.cum_pv / self.cum_v if weighted else self.cum_tp / max(self.n_sess, 1)
+        vwap = self.cum_pv / self.cum_v if weighted else self.cum_tp / max(self.n_tw, 1)
 
         # 3. spread
         dev = bar.close - vwap
         dev_atr = dev / atr if atr == atr and atr != 0 else NaN
-        speed = dev_atr - self.dev_h[p.speed_bars - 1] if self.n_sess > p.speed_bars else NaN
+        speed = dev_atr - self.dev_h[nb.speed - 1] if self.n_sess > nb.speed else NaN
         side = 1 if dev > 0 else -1 if dev < 0 else 0
         flip_at = (
             1.0
@@ -250,11 +273,11 @@ class NvsScalper:
         flips = int(
             sum(
                 pk.nz(self.flip_h[i])
-                for i in range(0, max(0, min(p.chop_bars - 2, self.n_sess - 1)) + 1)
+                for i in range(0, max(0, min(nb.chop - 2, self.n_sess - 1)) + 1)
             )
         )
-        rsi_was_below = any(self.rsi_h[i - 1] < p.rsi_long for i in range(1, p.rsi_cross_bars + 1))
-        rsi_was_above = any(self.rsi_h[i - 1] > p.rsi_short for i in range(1, p.rsi_cross_bars + 1))
+        rsi_was_below = any(self.rsi_h[i - 1] < p.rsi_long for i in range(1, nb.rsi_cross + 1))
+        rsi_was_above = any(self.rsi_h[i - 1] > p.rsi_short for i in range(1, nb.rsi_cross + 1))
         rng = bar.high - bar.low
         loc = (bar.close - bar.low) / rng if rng > 0 else 0.5
 
@@ -307,7 +330,7 @@ class NvsScalper:
                 exit_reason = "STRETCH_STALL"
             elif p.use_rsi and ((d == 1 and rsi < p.rsi_exit) or (d == -1 and rsi > p.rsi_exit)):
                 exit_reason = "RSI_FADE"
-            elif self.hold_bars >= p.max_hold_bars:
+            elif self.hold_bars >= nb.max_hold:
                 exit_reason = "TIME"
             if exit_reason:
                 if exit_reason == "EOD":
@@ -324,11 +347,11 @@ class NvsScalper:
         # 8. entry
         use_rsi = p.use_rsi
         ready = (
-            in_sess and not self.ctx.provisional and atr == atr and (not use_rsi or rsi == rsi)
-            and dev_atr == dev_atr and speed == speed
-            and self.n_bars >= p.warmup_bars and self.n_sess >= p.min_sess_bars
+            in_sess and not stub and not self.ctx.provisional and atr == atr
+            and (not use_rsi or rsi == rsi) and dev_atr == dev_atr and speed == speed
+            and self.n_bars >= nb.warmup and self.n_sess >= nb.min_sess
             and self.entry_start <= end_min <= self.entry_end
-            and self.since_exit >= p.cooldown_bars and self.trades_today < p.max_trades_day
+            and self.since_exit >= nb.cooldown and self.trades_today < p.max_trades_day
             and self.r_today > -p.max_day_loss_r and flips <= p.max_vwap_flips
         )  # fmt: skip
         long_ok = (
@@ -370,7 +393,7 @@ class NvsScalper:
                 why = (
                     f"{rsi_why} | {self._anchor(weighted)} "
                     f"spread {_r1(dev_atr, 2):.2f} ATR ({_r1(dev, 1):.1f} pts) | "
-                    f"speed {_r1(speed, 2):.2f} ATR/{p.speed_bars} bars | "
+                    f"speed {_r1(speed, 2):.2f} ATR/{nb.speed} bars | "
                     f"EMA{p.ema_fast_len}{'>' if sig_dir == 1 else '<'}{p.ema_slow_len}"
                 )
                 self.broker.entry("long" if sig_dir == 1 else "short", bar.bar_start_utc, txt)
@@ -401,8 +424,9 @@ class NvsScalper:
             "target": self.cur_tp if lvl_on else NaN,
         }
         # history pushed last: [i] above meant "i bars before this bar"
-        self.rsi_h.push(rsi)
-        self.dev_h.push(dev_atr)
+        if not stub:
+            self.rsi_h.push(rsi)
+            self.dev_h.push(dev_atr)
         self.prev_close = bar.close
         self.last = {"weighted": weighted, "dev_atr": dev_atr, "dev": dev, "speed": speed,
                      "rsi": rsi, "close": bar.close, "vwap": vwap, "ema_f": ema_f,
@@ -472,9 +496,9 @@ class NvsScalper:
         chop = "  CHOP" if lt["flips"] > p.max_vwap_flips else ""
         miss = f" ({lt['fut_miss']} bars no fut data)" if lt["weighted"] and lt["fut_miss"] else ""
         rows = [
-            ("NVS Scalper 5m", self._anchor(lt["weighted"]) + miss, "neutral"),
+            (f"NVS Scalper {self.ctx.timeframe}", self._anchor(lt["weighted"]) + miss, "neutral"),
             ("Spread", f"{f(lt['dev_atr'], 2)} ATR ({f(lt['dev'], 1)} pts)", "neutral"),
-            (f"Speed ({p.speed_bars} bars)", spd, "neutral"),
+            (f"Speed ({self.nb.speed} bars)", spd, "neutral"),
             ("RSI (ON)" if p.use_rsi else "RSI (OFF)", f(lt["rsi"], 1), "neutral"),
             ("Bias", bias, "buy" if bull else "sell" if bear else "neutral"),
             ("VWAP flips", f"{lt['flips']} / {p.max_vwap_flips}{chop}", "neutral"),

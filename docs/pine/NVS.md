@@ -7,7 +7,7 @@ Read Pine **L29–358** (L1–28 is prose). Pine is authoritative: if this map d
 
 ## Params (defaults; verify against L46–110)
 EMA 9/21 · `useRsi` true, RSI 14, long ≥ 60 / short ≤ 40, fresh-cross window 3 bars · ATR 14 · `minDevAtr` 0.25, `maxDevAtr` 1.6, `speedBars` 3, `minSpeedAtr` 0.35, `closePosMin` 0.6, `chopBars` 20, `maxVwapFlips` 3 · `minRiskAtr` 0.7, `maxRiskAtr` 1.8, `targetR` 1.5, `beR` 1.0, `beOffsetR` 0.05, `maxHoldBars` 15 · `exitVwapBufAtr` 0.1, `extAtr` 2.0, `rsiExit` 50 · `costBps` 2.5, `minTgtCostX` 2.5 · entries 930–1445 and flat 1515 (HHMM ints → `toMin`; compared with the bar END in IST) · `warmupBars` 30, `minSessBars` 5, `cooldownBars` 2, `maxTradesDay` 6, `maxDayLossR` 3.0 · `allowLong/allowShort` true.
-Port-only params: `anchor_mode` = `signal_close` (Pine, default) | `fill_price` (the Python twin); `ema_seed` = `first` | `sma`.
+Port-only params: `anchor_mode` = `signal_close` (Pine, default) | `fill_price` (the Python twin); `ema_seed` = `first` | `sma`; `tf_adapt` and `vwap_source` (non-5m charts only, see `docs/engines/nvs.md` → Chart timeframe; a 5m chart follows this map exactly).
 
 ## Per-bar order (the runner calls `broker.process_bar(bar)` first, then `on_bar(bar)` at the bar close)
 1. `dirStart = dir`. Clock: `inSess` = bar START in 09:15–15:30 IST; `endMin` = IST minutes of the bar END; `newSess = inSess and (isfirst or timeframe.change("D") or not inSess[1])`.

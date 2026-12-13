@@ -68,6 +68,13 @@ class NvsParams(EngineParams):
     max_day_loss_r: float = Field(3.0, ge=0.5)
     allow_long: bool = True
     allow_short: bool = True
+    # Chart timeframe (user decision, not in Pine): the inputs above were tuned on 5m. With
+    # `tf_adapt` the clock-type bar counts keep their 5m duration on any 1m..1h chart (see
+    # nvs/timeframe.py); a 5m chart is unchanged. Off = every count is chart bars, as Pine.
+    tf_adapt: bool = Field(default=True, title="Adapt bar counts to the chart timeframe")
+    # VWAP from chart bars (Pine) or from the 1m bars inside them (same VWAP on every chart);
+    # auto = chart bars up to 5m, 1m bars above 5m
+    vwap_source: Literal["auto", "chart", "1m"] = "auto"
     # Port-only
     anchor_mode: Literal["signal_close", "fill_price"] = "signal_close"
     ema_seed: Literal["first", "sma"] = "first"
