@@ -1,8 +1,12 @@
-"""Engine `pine.ladder_zones`: zone ladder (D, optional 4H / W) and daily / weekly pivot lines.
+"""Engine `pine.ladder_zones`: zone ladder (D, optional 4H / W), Daily POC and Weekly POC lines.
 
 Zone-timeframe bars are built from the chart bars (every intraday chart timeframe divides the
 09:15 / 13:15 4H buckets). A ladder is fixed at the first chart bar of its zone bar: anchor = that
 bar's open, ATR from completed zone bars only, so nothing after the open can change it.
+
+Daily POC = the previous session's (H+L+C)/3. Weekly POC = this week's open (the vendor's gold
+line sits on it on both dated weeks, `docs/engines/ladder.md`); the previous week's (H+L+C)/3 is
+kept as a second, grey line.
 """
 
 from dataclasses import dataclass, field
@@ -37,12 +41,13 @@ class _Zbar:
     zones: dict[str, tuple[float, float]] | None = None
     sigma: float = pk.NaN
     touch: dict[str, list[Any]] = field(default_factory=dict)  # zone -> [inside, touches, beyond]
+    whole: bool = True  # False for a week the run entered after its open
 
     def state(self) -> dict[str, Any]:
         e = pk.enc
         return {
             "key": self.key, "start": self.start, "ohlc": e([self.o, self.h, self.lo, self.c]),
-            "pp": e([self.prev_pivot])[0], "sigma": e([self.sigma])[0],
+            "pp": e([self.prev_pivot])[0], "sigma": e([self.sigma])[0], "whole": self.whole,
             "zones": None if self.zones is None else {k: list(v) for k, v in self.zones.items()},
             "touch": {k: list(v) for k, v in self.touch.items()}, "atr": self.atr.state(),
         }  # fmt: skip
@@ -51,6 +56,7 @@ class _Zbar:
         self.key, self.start = st["key"], st["start"]
         self.o, self.h, self.lo, self.c = pk.dec(st["ohlc"])
         self.prev_pivot, self.sigma = pk.dec([st["pp"]])[0], pk.dec([st["sigma"]])[0]
+        self.whole = st["whole"]
         z = st["zones"]
         self.zones = None if z is None else {k: (v[0], v[1]) for k, v in z.items()}
         self.touch = {k: list(v) for k, v in st["touch"].items()}
@@ -59,13 +65,13 @@ class _Zbar:
 
 class LadderZones:
     id = "pine.ladder_zones"
-    version = "1"
+    version = "2"  # 2: Weekly POC = the week's open; no weekly line from a week entered midway
     default_timeframe = "3m"
     Params = LadderParams
     plots = [
-        PlotSpec(name="daily_pivot", kind="step", role="info", pane="overlay"),
-        PlotSpec(name="weekly_pivot", kind="step", role="warn", pane="overlay"),
-        PlotSpec(name="weekly_open", kind="step", role="neutral", pane="overlay"),
+        PlotSpec(name="daily_pivot", kind="step", role="info", pane="overlay"),  # Daily POC
+        PlotSpec(name="weekly_open", kind="step", role="warn", pane="overlay"),  # Weekly POC (gold)
+        PlotSpec(name="weekly_pivot", kind="step", role="neutral", pane="overlay"),
     ]
     warmup_bars = 0  # warm-up is counted in sessions (ATR of completed daily bars)
     warmup_sessions = 60  # live replay: RMA(20) from 60 sessions is within ~3 pts of full history
@@ -106,10 +112,26 @@ class LadderZones:
             return cal.session_bounds(d)[1]
         return close
 
+    def _opens_week(self, bar: Bar) -> bool:
+        """The session's first bar, with no earlier session day in the same ISO week."""
+        cal = self.ctx.calendar
+        d = cal.session_date(bar.bar_start_utc)
+        if bar.bar_start_utc != cal.session_bounds(d)[0]:
+            return False
+        wk, prev = d.isocalendar()[:2], d - timedelta(days=1)
+        while prev.isocalendar()[:2] == wk:
+            if cal.is_session_day(prev):
+                return False
+            prev -= timedelta(days=1)
+        return True
+
     def _roll(self, zb: _Zbar, bar: Bar, key: str, out: EngineOutput) -> None:
-        if zb.key is not None:
+        first = zb.key is None
+        if not first:
             zb.atr.update(zb.h, zb.lo, zb.c)
-            zb.prev_pivot = pivot(zb.h, zb.lo, zb.c)
+            zb.prev_pivot = pivot(zb.h, zb.lo, zb.c) if zb.whole else pk.NaN
+        # a run that starts inside a week knows neither that week's open nor its full range
+        zb.whole = not first or zb.tf != "1w" or self._opens_week(bar)
         zb.key, zb.start = key, bar.bar_start_utc.isoformat()
         zb.o, zb.h, zb.lo, zb.c = bar.open, bar.high, bar.low, bar.close
         zb.touch = {}
@@ -185,11 +207,11 @@ class LadderZones:
             else:
                 zb.h, zb.lo, zb.c = max(zb.h, bar.high), min(zb.lo, bar.low), bar.close
             self._touches(zb, bar, out)
-        d, w, wo = self.z["1d"].prev_pivot, self.z["1w"].prev_pivot, self.z["1w"].o
+        d, w = self.z["1d"].prev_pivot, self.z["1w"].prev_pivot
         out.plots = {
             "daily_pivot": None if d != d else d,
             "weekly_pivot": None if w != w else w,
-            "weekly_open": wo,
+            "weekly_open": self.z["1w"].o if self.z["1w"].whole else None,
         }
         return out
 
@@ -235,9 +257,10 @@ class LadderZones:
                 bot, top = zb.zones[k]
                 role = "supply" if k.startswith("supply") else "demand"
                 rows.append((f"{tag} {LABEL[k]}", f"{f(bot)} - {f(top)}", role))
-        rows.append(("Daily pivot", f(d.prev_pivot), "info"))
-        rows.append(("Weekly pivot", f(self.z["1w"].prev_pivot), "warn"))
-        rows.append(("Weekly open", f(self.z["1w"].o), "neutral"))
+        w = self.z["1w"]
+        rows.append(("Daily POC", f(d.prev_pivot), "info"))
+        rows.append(("Weekly POC (week open)", f(w.o if w.whole else pk.NaN), "warn"))
+        rows.append(("Previous week pivot", f(w.prev_pivot), "neutral"))
         return {"rows": [{"label": a, "value": b, "role": c} for a, b, c in rows]}
 
 

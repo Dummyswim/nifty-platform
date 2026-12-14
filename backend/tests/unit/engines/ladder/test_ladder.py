@@ -127,6 +127,35 @@ def test_ladder_fixed_at_the_open(daily_bars: list[Bar]) -> None:
     assert _ladders(pre)[day.isoformat()] == _ladders(full)[day.isoformat()]
 
 
+def test_weekly_lines_wait_for_a_whole_week(daily_bars: list[Bar]) -> None:
+    """Weekly POC = the week's open. A run entering a week midway draws no Weekly POC that week
+    and no previous-week pivot the week after (it has seen neither that open nor the full range)."""
+    weeks: dict[tuple[int, int], list[str]] = {}
+    for d in DAYS:
+        weeks.setdefault(date.fromisoformat(d).isocalendar()[:2], []).append(d)
+    w1, w2, w3 = list(weeks.values())[:3]
+    assert len(w1) > 1
+
+    def lines(first_day: str) -> dict[str, tuple[float | None, float | None]]:
+        bars = [b for b in daily_bars if CAL.session_date(b.bar_start_utc).isoformat() >= first_day]
+        r = run_batch("pine.ladder_zones", {}, bars, "1m", instrument=INST, calendar=CAL)
+        return {
+            CAL.session_date(t).isoformat(): (p["weekly_open"], p["weekly_pivot"])
+            for t, p in r.plots
+        }
+
+    whole = lines(w1[0])
+    assert whole[w1[-1]] == (DAILY[w1[0]][0], None)  # the week's open; no week before it
+    h, lo = max(DAILY[d][1] for d in w1), min(DAILY[d][2] for d in w1)
+    assert whole[w2[0]][0] == DAILY[w2[0]][0]
+    assert whole[w2[0]][1] == pytest.approx((h + lo + DAILY[w1[-1]][3]) / 3)
+
+    midway = lines(w1[1])
+    assert midway[w1[-1]] == (None, None)
+    assert midway[w2[-1]] == (DAILY[w2[0]][0], None)
+    assert midway[w3[0]] == whole[w3[0]] and None not in midway[w3[0]]
+
+
 # ---- 4. engine -----------------------------------------------------------------------------------
 def test_registered_ready() -> None:
     import nifty.engines.ladder  # noqa: F401

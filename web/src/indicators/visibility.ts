@@ -27,10 +27,9 @@ export function plotVisible(engineId: string, plot: string, ui: Bag, params: Bag
     if (plot === "vwap" || plot === "twap") return !off(ui.show_vwap);
     if (plot === "mvwap") return !off(ui.show_mvwap);
   }
-  if (engineId === "pine.flow_candles") {
-    if (plot === "flow_color") return !off(ui.show_colors);
-    if (plot === "delta") return ui.show_delta === true;
-  }
+  if (engineId === "pine.flow_candles" && plot === "delta") return ui.show_delta === true;
+  // every engine that colours candles has this switch, so only one of them needs to do it
+  if (plot === "flow_color") return !off(ui.show_colors);
   return true;
 }
 
@@ -57,6 +56,10 @@ export function overlayFor(engineId: string, el: El, ui: Bag, params: Bag): El |
     const key = el.style.role === "buy" ? "color_bubble_buy" : "color_bubble_sell";
     const c = ui[key];
     return typeof c === "string" ? { ...el, style: { ...el.style, color: c } } : el;
+  }
+  if (engineId === "pine.zone_reader") {
+    if (el.id.startsWith("zr:read:")) return off(ui.show_labels) ? null : el;
+    if (el.id.startsWith("zr:pat:")) return off(ui.show_patterns) ? null : el;
   }
   return el;
 }

@@ -8,9 +8,9 @@ from nifty.contracts import EngineParams, UiParams
 
 
 class LadderUi(UiParams):
-    show_daily_pivot: bool = Field(default=True, title="Show daily pivot (blue step)")
-    show_weekly_pivot: bool = Field(default=True, title="Show weekly pivot (golden line)")
-    show_weekly_open: bool = Field(default=True, title="Show weekly open (grey line)")
+    show_daily_pivot: bool = Field(default=True, title="Show Daily POC (blue step)")
+    show_weekly_open: bool = Field(default=True, title="Show Weekly POC (gold line: week open)")
+    show_weekly_pivot: bool = Field(default=True, title="Show previous week pivot (grey line)")
     show_panel: bool = Field(default=True, title="Show ladder table")
 
 

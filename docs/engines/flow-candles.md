@@ -55,3 +55,5 @@ The rules are inferred (ladder-notes §1, §11.2, §12.3–12.4); test them as s
 `PlotSpec.kind = "color"` is a per-bar code the web applies to the candles (`barColors`, `FLOW_COLORS`) when the run is
 on the chart's own timeframe; toggles `show_colors`, `show_bubbles`, `show_delta`, `show_panel`; colours are display settings (C21c) `color_strong_buy` #2962ff, `color_strong_sell` #e040fb (magenta: black was invisible on the user's dark chart; teal too close to blue), `color_operator` #ffd600, `color_exhaustion` #76ff03, `color_bubble_buy` / `color_bubble_sell` (codes unchanged); VWAP toggles
 `show_vwap`, `show_mvwap`. Bars without flow keep the normal colours.
+`pine.zone_reader` reuses these codes and colour settings with its own rule (colour by who was active, any candle
+direction; `docs/engines/zone-reader.md`). With both on, switch `show_colors` off on one of them.

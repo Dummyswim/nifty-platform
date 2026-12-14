@@ -19,6 +19,19 @@ describe("indicator display switches", () => {
     expect(overlayFor("pine.flow_candles", sell, { color_bubble_sell: "#ff00ff" }, {})?.style.color).toBe("#ff00ff");
   });
 
+  it("zone reader: colours, readings and patterns switch off separately; the scalp map's colours too", () => {
+    expect(plotVisible("pine.zone_reader", "flow_color", {}, {})).toBe(true);
+    expect(plotVisible("pine.zone_reader", "flow_color", { show_colors: false }, {})).toBe(false);
+    expect(plotVisible("research.scalp_map", "flow_color", { show_colors: false }, {})).toBe(false);
+    expect(plotVisible("research.scalp_map", "tl_sup", { show_colors: false }, {})).toBe(true);
+    const read = { ...el("zr:read:2026-12-01T04:00:00+00:00"), kind: "label" as const };
+    const tag = { ...el("zr:pat:2026-12-01T04:00:00+00:00:M:tag"), kind: "marker" as const };
+    expect(overlayFor("pine.zone_reader", read, { show_labels: false }, {})).toBeNull();
+    expect(overlayFor("pine.zone_reader", tag, { show_labels: false }, {})).toBe(tag);
+    expect(overlayFor("pine.zone_reader", tag, { show_patterns: false }, {})).toBeNull();
+    expect(overlayFor("pine.zone_reader", read, { show_patterns: false }, {})).toBe(read);
+  });
+
   it("hides Balu gold and moving lines, keeps others", () => {
     expect(plotVisible("pine.balu_zone", "golden", { show_gold: false }, {})).toBe(false);
     expect(plotVisible("pine.balu_zone", "moving_line", { show_cvd: false }, {})).toBe(false);

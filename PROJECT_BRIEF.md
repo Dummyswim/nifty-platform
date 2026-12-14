@@ -109,6 +109,7 @@ each chunk `docs/STATE.md` was updated and a local commit `Cxx: <title>` made. A
 | DEPTH | `tick_depth` (migration 0011), the first freeze-allowed data-capture change (7 Dec) |
 | FROZEN | 7 Dec 2026: `next_chunk: FROZEN`; only data-capture fixes allowed |
 | FLOWS | 13 Dec 2026 (user request despite the freeze): writer flows in the context box; the state is price only (no CONFLICT); the OI+IV / Raw OI lines, the BUY line and per-rule pop-ups leave the screen |
+| READER | 13 Dec 2026 (user request despite the freeze): `pine.zone_reader` (candle colours by who was active, doji / hammer at the ladder zones, the vendor's rule on each coloured candle, M / W patterns; display only); ladder Weekly POC = the week's open |
 
 Key data milestones: NIFTY 50 1m backfilled from Kite to 2023-12-04 (5 Dec; 739 sessions then); INDIA VIX 1m from
 2025-11-27; ticks and option 1m bars from 26 Nov 2026 on both DBs; futures/index ticks and futures 1m with volume from 26 Nov in
@@ -383,12 +384,16 @@ entries 09:30–14:45, one position at a time.
 
 - `pine.ladder_zones` (C16): daily (optional 4H/weekly) zone ladder anchored at the session's first 1m open:
   `sigma = slope × ATR(n)` of completed zone bars (daily n 20, slope 0.69; weekly 5, 0.68; RMA); Supply/Demand = open
-  ± sigma/(2√2), width sigma/(4·1.618); Targets = open ± sigma, width sigma/4. Plus daily/weekly pivots and week open.
+  ± sigma/(2√2), width sigma/(4·1.618); Targets = open ± sigma, width sigma/4. Plus the Daily POC (previous session's
+  (H+L+C)/3), the Weekly POC (gold: this week's open, READER) and the previous week's pivot (grey).
   Zone accuracy vs the vendor on 8 dated days: 6/8 within ±4 pts (gate failed).
 - `pine.fut_vwap` (C20): index hlc3 weighted by the chosen NIFTY future's 1m volume (roll `volume`: next month once it
   traded more on the previous session; else `nearest`), TWAP fallback, MVWAP (per-session by default, 50 bars).
 - `pine.flow_candles` (C21): candle colours and bubbles from futures buy/sell volume (quote rule vs previous best
   bid/ask, else tick rule; FULL ticks are snapshots, so trades between snapshots are signed together). PROVISIONAL.
+- `pine.zone_reader` (READER): the flow candles' colours with a different rule (who was active, whichever way the
+  candle closed), doji / hammer / shooting star read at the daily ladder zones, a short reading on each coloured
+  candle, M / W patterns. PROVISIONAL, no events (`docs/engines/zone-reader.md`).
 
 ### 9.6 Browser-only rules (pop-ups, `web/src/indicators/`)
 
@@ -828,6 +833,19 @@ Very few setups pass every stage, and none had a tested edge.
   next month once it traded more on the previous session. TWAP when there is no volume. MVWAP is a 50-bar mean.
 - **`pine.ladder_zones`** (C16): formulas in §9.5. Each line is fixed for the day from the first 1m open, so the only
   "condition" is the open itself.
+- **`pine.zone_reader`** (READER; all thresholds PROVISIONAL, vendor rules unknown). Per bar, in order:
+  1. The first bar of a session fixes the day's four zones (the ladder's formula) and restarts swings and counts.
+  2. Which zone side the bar overlaps (Demand or Supply; none if both), and whether it is that zone's first visit.
+  3. Futures (buy, sell) from ticks, or from 1m bars (`delta_src`); without it the candle stays normal.
+  4. Base colour: **blue** z(delta) ≥ 2 and z(volume) > 0; **magenta** z(delta) ≤ −2 and z(volume) > 0; **yellow**
+     z(volume) ≥ 2 otherwise. The candle's direction is not used.
+  5. At Demand a hammer or doji: blue stays blue ("Demand defended"); net selling on heavy volume or a magenta base
+     turns **yellow** ("selling absorbed"). At Supply a shooting star or doji: magenta stays ("Supply defended"); net
+     buying on heavy volume or a blue base turns **parrot green** ("buying exhausted").
+  6. Otherwise the reading is the vendor's rule for the colour: break of high / low; skip a blue candle on the first
+     visit of Supply (magenta at Demand); yellow = wait for the next colour.
+  7. M / W: two swing tops (bottoms) within 0.5 ATR and 40 bars with a pullback of at least 1 ATR between them, drawn
+     when a bar closes through the neckline.
 
 ### 18.6 Browser-only pop-ups (`web/src/indicators/*.ts`; read loaded bars, write nothing)
 

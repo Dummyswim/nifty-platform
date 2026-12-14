@@ -61,8 +61,13 @@ Settings:
 | Show switches | colours on, bubbles on, delta histogram off, table off | |
 
 ### Other things on the chart
-- **Ladder** (`pine.ladder_zones`): daily supply/demand zones built from the open and ATR, and daily/weekly pivot
-  lines. It is a display only; it tested as no edge.
+- **Ladder** (`pine.ladder_zones`): daily supply/demand zones built from the open and ATR, the Daily POC (previous
+  session's pivot), the Weekly POC (gold: this week's open) and last week's pivot (grey). It is a display only; it
+  tested as no edge.
+- **Zone reader** (`pine.zone_reader`): colours candles by who was active whichever way they closed, reads a doji,
+  hammer or shooting star at a ladder zone, writes the vendor's rule on each coloured candle and marks M / W
+  patterns. Untested. With it on, switch "Colour candles" off on the flow candles
+  (`docs/engines/zone-reader.md`).
 - **» button**: when you scroll back in time, a round » appears at the bottom-right of the price area. Click it to
   jump to the latest bar.
 

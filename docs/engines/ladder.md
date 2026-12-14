@@ -8,11 +8,12 @@ Rebuild of the vendor "GTI" zone ladder and pivot lines (user renamed it "ladder
 - **Daily ladder** (always), optional **4H** (`ladder_4h`) and **weekly** (`ladder_weekly`): four
   boxes per zone bar, fixed at its first bar (overlay `kind=zone`, id `ladder:<tf>:<start>:<zone>`,
   text `D Supply Zone` …, `meta.tf`, targets dashed).
-- Step lines `daily_pivot` (previous session (H+L+C)/3), `weekly_pivot` (previous week (H+L+C)/3)
-  and `weekly_open` (this week's open; see below).
+- Step lines `daily_pivot` (**Daily POC**, blue: previous session (H+L+C)/3), `weekly_open` (**Weekly POC**,
+  gold: this week's open; see below) and `weekly_pivot` (previous week (H+L+C)/3, grey). A run that enters a week
+  midway draws no `weekly_open` that week and no `weekly_pivot` the week after (engine version 2).
 - Events: `ladder` (tf, anchor_pts, atr_pts, sigma_pts, zones), `zone_touch` (tf, zone, side,
   first_touch, bot, top: emitted when a bar starts overlapping a zone), `zone_close_beyond` (once per
-  zone: a close beyond the far edge). Panel: anchors, ATR/σ, zones, pivots.
+  zone: a close beyond the far edge). Panel: anchors, ATR/σ, zones, Daily POC, Weekly POC, previous week pivot.
 
 ## Formula (pure, `zones.py`)
 ```
@@ -28,7 +29,7 @@ Supply/Demand Target = open ± sigma,       width sigma/4
 | Anchor | first 1m bar's open | centre = open within 0.5–3.7 pts every dated day |
 | 6 Nov "outlier" | not an outlier | the brief's 24518.2 open was wrong; Kite's stored open is 24538.20, centre 24537.6 |
 | 4H σ | **daily** ATR (default `h4_daily_atr=true`) | 15 Oct 13:15: measured u≈74; daily-ATR u 73.1, 4H-ATR(20) u 54.5. One data point only |
-| Weekly gold line | **unclear**: fits this week's **open**, not last week's pivot | old screenshot steps 23,060 → 22,535 at Mon 5 Oct; week opens 23,064.9 / 22,532.4; prior-week pivots 23,216.8 / 22,573.2. So both are drawn |
+| Weekly gold line | this week's **open** (gold since 2026-12-13); last week's pivot kept as a grey line | old screenshot steps 23,060 → 22,535 at Mon 5 Oct; week opens 23,064.9 / 22,532.4; prior-week pivots 23,216.8 / 22,573.2. Two weeks from one screenshot: thin. The open script's notes say "weekly pivot" and the vendor calls it the "average price of buyers and sellers", so a volume-based level is not ruled out (both readings lie inside the previous week's range). Over 27 weeks the open and the pivot differ by a median of 93 pts |
 | Live warm-up | engine attr `warmup_sessions = 60` | RMA(20) seeded 60 sessions back is within ~3 pts of full history (21 sessions: up to 40 pts off) |
 
 ## Strategy test (vendor rules; `nifty strategy-test --ladder`)
