@@ -4,9 +4,9 @@ Per closed NIFTY 1m bar, three price checks (-1/0/+1, None = n/a): spot vs the o
 close, spot vs the 09:15-09:29 range, spot vs the session VWAP (index hlc3 weighted by the NIFTY
 future's 1m volume, the `pine.fut_vwap` line; n/a without futures volume). Raw price trend:
 checks UP minus checks DOWN >= 2 -> UP, <= -2 -> DOWN, else MIXED; fewer than two checks -> n/a.
-State: no direction -> NO_CLEAR_DIRECTION; a writing rule leaning against price -> CONFLICT (option
-data never sets a direction); else BULLISH / BEARISH; no direction before 09:30 (the opening range
-and the box's own bias start then). The shown state changes only after the raw state held
+State: UP -> BULLISH, DOWN -> BEARISH, else NO_CLEAR_DIRECTION; no direction before 09:30 (the
+opening range counts from then). Price alone sets the state: option data is shown beside it
+(flows) and never changes it. The shown state changes only after the raw state held
 `state_hold` consecutive minutes. Minute m uses only data keyed <= m."""
 
 from bisect import bisect_right
@@ -22,11 +22,9 @@ from nifty.timeutil import to_ist
 RANGE_END = time(9, 30)  # the opening range is 09:15-09:29; it counts from 09:30
 FUT_PX_BAND_PTS = 10.0  # futures buildup since 09:15: price change beyond this counts
 FUT_OI_FRAC = 0.005  # and OI change beyond 0.5 % of the first OI (display wording only)
-RULE_LABEL = {"iv": "OI+IV", "oi": "Raw OI"}
 STATE_LABEL = {
     "BULLISH": "BULLISH",
     "BEARISH": "BEARISH",
-    "CONFLICT": "CONFLICT",
     "NO_CLEAR_DIRECTION": "NO CLEAR DIRECTION",
 }
 
@@ -60,10 +58,6 @@ class TrendState(TypedDict):
     raw_since: int
     state: str  # confirmed
     state_since: int
-    scores: dict[str, float | None]  # each rule's day score (None: n/a minute)
-    leans: dict[str, int]  # -1 / 0 / +1 at the rule's cut-off
-    conflict_rules: list[str]
-    w_open: dict[str, float | None]  # score from a 09:15 baseline, per rule given (shown only)
     fut_px_chg_pts: float | None  # since the first futures minute with OI
     fut_oi_chg: float | None
     fut_build: str | None  # long buildup / short buildup / short covering / long unwinding / flat
@@ -82,27 +76,8 @@ def price_trend(checks: Sequence[int | None]) -> str:
     return "UP" if s >= 2 else "DOWN" if s <= -2 else "MIXED"
 
 
-def lean(score: float | None, w_min: float, w_exit: float | None = None, held: int = 0) -> int:
-    """-1/0/+1 at the cut-off; a lean already held stays while |score| >= w_exit on its side
-    (the box's own bias hysteresis), so a score hovering at the cut-off does not flicker."""
-    if score is None:
-        return 0
-    if held and w_exit is not None and score * held >= w_exit:
-        return held
-    if abs(score) < w_min:
-        return 0
-    return 1 if score > 0 else -1
-
-
-def raw_state(trend: str, leans: Mapping[str, int]) -> tuple[str, list[str]]:
-    """(state, rules leaning against price)."""
-    if trend not in ("UP", "DOWN"):
-        return "NO_CLEAR_DIRECTION", []
-    d = 1 if trend == "UP" else -1
-    against = [r for r, v in leans.items() if v == -d]
-    if against:
-        return "CONFLICT", against
-    return ("BULLISH" if d > 0 else "BEARISH"), []
+def raw_state(trend: str) -> str:
+    return {"UP": "BULLISH", "DOWN": "BEARISH"}.get(trend, "NO_CLEAR_DIRECTION")
 
 
 def buildup(px_chg: float | None, oi_chg: float | None, oi_base: float | None) -> str | None:
@@ -154,7 +129,7 @@ def _move(m: int, label: str, back: bool = False) -> str:
     )
 
 
-def watch_lines(st: TrendState, w_min: Mapping[str, float], hold: int) -> list[str]:
+def watch_lines(st: TrendState, hold: int) -> list[str]:
     """One line: the next condition of this state machine that changes the state on show (never
     entries, targets or setups). Price conditions name the one level where it flips (bands
     ignored). Levels are the current ones."""
@@ -173,8 +148,6 @@ def watch_lines(st: TrendState, w_min: Mapping[str, float], hold: int) -> list[s
         head = f"{STATE_LABEL[raw]} confirms at {to_ist(at).strftime('%H:%M')}"
         if raw in ("BULLISH", "BEARISH") and ends:
             return [f"{head} unless {_move(-d, ends[0], back=True)}"]
-        if raw == "CONFLICT":
-            return [f"{head} if sellers stay {'DOWN' if d > 0 else 'UP'}"]
         return [f"{head} if it holds"]
     if raw == "NO_CLEAR_DIRECTION":
         parts = []
@@ -183,24 +156,8 @@ def watch_lines(st: TrendState, w_min: Mapping[str, float], hold: int) -> list[s
             if hit:
                 parts.append((abs(st["spot"] - hit[1]), f"{name} if {_move(m, hit[0])}"))
         line = " · ".join(t for _, t in sorted(parts))  # nearer side first
-        sl = next((v for v in st["leans"].values() if v), 0)
-        if sl:  # options never set a direction; a lean turns the opposite move into CONFLICT
-            side_, other = ("UP", "BEARISH") if sl > 0 else ("DOWN", "BULLISH")
-            line += f" · sellers lean {side_}, so {other} would show CONFLICT"
         return [line] if line else []
-    if raw == "CONFLICT":
-        rel = [
-            f"{RULE_LABEL[r]} score {'rises above' if d > 0 else 'falls below'} "
-            f"{-d * w_min[r]:+.2f} (now {st['scores'][r]:+.2f})"
-            for r in st["conflict_rules"]
-            if st["scores"].get(r) is not None
-        ]
-        direction = "BULLISH" if d > 0 else "BEARISH"
-        return [f"{direction} if " + " and ".join(rel)] if rel else []
-    line = f"NO CLEAR DIRECTION if {_move(-d, ends[0])}" if ends else ""
-    if any(v != -d for v in st["leans"].values()):  # some rule could still turn against price
-        line += f"{' · ' if line else ''}CONFLICT if sellers turn {'DOWN' if d > 0 else 'UP'}"
-    return [line] if line else []
+    return [f"NO CLEAR DIRECTION if {_move(-d, ends[0])}"] if ends else []
 
 
 def _at(d: Mapping[datetime, float], keys: list[datetime], m: datetime) -> float | None:
@@ -208,16 +165,8 @@ def _at(d: Mapping[datetime, float], keys: list[datetime], m: datetime) -> float
     return d[keys[i]] if i >= 0 else None
 
 
-def build_trend(
-    inp: TrendInputs,
-    scores: Mapping[str, Mapping[int, float | None]],
-    w_open: Mapping[str, Mapping[int, float | None]],
-    w_min: Mapping[str, float],
-    p: ContextParams,
-    w_exit: Mapping[str, float] | None = None,
-) -> list[TrendState]:
-    """One TrendState per minute. `scores` / `w_open`: per rule, {state t: day score}; `w_min` /
-    `w_exit`: per rule cut-off and hold-on threshold (none: no hysteresis)."""
+def build_trend(inp: TrendInputs, p: ContextParams) -> list[TrendState]:
+    """One TrendState per minute."""
     vw = SessionVwap()
     hi = lo = None
     rng_hi = rng_lo = None
@@ -226,7 +175,6 @@ def build_trend(
     out: list[TrendState] = []
     state, since = "NO_CLEAR_DIRECTION", None
     run_state, run_since, run_n = None, 0, 0
-    held = {r: 0 for r in scores}
     for m in inp.minutes:
         _o, bar_hi, bar_lo, c = inp.ohlc[m]
         t = int(m.timestamp())
@@ -247,12 +195,9 @@ def build_trend(
             vwap=side(c, vwap, p.trend_vwap_band) if vwap is not None else None,
         )
         trend = price_trend([checks["prev_close"], checks["range"], checks["vwap"]])
-        sc = {r: s.get(t) for r, s in scores.items()}
-        leans = {r: lean(v, w_min[r], (w_exit or {}).get(r), held[r]) for r, v in sc.items()}
-        held = dict(leans)
-        raw, against = raw_state(trend, leans)
-        if to_ist(m).time() < RANGE_END:  # like the box's bias: no direction before 09:30
-            raw, against = "NO_CLEAR_DIRECTION", []
+        raw = raw_state(trend)
+        if to_ist(m).time() < RANGE_END:  # the opening range is not known yet
+            raw = "NO_CLEAR_DIRECTION"
         if since is None:
             since = t
         if raw == run_state:
@@ -279,15 +224,11 @@ def build_trend(
             raw_since=run_since,
             state=state,
             state_since=since,
-            scores=sc,
-            leans=leans,
-            conflict_rules=against,
-            w_open={r: s.get(t) for r, s in w_open.items()},
             fut_px_chg_pts=px_chg,
             fut_oi_chg=oi_chg,
             fut_build=buildup(px_chg, oi_chg, base_oi),
             watch=[],
         )
-        st["watch"] = watch_lines(st, w_min, p.state_hold)
+        st["watch"] = watch_lines(st, p.state_hold)
         out.append(st)
     return out

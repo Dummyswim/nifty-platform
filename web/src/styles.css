@@ -138,13 +138,17 @@ table.chain { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8
 .ctx-toggle { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; background: var(--panel); border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 /* under the pane legend (top 8px, one line) */
 .context-box { position: absolute; top: 34px; left: 12px; z-index: 4; pointer-events: auto; padding: 4px 8px; font-size: 11px; line-height: 1.4; white-space: pre; font-variant-numeric: tabular-nums; background: #121724cc; border: 1px solid var(--line); border-radius: 8px; }
-.ctx-rule[data-dir="up"] { color: #26a69a; } .ctx-rule[data-dir="down"] { color: #ef5350; }
-.ctx-rule[data-bias="BEARISH"] { color: #ef5350; } .ctx-rule[data-bias="BULLISH"] { color: #26a69a; }
+.ctx-writers[data-lean="up"] { color: #26a69a; } .ctx-writers[data-lean="down"] { color: #ef5350; } .ctx-writers[data-vs="against"] { color: #ffb74d; }
+.ctx-strikes-head { color: var(--muted); cursor: pointer; user-select: none; } .ctx-strikes-head:hover { color: inherit; }
+.ctx-strikes-head::before { content: "▸ "; } .ctx-strikes-head[data-open="1"]::before { content: "▾ "; }
+.ctx-strikes { border-collapse: collapse; } .ctx-strikes th { color: var(--muted); font-weight: normal; }
+.ctx-strikes th, .ctx-strikes td { padding: 0 6px; text-align: right; } .ctx-strikes .k, .ctx-strikes th:nth-child(3) { text-align: center; }
+.ctx-strikes tr[data-atm="1"] { background: #1a2133; } .ctx-strikes td[data-dir="up"] { color: #26a69a; } .ctx-strikes td[data-dir="down"] { color: #ef5350; }
 .ctx-head { color: var(--muted); cursor: pointer; user-select: none; }
 .ctx-head::before { content: "▾ "; } [data-collapsed="1"] > .ctx-head::before { content: "▸ "; } .ctx-head:hover { color: inherit; } .ctx-na { color: var(--muted); font-style: italic; }
 .ctx-flags { color: var(--muted); font-size: 10px; }
 .ctx-state { font-weight: 600; }
-.ctx-state[data-state="BULLISH"] { color: #26a69a; } .ctx-state[data-state="BEARISH"] { color: #ef5350; } .ctx-state[data-state="CONFLICT"] { color: #ffb74d; }
+.ctx-state[data-state="BULLISH"] { color: #26a69a; } .ctx-state[data-state="BEARISH"] { color: #ef5350; }
 .ctx-watch { color: var(--muted); }
 
 .tool-rail { width: 38px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; background: var(--panel); border-right: 1px solid var(--line); }

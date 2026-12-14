@@ -11,9 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ValidationError
 
 from nifty.api.auth import require_user
+from nifty.context.flows import FlowParams, build_flows
 from nifty.context.params import ContextParams, Writing
-from nifty.context.series import build_series
-from nifty.context.trend import build_trend
+from nifty.context.series import DayInputs, build_series
+from nifty.context.trend import TrendInputs, build_trend
 from nifty.db import chart
 from nifty.db.context import last_closed_minute, load_day, load_trend, session_for
 from nifty.db.session import get_engine
@@ -130,15 +131,51 @@ def context(
     return out
 
 
-# ---- C23: price-first state (display only) -------------------------------------------------------
+# ---- C23: price-first state with the writer flows beside it (display only) --------------------
 _STATE_CACHE: dict[tuple[str, date, int | None, str], "StateSeriesOut"] = {}
-_RULES = ("iv", "oi")
 
 
 class ChecksOut(BaseModel):
     prev_close: int | None = None
     range: int | None = None
     vwap: int | None = None
+
+
+class FlowOut(BaseModel):
+    score: float | None = None
+    size_pct: float | None = None
+    put_added: float
+    put_removed: float
+    call_added: float
+    call_removed: float
+    lean: int
+
+
+class LevelOut(BaseModel):
+    strike: float
+    ce_day: float | None = None
+    pe_day: float | None = None
+    ce_recent: float | None = None
+    pe_recent: float | None = None
+
+
+class BuiltOut(BaseModel):
+    strike: float
+    added: float
+
+
+class WritersOut(BaseModel):
+    day: FlowOut
+    recent: FlowOut
+    recent_min: int
+    price_move_pts: float | None = None
+    vs_price: str | None = None
+    against_min: int
+    levels: list[LevelOut]
+    resistance: BuiltOut | None = None
+    support: BuiltOut | None = None
+    edge: bool
+    na_reason: str | None = None
 
 
 class TrendStateOut(BaseModel):
@@ -154,68 +191,65 @@ class TrendStateOut(BaseModel):
     raw_since: int
     state: str
     state_since: int
-    scores: dict[str, float | None]
-    leans: dict[str, int]
-    conflict_rules: list[str]
-    w_open: dict[str, float | None]
     fut_px_chg_pts: float | None = None
     fut_oi_chg: float | None = None
     fut_build: str | None = None
     watch: list[str]
+    writers: WritersOut | None = None
 
 
 class StateSeriesOut(BaseModel):
     underlying: str
     date: Day | None = None
-    rules: list[str]
+    expiry: Day | None = None
     state_hold: int
-    w_min: dict[str, float]
+    flow: dict[str, float]
     series: list[TrendStateOut]
     notes: list[str]
 
 
-def _rule_params(prefs: dict[str, Any], rule: str) -> ContextParams:
-    shared, own = prefs.get("context") or {}, prefs.get(f"context.{rule}") or {}
-    return ContextParams(**{**shared, **own, "writing": rule})
+def state_series(
+    inp: DayInputs, tin: TrendInputs, p: ContextParams, fp: FlowParams
+) -> tuple[date | None, list[TrendStateOut]]:
+    """(expiry the flows use, the price state per minute with that minute's writer flows)."""
+    expiry, flows = build_flows(inp, p, fp)
+    by_t = {f["t"]: f for f in flows}
+    return expiry, [
+        TrendStateOut.model_validate({**s, "writers": by_t.get(s["t"])})
+        for s in build_trend(tin, p)
+    ]
 
 
 @router.get("/context/state", response_model=StateSeriesOut)
 def context_state(
-    underlying: str = "NIFTY",
-    day: date | None = Query(None, alias="date"),
-    rules: str = Query("iv,oi", description="writing rules that can make a CONFLICT"),
+    underlying: str = "NIFTY", day: date | None = Query(None, alias="date")
 ) -> StateSeriesOut:
-    """Per minute: price checks, raw and confirmed state (BULLISH / BEARISH / CONFLICT /
-    NO_CLEAR_DIRECTION), the rules' leans, 09:15-baseline scores, futures buildup, "watch for"."""
+    """Per minute: price checks, raw and confirmed state (BULLISH / BEARISH / NO_CLEAR_DIRECTION),
+    futures buildup, "watch for", and the writer flows (never part of the state)."""
     if underlying != "NIFTY":
         raise HTTPException(404, f"no context for {underlying}")
-    use = [r for r in _RULES if r in rules.split(",")]
     now = datetime.now(UTC)
+    fp = FlowParams()
+    flow = {k: float(v) for k, v in dataclasses.asdict(fp).items()}
     with get_engine().connect() as c:
         prefs = chart.get_prefs(c)
         try:
-            ps = {r: _rule_params(prefs, r) for r in _RULES}
+            p = ContextParams(**(prefs.get("context") or {}))
         except (TypeError, ValidationError) as e:
             raise HTTPException(422, f"invalid context prefs: {e}") from e
-        p = ps["iv"]  # trend settings come from the shared `context` pref (+ defaults)
         sess = session_for(c, Calendar.load(), day, now)
         if sess is None:
             shown = day or Calendar.session_date(now)
             return StateSeriesOut(
                 underlying=underlying,
                 date=day,
-                rules=use,
                 state_hold=p.state_hold,
-                w_min={r: ps[r].w_min for r in use},
+                flow=flow,
                 series=[],
                 notes=[f"no session data for {shown}"],
             )
         last = last_closed_minute(c, sess, now)
-        cfg = {
-            "params": {r: ps[r].model_dump() for r in _RULES},
-            "rules": use,
-            **{k: prefs.get(k) for k in _OPTION_PREFS},
-        }
+        cfg = {"params": p.model_dump(), "flow": flow, **{k: prefs.get(k) for k in _OPTION_PREFS}}
         key = (
             underlying,
             sess,
@@ -230,26 +264,14 @@ def context_state(
         tin = load_trend(
             c, sess, now, inp.prev_close if inp.prev_close is not None else inp.prev_spot_close
         )
-    opened = dataclasses.replace(
-        inp, options=[dataclasses.replace(o, prev_oi=None, prev_close=None) for o in inp.options]
-    )  # today's selling only: every leg measured from its first tick
-
-    def by_t(states: list[Any]) -> dict[int, float | None]:
-        return {s["t"]: (None if s["na_reason"] else s["w_day"]) for s in states}
-
-    scores = {r: by_t(build_series(inp, ps[r])[1]) for r in use}
-    # Raw OI only: OI+IV against a first-tick IV passes few strikes and jumps between +-1
-    w_open = {"oi": by_t(build_series(opened, ps["oi"])[1])}
-    series = build_trend(
-        tin, scores, w_open, {r: ps[r].w_min for r in use}, p, {r: ps[r].w_exit for r in use}
-    )
+    expiry, series = state_series(inp, tin, p, fp)
     out = StateSeriesOut(
         underlying=underlying,
         date=sess,
-        rules=use,
+        expiry=expiry,
         state_hold=p.state_hold,
-        w_min={r: ps[r].w_min for r in use},
-        series=[TrendStateOut.model_validate(s) for s in series],
+        flow=flow,
+        series=series,
         notes=[],
     )
     with _CACHE_LOCK:

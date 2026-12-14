@@ -290,22 +290,29 @@ def test_context_csv_only_explicit_non_session_day(csv_only: TestClient) -> None
 
 
 def test_context_state_on_seeded_day(seeded: Any) -> None:
-    # falling day, puts written (OI+IV leans UP), no futures volume (VWAP n/a): price DOWN from
-    # 09:30 on prev close + range, so OI+IV makes a CONFLICT; with Raw OI only it is BEARISH
+    # falling day, no futures volume (VWAP n/a): price DOWN from 09:30 on prev close + range, so
+    # the state is BEARISH; the writer flows (calls added from 26000 up at 1000 a minute, puts
+    # added at 25950 and below at 500 a minute) are reported beside it
     c, _ = seeded
     r = c.get("/api/v1/context/state", params={"date": DAY.isoformat()})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["rules"] == ["iv", "oi"] and body["state_hold"] == 10
+    assert body["state_hold"] == 10 and body["expiry"] == EXPIRY.isoformat()
+    assert body["flow"]["window"] == 30
     s = body["series"]
     assert len(s) == 60 and all(x["vwap"] is None and x["checks"]["vwap"] is None for x in s)
     last = s[-1]
-    assert last["price_trend"] == "DOWN" and last["raw_state"] == "CONFLICT"
-    assert last["conflict_rules"] == ["iv"] and last["state"] == "CONFLICT"
-    assert last["leans"] == {"iv": 1, "oi": -1} and last["w_open"]["oi"] is not None
-    assert any(w.startswith("BEARISH if OI+IV score falls below +0.50") for w in last["watch"])
-    oi_only = c.get("/api/v1/context/state", params={"date": DAY.isoformat(), "rules": "oi"}).json()
-    assert oi_only["rules"] == ["oi"] and oi_only["series"][-1]["state"] == "BEARISH"
+    assert last["price_trend"] == "DOWN" and last["raw_state"] == last["state"] == "BEARISH"
+    w = last["writers"]
+    assert w["na_reason"] is None and w["recent_min"] == 30
+    assert w["recent"]["call_added"] > w["recent"]["put_added"] > 0
+    assert w["recent"]["call_removed"] == w["recent"]["put_removed"] == 0
+    # mostly calls, but not one-sided enough (0.5) for a lean
+    assert w["recent"]["score"] == pytest.approx(-0.383, abs=0.01) and w["recent"]["lean"] == 0
+    assert w["resistance"] == {"strike": 26_000.0, "added": 59_000.0}  # tie: nearest spot
+    assert w["support"] == {"strike": 25_950.0, "added": 29_500.0}
+    assert [x["strike"] for x in w["levels"]] == STRIKES
+    assert w["levels"][3]["ce_day"] == 59_000.0 and w["levels"][3]["ce_recent"] == 30_000.0
     assert c.get("/api/v1/context/state", params={"underlying": "SENSEX"}).status_code == 404
     empty = c.get("/api/v1/context/state", params={"date": "2026-11-28"}).json()
     assert empty["series"] == [] and empty["notes"]

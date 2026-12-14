@@ -185,45 +185,29 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
   await page.getByTestId("rs-open-chart").click();
   await expect(chart).toBeVisible();
 
-  // market context: one box with a line per writing rule; the oracle has no option data, so it shows n/a;
-  // each sidebar switch removes only its own rule line, both off hide the box; the header collapses it
+  // market context: one box; the oracle has no option data, so it shows n/a; the sidebar switch hides the
+  // box; the header collapses it
   const ctx = page.getByTestId("context-box");
-  const ruleIv = page.getByTestId("ctx-rule-iv");
-  const ruleOi = page.getByTestId("ctx-rule-oi");
   await expect(ctx).toBeVisible();
   await expect(ctx).toHaveAttribute("data-na", "1");
   await expect(ctx).toContainText(/n\/a|no /);
   await expect(ctx).toContainText("Market context");
-  await expect(ctx).toHaveAttribute("data-bias-iv", "NONE");
-  await expect(ctx).toHaveAttribute("data-bias-oi", "NONE");
-  await expect(ruleIv).toContainText("OI+IV");
-  await expect(ruleOi).toContainText("Raw OI");
-  const ivToggle = page.getByLabel("Toggle market context OI+IV");
-  const oiToggle = page.getByLabel("Toggle market context raw OI");
-  await ivToggle.click();
-  await expect(ruleIv).toHaveCount(0);
-  await expect(ctx).not.toHaveAttribute("data-bias-iv", /.*/);
-  await expect(ruleOi).toBeVisible();
-  await oiToggle.click();
+  const ctxToggle = page.getByLabel("Toggle market context", { exact: true });
+  await ctxToggle.click();
   await expect(ctx).toHaveCount(0);
-  await ivToggle.click();
-  await expect(ruleIv).toBeVisible();
-  await expect(ruleOi).toHaveCount(0);
-  await expect(ctx).not.toHaveAttribute("data-bias-oi", /.*/);
-  await oiToggle.click();
-  await expect(ruleOi).toBeVisible();
+  await ctxToggle.click();
+  await expect(ctx).toBeVisible();
   const head = page.getByTestId("ctx-head");
   await head.click();
   await expect(ctx).toHaveAttribute("data-collapsed", "1");
-  await expect(head).toHaveText(/– NONE \(IV\) · – NONE \(OI\) · room n\/a$/); // a price state may lead
-  await expect(ruleIv).toHaveCount(0);
+  await expect(head).toHaveText(/Writers n\/a · room n\/a$/); // a price state may lead
   await head.click();
   await expect(ctx).not.toHaveAttribute("data-collapsed", /.*/);
-  await expect(ruleIv).toBeVisible();
+  await expect(ctx).toContainText("Market context");
 
-  // pop-up alerts (context APIs mocked): per-rule pop-ups are off by default (C23); the first Live poll of
-  // the price-first state sets the baseline silently, a later one confirms BEARISH after the cool-down and
-  // raises exactly one pop-up; the rule line still shows the OI+IV level
+  // pop-up alerts (context APIs mocked): the first Live poll of the price-first state sets the baseline
+  // silently, a later one confirms BEARISH after the cool-down and raises exactly one pop-up (the writers'
+  // lean does not change, so no writer pop-up); the box shows the writer flows beside the state
   const T0 = 1764488400; // 2025-11-30 07:40 UTC
   const livePolls: Record<string, number> = {};
   const mockCtx = async (route: import("@playwright/test").Route) => {
@@ -231,11 +215,8 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
     const writing = url.searchParams.get("writing") ?? "iv";
     const n = url.searchParams.has("date") ? 0 : (livePolls[writing] = (livePolls[writing] ?? 0) + 1);
     const side = { iv: null, verdict: null, own_iv: null, note: null };
-    const state = {
-      t: T0 + n * 300, ce: side, pe: side, candidate: "NONE", bias: "NONE", flags: [], writing,
-      w_day: writing === "iv" && n > 1 ? 0.45 : 0.1,
-    };
-    await route.fulfill({ json: { underlying: "NIFTY", writing, date: null, expiry: null, params: { w_min: writing === "iv" ? 0.5 : 0.25 }, series: [state], notes: [] } });
+    const state = { t: T0 + n * 300, ce: side, pe: side, candidate: "NONE", bias: "NONE", flags: [], writing };
+    await route.fulfill({ json: { underlying: "NIFTY", writing, date: null, expiry: null, params: {}, series: [state], notes: [] } });
   };
   let statePolls = 0;
   const mockState = async (route: import("@playwright/test").Route) => {
@@ -243,27 +224,31 @@ test("login, chart loads bars, TF switch, a horizontal line survives reload", as
     const n = url.searchParams.has("date") ? 0 : ++statePolls;
     const t = T0 + n * 300;
     const st = n > 1 ? "BEARISH" : "NO_CLEAR_DIRECTION";
+    const flow = { score: 0.87, size_pct: 6, put_added: 1_200_000, put_removed: 0, call_added: 200_000, call_removed: 300_000, lean: 1 };
     const s = {
       t, spot: 25_595, prev_close: 25_670, range_high: 25_820, range_low: 25_723, vwap: 25_690,
       checks: { prev_close: -1, range: -1, vwap: n > 1 ? -1 : 1 }, price_trend: n > 1 ? "DOWN" : "MIXED",
-      raw_state: st, raw_since: t, state: st, state_since: t, scores: { iv: 0.1, oi: 0.1 }, leans: { iv: 0, oi: 0 },
-      conflict_rules: [], w_open: { oi: -0.2 }, fut_px_chg_pts: null, fut_oi_chg: null, fut_build: null,
-      watch: ["CONFLICT if OI+IV score rises to +0.50 or higher (now +0.10)"],
+      raw_state: st, raw_since: t, state: st, state_since: t, fut_px_chg_pts: null, fut_oi_chg: null, fut_build: null,
+      watch: ["NO CLEAR DIRECTION if price gets above VWAP 25,690"],
+      writers: {
+        day: flow, recent: flow, recent_min: 30, price_move_pts: null, vs_price: null, against_min: 0, levels: [],
+        resistance: null, support: null, edge: false, na_reason: null,
+      },
     };
-    await route.fulfill({ json: { underlying: "NIFTY", date: null, rules: ["iv", "oi"], state_hold: 10, w_min: { iv: 0.5, oi: 0.25 }, series: [s], notes: [] } });
+    await route.fulfill({ json: { underlying: "NIFTY", date: null, expiry: null, state_hold: 10, flow: { window: 30, lean: 0.5, min_pct: 3, price_pts: 20 }, series: [s], notes: [] } });
   };
   await page.route("**/api/v1/context?*", mockCtx);
   await page.route("**/api/v1/context/state?*", mockState);
   await page.getByTestId("mode-live").click();
-  await expect(page.getByLabel("Toggle per-rule pop-ups")).not.toBeChecked();
+  await expect(page.getByLabel("Toggle writer pop-ups")).toBeChecked();
   const alert = page.locator('[data-testid="ctx-alert"][data-rule="state"]');
   await expect(alert).toHaveCount(1, { timeout: 40_000 });
   await expect(alert).toHaveAttribute("data-level", "BEARISH");
   await expect(alert).toContainText("BEARISH");
   await expect(page.getByTestId("ctx-state")).toContainText("▼ BEARISH · since");
   await expect(page.getByTestId("ctx-price")).toContainText("Price ▼ DOWN: below VWAP 25,690");
-  await expect(page.getByTestId("ctx-watch")).toContainText("Watch: CONFLICT if OI+IV score");
-  await expect(page.getByTestId("ctx-rule-iv")).toContainText("▲ UP 0.45 · borderline");
+  await expect(page.getByTestId("ctx-watch")).toContainText("Watch: NO CLEAR DIRECTION if price");
+  await expect(page.getByTestId("ctx-writers")).toContainText("Writers 30m ▲ UP: puts +1.2M −0 · calls +200K −300K · 6.0% of OI");
   await expect(page.locator('[data-testid="ctx-alert"]')).toHaveCount(1);
   await alert.getByRole("button", { name: "Close alert" }).click();
   await expect(alert).toHaveCount(0);

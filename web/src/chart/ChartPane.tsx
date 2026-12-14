@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api/client";
 import type { DrawingData, DrawingKind, DrawingOut, InstrumentOut } from "../api/schemas";
-import { ContextBox, ContextToggle, RulePopupsToggle } from "../context/ContextBox";
+import { ContextBox, ContextToggle, WriterPopupsToggle } from "../context/ContextBox";
 import { boxView, contextDate } from "../context/pick";
 import { optionLine, pickTrend, useMarketState } from "../context/state";
 import { useMarketContext } from "../context/useMarketContext";
@@ -57,18 +57,16 @@ export function ChartPane(p: ChartPaneProps) {
   const iid = inst?.instrument_id;
   const prefs = useQuery({ queryKey: ["prefs"], queryFn: () => api<Record<string, unknown>>("/prefs") });
   const niftyIndex = p.pane.kind === "index" && inst?.tradingsymbol === "NIFTY 50";
-  const ctxIv = prefs.data?.["context.show_iv"] !== false;
-  const ctxOi = prefs.data?.["context.show_oi"] !== false;
-  const showIv = niftyIndex && ctxIv;
-  const showOi = niftyIndex && ctxOi;
+  const ctxOn = prefs.data?.["context.show"] !== false;
+  const showBox = niftyIndex && ctxOn;
   // a NIFTY option pane gets one line: NIFTY's state and this option's IV
   const optSide = p.pane.kind === "option" ? optionSide(inst?.instrument_type, symbol) : null;
-  const optLine = !!optSide && (p.pane.underlying ?? inst?.underlying) === "NIFTY" && (ctxIv || ctxOi);
+  const optLine = !!optSide && (p.pane.underlying ?? inst?.underlying) === "NIFTY" && ctxOn;
   const [lastBarT, setLastBarT] = useState<number | null>(null);
   const istDate = contextDate(p.live, cursor, lastBarT);
-  const mctxIv = useMarketContext("NIFTY", p.live, istDate, "iv", showIv || (optLine && ctxIv));
-  const mctxOi = useMarketContext("NIFTY", p.live, istDate, "oi", showOi || (optLine && !ctxIv));
-  const mstate = useMarketState(p.live, istDate, [...(ctxIv ? ["iv" as const] : []), ...(ctxOi ? ["oi" as const] : [])], showIv || showOi || optLine);
+  // VIX, ATM IV, the day's move and the walls are the same under either writing rule
+  const mctx = useMarketContext("NIFTY", p.live, istDate, "oi", showBox || optLine);
+  const mstate = useMarketState(p.live, istDate, showBox || optLine);
   const [ver, setVer] = useState(0); // bumped by the stream when engine outputs changed
   // option contracts: the collector runs no engines for them, so Live re-runs the History path per finalized bar
   const [finalized, setFinalized] = useState(0);
@@ -155,22 +153,10 @@ export function ChartPane(p: ChartPaneProps) {
         syncIndex={p.index}
         keysEnabled={p.active}
       />
-      {(showIv || showOi) && (
-        <ContextBox
-          key={p.index}
-          paneIndex={p.index}
-          cursor={cursor}
-          trend={mstate}
-          rules={[
-            ...(showIv ? [{ writing: "iv" as const, ...mctxIv }] : []),
-            ...(showOi ? [{ writing: "oi" as const, ...mctxOi }] : []),
-          ]}
-        />
-      )}
+      {showBox && <ContextBox key={p.index} paneIndex={p.index} cursor={cursor} trend={mstate} ctx={mctx} />}
       {optLine && optSide && (() => {
         const ts = mstate.data && !mstate.error ? pickTrend(mstate.data.series, cursor) : null;
-        const c = ctxIv ? mctxIv : mctxOi;
-        const cs = boxView(c.data, cursor, c.error).state;
+        const cs = boxView(mctx.data, cursor, mctx.error).state;
         const line = optionLine(ts, optSide, optSide === "CE" ? cs?.ce : cs?.pe);
         return line && <div className="context-box ctx-state" data-testid="option-context" data-state={ts?.state}>{line}</div>;
       })()}
@@ -185,7 +171,7 @@ export function ChartPane(p: ChartPaneProps) {
       )}
       {p.active && p.sidebarSlot && createPortal(
         <div className="side">
-          {niftyIndex && <><ContextToggle writing="iv" /><ContextToggle writing="oi" /><RulePopupsToggle /></>}
+          {niftyIndex && <><ContextToggle /><WriterPopupsToggle /></>}
           {p.pane.kind === "index" && <><OpeningRangeToggle /><SuggestToggle /></>}
           <IndicatorPanel engines={ind.engines} state={ind.state} status={ind.status} update={ind.update} writable={writable} failed={uState.failed} />
         </div>,

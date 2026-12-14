@@ -108,6 +108,7 @@ each chunk `docs/STATE.md` was updated and a local commit `Cxx: <title>` made. A
 | C23 | Price-first market state (BULLISH / BEARISH / CONFLICT / NO CLEAR DIRECTION), watch lines, 10-minute hold |
 | DEPTH | `tick_depth` (migration 0011), the first freeze-allowed data-capture change (7 Dec) |
 | FROZEN | 7 Dec 2026: `next_chunk: FROZEN`; only data-capture fixes allowed |
+| FLOWS | 13 Dec 2026 (user request despite the freeze): writer flows in the context box; the state is price only (no CONFLICT); the OI+IV / Raw OI lines, the BUY line and per-rule pop-ups leave the screen |
 
 Key data milestones: NIFTY 50 1m backfilled from Kite to 2023-12-04 (5 Dec; 739 sessions then); INDIA VIX 1m from
 2025-11-27; ticks and option 1m bars from 26 Nov 2026 on both DBs; futures/index ticks and futures 1m with volume from 26 Nov in
@@ -175,7 +176,7 @@ folder) via a systemd user timer copies both project folders and dumps both data
 | `execution/` | `barriers.resolve_barriers`, `broker.BrokerEmulator` |
 | `analytics/` | `metrics`, `export`, `research` (splits, bootstrap, verdict), `strategy_test` (1,351 lines: all rule tests, pass rules v1/v2), `balu_v3_test` |
 | `options/` | `bs` (Black-Scholes, IV, parity forward), `chain`, `window`, `paper`, `suggest` |
-| `context/` | `params`, `vol`, `writing`, `series`, `trend` (market-context panel and state) |
+| `context/` | `params`, `vol`, `writing`, `series`, `trend`, `flows` (market-context panel, state and writer flows) |
 | `db/` | SQLAlchemy access per area: `bars, chart, runs, jobs, backtests, kite, live, options, instruments, context, fut_volume, fut_flow, session_closes, research, strategy_test` |
 | `api/` | `main` (factory, `/healthz`, `/readyz`), `auth`, `routes`, `chart_routes`, `kite_routes`, `options_routes`, `context_routes`, `research_routes`, `stream` (WS) |
 | `worker/` | job loop (`FOR UPDATE SKIP LOCKED`), handlers |
@@ -427,21 +428,34 @@ bearish. Both the NVS 5m BUY and the ORB BUY came at the top of the opening rang
 
 ### 10.2 Market context box (NIFTY index panes; `nifty.context`, `/api/v1/context`, `/api/v1/context/state`)
 
-- **VIX line:** VIX rank over 252 prior official closes (min 200) with HIGH/normal verdict (hysteresis); per-side IV
-  vs a fair level from VIX: FAIR / CHEAP / RICH (fair straddle ≈ 0.8 · S · VIX · √T).
-- **Writing rules** on ATM ± 3 strikes since the first minute: **OI+IV** counts OI increases only where IV is not
-  rising (cut-off 0.50, keep 0.30); **Raw OI** counts every OI change (cut-off 0.25, keep 0.15). Score −1…+1; positive
-  = put writing = sellers lean UP. One-sided needs no strong opposing 15m reading. A BUY needs: one-sided writing,
-  VIX HIGH, the side to buy not RICH, held 3 confirmed minutes, from 09:30.
+- **State (top line, price only):** three price checks — vs prev close (±5 pts), vs the 09:15–09:29 range, vs
+  futures-volume VWAP (±3 pts) — sum ≥ 2 ⇒ UP ⇒ BULLISH, ≤ −2 ⇒ DOWN ⇒ BEARISH, else NO CLEAR DIRECTION (also
+  before 09:30). A new state shows after holding 10 minutes; pop-ups on confirmed changes (5-min cool-down); the bell
+  logs changes lasting 3 minutes. Watch lines state what would change the state. Option data never changes the state
+  (FLOWS, 13 Dec: the CONFLICT state is gone).
+- **Writer flows** (`context/flows.py`, FLOWS): each minute's change in a leg's OI, weighted by nearness to spot
+  (1 at spot, 0 at 200 pts) at the moment it happens, counted from the leg's first OI of the day. Four sums per
+  window — puts added / removed, calls added / removed — for the last 30 minutes and for the day. Score =
+  (P − C)/(|P| + |C|) on the net sums; a **lean** needs |score| ≥ 0.5 and a net change ≥ 3 % of the weighted OI near
+  spot. The 30-minute flow is compared with the 30-minute spot move (±20 pts band): with / against / quiet, and the
+  minutes in a row it has been against. Per strike: OI change today and in the window; per side the OTM strike with
+  the most OI added today ("built"). Thresholds are PROVISIONAL. A pop-up fires when the 30-minute lean changes, at
+  most one per 30 minutes (pref `context.flow_popups`, default on).
+- **VIX line:** VIX rank over 252 prior official closes (min 200) with HIGH/normal verdict (hysteresis); ATM IV vs
+  a fair level from VIX: FAIR / CHEAP / RICH (fair straddle ≈ 0.8 · S · VIX · √T). One figure: both sides are priced
+  off the parity forward (C22) and carried the same verdict on every recorded minute of 1–4 Dec.
 - **Move line:** gap (open − official prev close), intraday move, expected move, % used, room left.
 - **Walls:** max carried OI per side over recorded strikes.
-- **C23 state (top line, price first):** three price checks — vs prev close (±5 pts), vs the 09:15–09:29 range, vs
-  futures-volume VWAP (±3 pts) — sum ≥ 2 ⇒ UP, ≤ −2 ⇒ DOWN, else MIXED. States `BULLISH`/`BEARISH` (price one way, no
-  seller score against), `CONFLICT · stand aside` (a seller score at its lean level the other way), `NO CLEAR
-  DIRECTION` (MIXED or before 09:30). A new state shows after holding 10 minutes; pop-ups on confirmed changes (5-min
-  cool-down); the bell logs changes lasting 3 minutes. Watch lines state what would change the state.
+- **Off the screen, still served** by `/api/v1/context?writing=iv|oi` for comparison: the **OI+IV** and **Raw OI**
+  writing scores on ATM ± 3 strikes and the C22 BUY line built on them. Measured on 1–4 Dec 2026: the scores moved
+  0.13 (median) in the minute the ATM strike changed against 0.006 otherwise; the OI+IV filter's 0.05 vol-pt
+  threshold is below the noise of an IV change read from 1-minute bars (0.11); the Raw OI lean agreed with the move so far 86 % of the time and
+  with the next 30 minutes 50 %; a score against price held the old state in CONFLICT for 490 minutes and delayed
+  the first direction by 71 / 172 / 35 / 0 minutes.
 - **Measured quality:** the price label matched the next 30–60 minutes 53–58 % of the time on 100 sessions;
-  accuracy after a pop-up ~51–54 %. It describes, it does not predict.
+  accuracy after a pop-up ~51–54 %. Writer flows on 1–4 Dec: when the 30-minute flow leaned against the price
+  trend, the trend continued over the next 30 minutes on 65 % of minutes (47 % when it leaned with it); four days,
+  overlapping windows, not a result. It describes, it does not predict.
 
 ---
 
@@ -840,48 +854,30 @@ Very few setups pass every stage, and none had a tested edge.
   3. Nothing here is a tested signal; the text says so.
 - **Buy suggestion badge:** see §9.6.
 
-### 18.7 Market context box (C22/C23): stages and when each line changes (`nifty/context/`)
+### 18.7 Market context box (C22/C23/FLOWS): stages and when each line changes (`nifty/context/`)
 
-Params (`context/params.py`):
+Params (`context/params.py`; flow thresholds in `context/flows.py` `FlowParams`, PROVISIONAL):
 
 | Group | Defaults |
 |---|---|
 | IV band | `band_pct` 10 (floor 1.0), `exit_pct` 13 |
 | VIX | `vix_pct` 70, `vix_exit_pct` 65 |
-| Writing | `strikes` 3; `w_min` / `w_exit` per rule: OI+IV 0.5 / 0.3, Raw OI 0.25 / 0.15 (user-confirmed 27 Nov); `roll_oppose` 0.5; `roll_min` 15 |
-| Confirmation | `confirm` 3, `release` 2, `not_before` 09:30 |
+| Flows | strikes 3 (reach = 4 strike steps = 200 pts); window 30 min; lean 0.5; `min_pct` 3 %; `price_pts` 20 |
 | Move line | `late_pct` 90 |
-| C23 state | `trend_pc_band` 5, `trend_vwap_band` 3, `state_hold` 10 |
+| State | `trend_pc_band` 5, `trend_vwap_band` 3, `state_hold` 10 |
+| Writing scores (off screen) | `w_min / w_exit` per rule: OI+IV 0.5 / 0.3, Raw OI 0.25 / 0.15; `roll_oppose` 0.5; `roll_min` 15; `confirm` 3, `release` 2, `not_before` 09:30 |
 
-1. **Writing score** on ATM ± 3 strikes, measured from the session's first minute.
-   - **OI+IV rule:** a leg counts as written only if its OI rose and its IV did not rise by more than 0.05 vol
-     points.
-   - **Raw OI rule:** every OI change counts.
-   - `score = (PW − CW)/(PW + CW)` (Raw OI uses absolute values in the denominator), from −1 to +1; + = put writing
-     = sellers lean UP.
-   - **One-sided** = |day score| ≥ `w_min`, and the rolling 15m score does not strongly oppose. Strong opposition
-     means the opposite sign with |roll| > 0.5.
-   - Hysteresis: a lean already held stays while |score| ≥ `w_exit` on its side, so a score sitting at the cut-off
-     does not flicker.
-2. **VIX line.** VIX percentile over the 252 prior official closes (needs ≥ 200). It becomes HIGH at ≥ 70 and stays
-   HIGH until it drops below 65. IV per side is FAIR / CHEAP / RICH against a VIX-based fair level (fair straddle ≈
-   0.8 · S · VIX · √T): the band is 10 % of VIX in vol points (at least 1.0) to enter, and 13 % to leave.
-3. **C22 BUY line.** All of: one-sided writing, VIX HIGH, the side to buy not RICH, from 09:30, held for 3 confirmed
-   minutes. It is released after 2 consecutive minutes of failing.
-4. **C23 price-first state**, per closed NIFTY 1m bar, using only data keyed ≤ that minute.
+1. **Price state**, per closed NIFTY 1m bar, using only data keyed ≤ that minute (`trend.build_trend(inp, p)`).
    - Three checks, each −1, 0 or +1 (None = n/a):
      - close vs the official previous close ± 5 points;
      - close vs the 09:15–09:29 range (above high = +1, below low = −1);
      - close vs the futures-volume VWAP ± 3 points (n/a without futures volume).
    - **Price trend:** UP if (ups − downs) ≥ 2, DOWN if ≤ −2, else MIXED. With fewer than 2 checks available, n/a.
-   - **Raw state:**
-     - no UP/DOWN → `NO_CLEAR_DIRECTION`;
-     - any writing rule leaning **against** price → `CONFLICT` (option data can veto but never set a direction);
-     - otherwise `BULLISH` / `BEARISH`.
-     - Before 09:30 it is always `NO_CLEAR_DIRECTION`.
+   - **Raw state:** UP → BULLISH, DOWN → BEARISH, else `NO_CLEAR_DIRECTION`; before 09:30 always
+     `NO_CLEAR_DIRECTION`. Option data plays no part.
    - **Shown state** changes only after the raw state has held for 10 consecutive minutes. Pop-ups fire on confirmed
-     changes, with a 5-minute cool-down. Watch lines state what would change the state ("BEARISH if price drops below
-     range low and holds…", "CONFLICT if sellers turn DOWN").
+     changes, with a 5-minute cool-down. Watch lines state what would change the state ("NO CLEAR DIRECTION if price
+     gets above VWAP 25,638").
    - Futures **buildup** label from the session start, comparing price change and OI change to small bands:
      - price up, OI up = long buildup;
      - price down, OI up = short buildup;
@@ -889,6 +885,32 @@ Params (`context/params.py`):
      - price down, OI down = long unwinding;
      - otherwise flat.
    - Measured: the label matched the next 30–60 minutes 53–58 % of the time. It is descriptive only.
+2. **Writer flows** (`flows.build_flows(inp, p, fp)`), same minutes, same expiry as the series (nearest; the next
+   weekly on expiry day).
+   - A flow is the change in one leg's OI between two minutes. Its weight is `max(0, 1 − |strike − spot| / reach)`
+     at that minute, so nothing jumps when spot crosses a strike. A leg is counted from its first OI of the day, so
+     the step from yesterday's last tick is never today's activity. A stale leg's change is counted when it returns.
+   - Sums: puts added / removed, calls added / removed, over the last window minutes and over the day.
+   - score = (P − C)/(|P| + |C|) on the net sums (P = puts added − removed, C likewise); + = put OI added or call
+     OI removed = UP. `size_pct` = |P − C| as % of the weighted OI in reach. **Lean** = sign of the score when
+     |score| ≥ lean and `size_pct` ≥ `min_pct`, else none. No hysteresis.
+   - **Versus price:** spot change over window; beyond ±`price_pts` the flow is with, against or quiet (no
+     lean); `against_min` counts consecutive against minutes. Before 09:45 there is no 30-minute move yet.
+   - **Levels:** per strike in reach, the OI change today and in the window, per side. **Built:** per side the OTM
+     strike with the most OI added today (ties to the strike nearer spot).
+   - OI cannot say who started a trade, so "written" is a reading convention; `tick_depth` could test it.
+3. **VIX line.** VIX percentile over the 252 prior official closes (needs ≥ 200). It becomes HIGH at ≥ 70 and stays
+   HIGH until it drops below 65. ATM IV is FAIR / CHEAP / RICH against a VIX-based fair level (fair straddle ≈
+   0.8 · S · VIX · √T): the band is 10 % of VIX in vol points (at least 1.0) to enter, and 13 % to leave. The box
+   shows one ATM IV; it lists CE and PE apart only if their verdicts differ.
+4. **Pop-ups** (`web/src/context/ContextAlerts.tsx`): a confirmed state change (5-minute cool-down); a changed
+   30-minute lean once the window is full, at most one per 30 minutes, the first reading silent
+   (`flow.ts` `leanStep`). 1–4 Dec replay: 4 / 1 / 1 / 1 state pop-ups and 5 / 10 / 10 / 10 writer pop-ups a day.
+5. **Writing scores and the C22 BUY line** (`series.build_series`, served by `/api/v1/context`, not shown): score on
+   ATM ± 3 strikes from the previous session's last OI; OI+IV counts a leg only if OI rose and IV did not rise by
+   more than 0.05 vol points; Raw OI counts every change; one-sided = |day score| ≥ w_min with no strong opposing
+   15m score; BUY = one-sided, VIX HIGH, the side not RICH, from 09:30, 3 confirmed minutes, released after 2
+   failing. Kept for comparison only (see §10.2 for why they left the screen).
 
 ### 18.8 Options and paper mapping (where a signal meets an option price)
 

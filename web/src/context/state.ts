@@ -1,36 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { StateSeriesOut, TrendState } from "../api/schemas";
-import { hhmm, signed } from "./format";
-import type { ContextWriting } from "./useMarketContext";
+import { writersLine } from "./flow";
+import { hhmm } from "./format";
 
-/** C23 price-first state (display only): words for the box, pop-ups and bell. Describes the present
- * and the state's own conditions; never predicts. */
+/** C23 price-first state (display only): words for the box, pop-ups and bell. Price alone sets the
+ * state. Describes the present and the state's own conditions; never predicts. */
 
 export const STATE_LABEL: Record<string, string> = {
   BULLISH: "BULLISH",
   BEARISH: "BEARISH",
-  CONFLICT: "CONFLICT",
   NO_CLEAR_DIRECTION: "NO CLEAR DIRECTION",
 };
-const ARROW: Record<string, string> = { BULLISH: "▲", BEARISH: "▼", CONFLICT: "⚠", NO_CLEAR_DIRECTION: "–" };
-const RULE: Record<string, string> = { iv: "OI+IV", oi: "Raw OI" };
+const ARROW: Record<string, string> = { BULLISH: "▲", BEARISH: "▼", NO_CLEAR_DIRECTION: "–" };
 /** Minutes a raw state must last before the bell logs it (1–2 minute flicker stays out). */
 export const BELL_MIN = 3;
 
 const lvl = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 0 });
-const dirWord = (d: number) => (d > 0 ? "UP" : d < 0 ? "DOWN" : "–");
 
-/** `BEARISH` / `CONFLICT · stand aside` / `NO CLEAR DIRECTION · stand aside`. */
+/** BEARISH / NO CLEAR DIRECTION · stand aside. */
 export function stateWords(st: string): string {
   const l = STATE_LABEL[st] ?? st;
-  return st === "CONFLICT" || st === "NO_CLEAR_DIRECTION" ? `${l} · stand aside` : l;
+  return st === "NO_CLEAR_DIRECTION" ? `${l} · stand aside` : l;
 }
 
 /** Minutes the raw state has lasted at this state's minute (the minute itself included). */
 export const rawMinutes = (s: TrendState) => Math.round((s.t - s.raw_since) / 60) + 1;
 
-/** First box line: `▼ BEARISH · since 10:12`, plus `→ CONFLICT (new, 3 min)` while unconfirmed. */
+/** First box line: ▼ BEARISH · since 10:12, plus → BULLISH (new, 3 min) while unconfirmed. */
 export function stateLine(s: TrendState): string {
   const head = `${ARROW[s.state] ?? ""} ${stateWords(s.state)} · since ${hhmm(s.state_since)}`;
   return s.raw_state !== s.state ? `${head}  → ${STATE_LABEL[s.raw_state] ?? s.raw_state} (new, ${rawMinutes(s)} min)` : head;
@@ -51,36 +48,12 @@ const TREND: Record<string, string> = { UP: "▲ UP", DOWN: "▼ DOWN", MIXED: "
 /** `Price ▼ DOWN: below VWAP 25,690 · below range 25,723 · below prev close 25,670`. */
 export const priceLine = (s: TrendState): string => `Price ${TREND[s.price_trend] ?? s.price_trend}: ${checkWords(s).join(" · ")}`;
 
-/** `Sellers: OI+IV ▲ UP +0.62 · Raw OI – +0.12 · from 09:15 −0.38 · futures short buildup`. */
-export function sellersLine(s: TrendState): string {
-  const parts: string[] = [];
-  for (const r of Object.keys(s.scores)) {
-    const v = s.scores[r];
-    parts.push(v == null ? `${RULE[r] ?? r} n/a` : `${RULE[r] ?? r} ${dirWord(s.leans[r] ?? 0)} ${v > 0 ? "+" : ""}${signed(v, 2)}`);
-  }
-  const open = s.w_open.oi;
-  if (open != null) parts.push(`from 09:15 ${open > 0 ? "+" : ""}${signed(open, 2)}`);
-  if (s.fut_build) parts.push(`futures ${s.fut_build}`);
-  return parts.length ? `Sellers: ${parts.join(" · ")}` : "";
-}
-
-/** Suffix for a rule line when that rule leans against price. */
-export function conflictSuffix(s: TrendState | null, rule: ContextWriting): string {
-  if (!s || !s.conflict_rules.includes(rule)) return "";
-  return ` · Conflict: price ${s.price_trend} → stand aside`;
-}
-
 /** Pop-up / bell text for a state. `forming`: a raw state not confirmed yet (bell only). */
 export function stateAlert(s: TrendState, st: string, forming = false): { title: string; body: string } {
-  const opp = s.price_trend === "UP" ? "DOWN" : "UP";
-  const head = st === "CONFLICT" ? `Conflict · price ${s.price_trend}, sellers ${opp}` : stateWords(st);
-  const title = `${ARROW[st] ?? ""} ${head}${forming ? " (forming)" : ""} · ${hhmm(s.t)}`;
-  const what = `${priceLine(s)}.`;
-  const sellers = sellersLine(s);
-  const tail = st === "CONFLICT"
-    ? " The chart and the option sellers disagree: stand aside until they line up."
-    : st === "NO_CLEAR_DIRECTION" ? " Price has no clear direction: stand aside." : "";
-  return { title, body: `${what}${sellers ? ` ${sellers}.` : ""}${tail}` };
+  const title = `${ARROW[st] ?? ""} ${stateWords(st)}${forming ? " (forming)" : ""} · ${hhmm(s.t)}`;
+  const writers = s.writers && !s.writers.na_reason ? ` ${writersLine(s.writers)}.` : "";
+  const tail = st === "NO_CLEAR_DIRECTION" ? " Price has no clear direction: stand aside." : "";
+  return { title, body: `${priceLine(s)}.${writers}${tail}` };
 }
 
 export interface BellSeen { raw: string; day: string; t: number }
@@ -122,11 +95,11 @@ export function pickTrend(series: TrendState[], cursor: number | null): TrendSta
 }
 
 /** Live polls every 15 s (server picks today); History fetches once for `date`. */
-export function useMarketState(live: boolean, date: string | undefined, rules: ContextWriting[], enabled = true): { data?: StateSeriesOut; error?: unknown } {
+export function useMarketState(live: boolean, date: string | undefined, enabled = true): { data?: StateSeriesOut; error?: unknown } {
   const q = useQuery({
-    queryKey: ["context-state", date ?? null, live, rules.join(",")],
-    queryFn: () => api<StateSeriesOut>(`/context/state?underlying=NIFTY&rules=${rules.join(",")}${!live && date ? `&date=${date}` : ""}`),
-    enabled: enabled && rules.length > 0,
+    queryKey: ["context-state", date ?? null, live],
+    queryFn: () => api<StateSeriesOut>(`/context/state?underlying=NIFTY${!live && date ? `&date=${date}` : ""}`),
+    enabled,
     refetchInterval: live ? 15_000 : false,
   });
   return { data: q.data, error: q.error };

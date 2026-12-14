@@ -1,16 +1,12 @@
 import type { ContextSide, ContextState } from "../api/schemas";
-import { dirLabel, ruleLevel, shortState, shownDir } from "./alerts";
-import type { ContextWriting } from "./useMarketContext";
 
 type Wall = NonNullable<ContextState["call_wall"]>;
-
-export const RULE_LABEL: Record<ContextWriting, string> = { iv: "OI+IV ", oi: "Raw OI" };
 
 export const hhmm = (t: number) => new Date((t + 19800) * 1000).toISOString().slice(11, 16); // IST
 /** Fixed decimals with a real minus sign. */
 export const signed = (v: number, d: number) => (v < 0 && Number(Math.abs(v).toFixed(d)) !== 0 ? "−" : "") + Math.abs(v).toFixed(d);
 const int = (v: number) => signed(Math.round(v), 0);
-const plus = (v: number) => (Math.round(v) > 0 ? "+" : "") + int(v);
+export const plus = (v: number) => (Math.round(v) > 0 ? "+" : "") + int(v);
 
 /** OI as millions with 1 dp ("6.1M"), under 1M as integer thousands ("482K"). */
 export function fmtOi(oi: number): string {
@@ -35,39 +31,22 @@ export function moveLine(s: ContextState): string | null {
 
 const side = (name: string, s: ContextSide) => `${name} ${s.iv!.toFixed(1)}${s.verdict ? ` ${s.verdict}` : ""}`;
 
-/** `VIX 15.0 P100 HIGH · CE 14.4 FAIR · PE 14.0 CHEAP`. */
+/** VIX 15.0 P100 HIGH · ATM IV 14.4 FAIR. Both sides are priced off one forward, so they share
+ * one IV and one verdict; they are listed apart (CE 14.4 FAIR · PE 14.0 CHEAP) only if they differ. */
 export function vixLine(s: ContextState): string | null {
   const parts: string[] = [];
   if (s.vix != null) parts.push(`VIX ${s.vix.toFixed(1)}${s.vix_rank != null ? ` P${Math.round(s.vix_rank)}` : ""}${s.vix_high ? " HIGH" : ""}`);
-  if (s.ce.iv != null) parts.push(side("CE", s.ce));
-  if (s.pe.iv != null) parts.push(side("PE", s.pe));
+  if (s.ce.iv != null && s.pe.iv != null && (s.ce.verdict ?? null) === (s.pe.verdict ?? null)) {
+    parts.push(side("ATM IV", { ...s.ce, iv: (s.ce.iv + s.pe.iv) / 2 }));
+  } else {
+    if (s.ce.iv != null) parts.push(side("CE", s.ce));
+    if (s.pe.iv != null) parts.push(side("PE", s.pe));
+  }
   return parts.length ? parts.join(" · ") : null;
 }
 
-/** `OI+IV  ▼ DOWN 0.88 ▼ BEARISH · buy PE  10:25`; `OI+IV  ▲ UP 0.45 · borderline` when no signal. */
-export function ruleLine(writing: ContextWriting, s: ContextState, wMin: number): string {
-  const parts = [RULE_LABEL[writing]];
-  const since = s.bias_since != null ? `  ${hhmm(s.bias_since)}` : "";
-  const signal = s.bias === "BEARISH" ? `▼ BEARISH · buy PE${since}` : s.bias === "BULLISH" ? `▲ BULLISH · buy CE${since}` : null;
-  if (s.w_day == null) {
-    parts.push(signal ?? "NO BIAS");
-    return parts.join(" ");
-  }
-  const lv = ruleLevel(s, wMin);
-  parts.push(dirLabel(shownDir(s, wMin)), signed(Math.abs(s.w_day), 2));
-  if (signal) parts.push(signal);
-  else {
-    const st = shortState(lv.level, s);
-    if (st) parts.push(`· ${st}`);
-  }
-  return parts.join(" ");
-}
-
-const SHORT: Record<string, string> = { BEARISH: "▼ BEAR", BULLISH: "▲ BULL" };
-
-/** One-line summary: `▼ BEAR (IV) · ▼ BEAR (OI) · room 115` (enabled rules only; `· LATE` when late). */
-export function collapsedLine(rules: [ContextWriting, string][], room: number | null | undefined, late: boolean | null | undefined): string {
-  const parts = rules.map(([w, bias]) => `${SHORT[bias] ?? "– NONE"} (${w.toUpperCase()})`);
-  parts.push(room != null ? `room ${int(room)}` : "room n/a");
-  return parts.join(" · ") + (late ? " · LATE" : "");
+/** One-line summary: Writers ▲ UP · room 115 (· LATE when late); lean null = no reading. */
+export function collapsedLine(lean: number | null, room: number | null | undefined, late: boolean | null | undefined): string {
+  const writers = lean == null ? "Writers n/a" : `Writers ${lean > 0 ? "▲ UP" : lean < 0 ? "▼ DOWN" : "–"}`;
+  return `${writers} · ${room != null ? `room ${int(room)}` : "room n/a"}${late ? " · LATE" : ""}`;
 }

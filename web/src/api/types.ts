@@ -658,8 +658,8 @@ export interface paths {
         };
         /**
          * Context State
-         * @description Per minute: price checks, raw and confirmed state (BULLISH / BEARISH / CONFLICT /
-         *     NO_CLEAR_DIRECTION), the rules' leans, 09:15-baseline scores, futures buildup, "watch for".
+         * @description Per minute: price checks, raw and confirmed state (BULLISH / BEARISH / NO_CLEAR_DIRECTION),
+         *     futures buildup, "watch for", and the writer flows (never part of the state).
          */
         get: operations["context_state_api_v1_context_state_get"];
         put?: never;
@@ -896,6 +896,13 @@ export interface components {
             closes?: {
                 [key: string]: number;
             };
+        };
+        /** BuiltOut */
+        BuiltOut: {
+            /** Strike */
+            strike: number;
+            /** Added */
+            added: number;
         };
         /** ChainOut */
         ChainOut: {
@@ -1166,6 +1173,23 @@ export interface components {
             /** Step */
             step?: number | null;
         };
+        /** FlowOut */
+        FlowOut: {
+            /** Score */
+            score?: number | null;
+            /** Size Pct */
+            size_pct?: number | null;
+            /** Put Added */
+            put_added: number;
+            /** Put Removed */
+            put_removed: number;
+            /** Call Added */
+            call_added: number;
+            /** Call Removed */
+            call_removed: number;
+            /** Lean */
+            lean: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1240,6 +1264,19 @@ export interface components {
             /** Label */
             label: string;
             trade: components["schemas"]["TradeRecord"];
+        };
+        /** LevelOut */
+        LevelOut: {
+            /** Strike */
+            strike: number;
+            /** Ce Day */
+            ce_day?: number | null;
+            /** Pe Day */
+            pe_day?: number | null;
+            /** Ce Recent */
+            ce_recent?: number | null;
+            /** Pe Recent */
+            pe_recent?: number | null;
         };
         /** LoginBody */
         LoginBody: {
@@ -1703,12 +1740,12 @@ export interface components {
             underlying: string;
             /** Date */
             date?: string | null;
-            /** Rules */
-            rules: string[];
+            /** Expiry */
+            expiry?: string | null;
             /** State Hold */
             state_hold: number;
-            /** W Min */
-            w_min: {
+            /** Flow */
+            flow: {
                 [key: string]: number;
             };
             /** Series */
@@ -1868,20 +1905,6 @@ export interface components {
             state: string;
             /** State Since */
             state_since: number;
-            /** Scores */
-            scores: {
-                [key: string]: number | null;
-            };
-            /** Leans */
-            leans: {
-                [key: string]: number;
-            };
-            /** Conflict Rules */
-            conflict_rules: string[];
-            /** W Open */
-            w_open: {
-                [key: string]: number | null;
-            };
             /** Fut Px Chg Pts */
             fut_px_chg_pts?: number | null;
             /** Fut Oi Chg */
@@ -1890,6 +1913,7 @@ export interface components {
             fut_build?: string | null;
             /** Watch */
             watch: string[];
+            writers?: components["schemas"]["WritersOut"] | null;
         };
         /** UnderlyingOut */
         UnderlyingOut: {
@@ -1949,6 +1973,27 @@ export interface components {
             c: number;
             /** V */
             v: number;
+        };
+        /** WritersOut */
+        WritersOut: {
+            day: components["schemas"]["FlowOut"];
+            recent: components["schemas"]["FlowOut"];
+            /** Recent Min */
+            recent_min: number;
+            /** Price Move Pts */
+            price_move_pts?: number | null;
+            /** Vs Price */
+            vs_price?: string | null;
+            /** Against Min */
+            against_min: number;
+            /** Levels */
+            levels: components["schemas"]["LevelOut"][];
+            resistance?: components["schemas"]["BuiltOut"] | null;
+            support?: components["schemas"]["BuiltOut"] | null;
+            /** Edge */
+            edge: boolean;
+            /** Na Reason */
+            na_reason?: string | null;
         };
     };
     responses: never;
@@ -3146,8 +3191,6 @@ export interface operations {
             query?: {
                 underlying?: string;
                 date?: string | null;
-                /** @description writing rules that can make a CONFLICT */
-                rules?: string;
             };
             header?: never;
             path?: never;
