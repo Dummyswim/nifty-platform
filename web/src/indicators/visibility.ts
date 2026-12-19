@@ -57,6 +57,8 @@ export function overlayFor(engineId: string, el: El, ui: Bag, params: Bag): El |
     const c = ui[key];
     return typeof c === "string" ? { ...el, style: { ...el.style, color: c } } : el;
   }
+  // display only: the setup still reacts at FVGs when the boxes are hidden
+  if (engineId === "research.scalp_map" && el.id.startsWith("fvg:")) return off(ui.show_fvg) ? null : el;
   if (engineId === "pine.zone_reader") {
     if (el.id.startsWith("zr:read:")) return off(ui.show_labels) ? null : el;
     if (el.id.startsWith("zr:pat:")) return off(ui.show_patterns) ? null : el;

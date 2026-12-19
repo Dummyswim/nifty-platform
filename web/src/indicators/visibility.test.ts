@@ -24,6 +24,11 @@ describe("indicator display switches", () => {
     expect(plotVisible("pine.zone_reader", "flow_color", { show_colors: false }, {})).toBe(false);
     expect(plotVisible("research.scalp_map", "flow_color", { show_colors: false }, {})).toBe(false);
     expect(plotVisible("research.scalp_map", "tl_sup", { show_colors: false }, {})).toBe(true);
+    const fvg = { ...el("fvg:2026-12-01T04:00:00+00:00:d"), kind: "band" as const };
+    const ob = el("ob:2026-12-01T04:00:00+00:00:d");
+    expect(overlayFor("research.scalp_map", fvg, {}, {})).toBe(fvg);
+    expect(overlayFor("research.scalp_map", fvg, { show_fvg: false }, {})).toBeNull();
+    expect(overlayFor("research.scalp_map", ob, { show_fvg: false }, {})).toBe(ob);
     const read = { ...el("zr:read:2026-12-01T04:00:00+00:00"), kind: "label" as const };
     const tag = { ...el("zr:pat:2026-12-01T04:00:00+00:00:M:tag"), kind: "marker" as const };
     expect(overlayFor("pine.zone_reader", read, { show_labels: false }, {})).toBeNull();
