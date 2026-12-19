@@ -57,8 +57,13 @@ export function overlayFor(engineId: string, el: El, ui: Bag, params: Bag): El |
     const c = ui[key];
     return typeof c === "string" ? { ...el, style: { ...el.style, color: c } } : el;
   }
-  // display only: the setup still reacts at FVGs when the boxes are hidden
-  if (engineId === "research.scalp_map" && el.id.startsWith("fvg:")) return off(ui.show_fvg) ? null : el;
+  // display only (the setup still reacts at FVGs): a hidden box becomes a dotted line at the gap's middle
+  if (engineId === "research.scalp_map" && el.id.startsWith("fvg:") && off(ui.show_fvg)) {
+    const top = typeof el.meta.top === "number" ? el.meta.top : el.p0;
+    const bot = typeof el.meta.bot === "number" ? el.meta.bot : (el.p1 ?? el.p0);
+    if (top === null || bot === null) return null;
+    return { ...el, kind: "hline", p0: (top + bot) / 2, p1: null, style: { ...el.style, dashed: false, dotted: true } };
+  }
   if (engineId === "pine.zone_reader") {
     if (el.id.startsWith("zr:read:")) return off(ui.show_labels) ? null : el;
     if (el.id.startsWith("zr:pat:")) return off(ui.show_patterns) ? null : el;

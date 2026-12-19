@@ -27,7 +27,8 @@ describe("indicator display switches", () => {
     const fvg = { ...el("fvg:2026-12-01T04:00:00+00:00:d"), kind: "band" as const };
     const ob = el("ob:2026-12-01T04:00:00+00:00:d");
     expect(overlayFor("research.scalp_map", fvg, {}, {})).toBe(fvg);
-    expect(overlayFor("research.scalp_map", fvg, { show_fvg: false }, {})).toBeNull();
+    const line = overlayFor("research.scalp_map", { ...fvg, meta: { top: 110, bot: 100 }, style: { role: "demand", dashed: true } }, { show_fvg: false }, {});
+    expect(line).toMatchObject({ kind: "hline", p0: 105, p1: null, style: { role: "demand", dotted: true, dashed: false } });
     expect(overlayFor("research.scalp_map", ob, { show_fvg: false }, {})).toBe(ob);
     const read = { ...el("zr:read:2026-12-01T04:00:00+00:00"), kind: "label" as const };
     const tag = { ...el("zr:pat:2026-12-01T04:00:00+00:00:M:tag"), kind: "marker" as const };
