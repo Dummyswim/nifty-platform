@@ -41,3 +41,16 @@ Settings and trades per setup:
 - 15 trades (all price only, proxy colours) look good on paper (80 % wins, +9.8 points a trade after cost, random twin as good 0 %), but 15 trades over three years cannot establish anything: verdict **EDGE NOT ESTABLISHED**. Five setups traded (T-01 5, X-05 5, C-08 3, T-02 1, X-06 1); the others never passed the gate.
 - Futures flow: no trades on the 16 tick sessions.
 - Next honest step: loosen one rule at a time with `--set` (e.g. `min_conf=2`, `golden_mode=score`) and see whether the edge survives the larger sample. Do not read the 15 trades as a result.
+
+### Looser runs (same data, price only; `--set`)
+
+| Set | Trades | Win % | Break-even win % | Avg net | Avg R | Verdict |
+|---|---|---|---|---|---|---|
+| defaults | 15 | 80 | 37 | +9.77 | +0.63 | EDGE NOT ESTABLISHED (too few) |
+| `min_conf=2` | 41 | 63 | 58 | +1.37 | +0.12 | EDGE NOT ESTABLISHED (too few) |
+| `golden_mode=score` | 126 | 44 | 61 | −4.43 | −0.27 | FAIL |
+| `min_conf=2,golden_mode=score` | 386 | 47 | 61 | −3.33 | −0.20 | FAIL |
+
+The edge shrinks as the sample grows, and it is gone once there are enough trades to judge: a sign the 15 default
+trades are luck or a small pocket, not a method. The golden-side veto is doing real filtering; dropping it turns
+the result negative. Most trades in the loose runs are C-08 (money-candle 50 % limit) and T-01 (3-flag).
