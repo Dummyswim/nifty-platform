@@ -460,3 +460,86 @@ def test_defaults_reproduce_v2(daily_bars: list[Bar]) -> None:
         GOLDEN.write_text(json.dumps(got, indent=1, sort_keys=True) + "\n")
         pytest.skip("golden written")
     assert got == json.loads(GOLDEN.read_text())
+
+
+# ---- GTI switches (step 3): battlefield, cross-timeframe state, golden-line source -------------
+KW3: dict[str, Any] = dict(instrument=INST, calendar=CAL, source_id="t")
+
+
+def test_battlefield_box_per_drawn_timeframe(daily_bars: list[Bar]) -> None:
+    p = {"show_battlefield": True, "ladder_weekly": True}
+    r = run_batch("pine.ladder_zones", p, daily_bars, "1m", **KW3)
+    lad = [e for e in r.events if e.event_type == "ladder"]
+    boxes = {o.id: o for o in r.overlays if o.id.endswith(":battlefield")}
+    assert len(boxes) == len(lad) and {o.meta["tf"] for o in boxes.values()} == {"1d", "1w"}
+    e = lad[-1]
+    box = next(
+        o for o in boxes.values() if o.t0 == e.bar_start_utc and o.meta["tf"] == e.payload["tf"]
+    )
+    assert (box.p0, box.p1) == (e.payload["zones"]["supply"][0], e.payload["zones"]["demand"][1])
+    assert box.style["role"] == "neutral" and box.text.endswith("Battlefield")
+    plain = run_batch("pine.ladder_zones", {"ladder_weekly": True}, daily_bars, "1m", **KW3)
+    assert not [o for o in plain.overlays if o.id.endswith(":battlefield")]
+
+
+def test_state_codes_from_hand_built_zones() -> None:
+    from nifty.engines.ladder.engine import gti_state
+    from nifty.engines.ladder.params import LadderParams
+
+    p = LadderParams.model_validate({})
+    day = {"demand_target": (80.0, 85.0), "demand": (90.0, 100.0), "supply": (130.0, 140.0),
+           "supply_target": (150.0, 160.0)}  # fmt: skip
+    week = {"demand_target": (0.0, 5.0), "demand": (10.0, 15.0), "supply": (95.0, 105.0),
+            "supply_target": (200.0, 210.0)}  # fmt: skip
+    code, text = gti_state({"1d": day, "1w": week}, 50.0, p)
+    assert code == 2 and text.startswith("compression (zone)")
+    far = {**week, "demand": (10.0, 20.0), "supply": (300.0, 310.0)}
+    code, text = gti_state({"1d": day, "1w": far}, 50.0, p)
+    assert code == -1 and text.startswith("accumulation")  # 110 / 50 = 2.2 daily ATRs
+    assert gti_state({"1d": day, "1w": far}, 200.0, p)[0] == 0  # 0.55 ATR: neither
+    assert gti_state({"1d": day}, 50.0, p) == (None, "needs a second timeframe (4H or weekly)")
+
+
+def test_state_plot_only_when_switched_on(daily_bars: list[Bar]) -> None:
+    on = run_batch("pine.ladder_zones", {"show_state": True, "ladder_weekly": True}, daily_bars,
+                   "1m", **KW3)  # fmt: skip
+    vals = {p["gti_state"] for _, p in on.plots}
+    assert vals <= {None, -1, 0, 1, 2, 3} and vals - {None}
+    assert on.panel is not None and any(r["label"] == "GTI state" for r in on.panel["rows"])
+    alone = run_batch("pine.ladder_zones", {"show_state": True}, daily_bars, "1m", **KW3)
+    assert {p["gti_state"] for _, p in alone.plots} == {None}
+    off = run_batch("pine.ladder_zones", {}, daily_bars, "1m", **KW3)
+    assert all("gti_state" not in p for _, p in off.plots)
+
+
+def test_golden_source_vwap_from_futures_volume(daily_bars: list[Bar]) -> None:
+    from nifty.engines.gti.zones import WeekProfile
+
+    vol = {b.bar_start_utc: 100.0 + i % 7 for i, b in enumerate(daily_bars)}
+    r = run_batch("pine.ladder_zones", {"golden_src": "fut_vwap_week"}, daily_bars, "1m",
+                  proxy_volume_1m=vol, **KW3)  # fmt: skip
+    last = daily_bars[-1]
+    wk = CAL.session_date(last.bar_start_utc).isocalendar()[:2]
+    wp = WeekProfile(5.0)
+    for b in daily_bars:
+        if CAL.session_date(b.bar_start_utc).isocalendar()[:2] == wk:
+            wp.add(b.high, b.low, b.close, vol[b.bar_start_utc])
+    assert r.plots[-1][1]["weekly_open"] == pytest.approx(wp.vwap())
+    assert r.panel is not None
+    assert any(x["label"].startswith("Golden line (futures VWAP") for x in r.panel["rows"])
+
+
+def test_golden_source_without_volume_is_empty(daily_bars: list[Bar]) -> None:
+    r = run_batch("pine.ladder_zones", {"golden_src": "vp_poc_week"}, daily_bars, "1m", **KW3)
+    assert {p["weekly_open"] for _, p in r.plots} == {None}
+
+
+def test_all_switches_restart_equals_batch(daily_bars: list[Bar]) -> None:
+    p = {"show_battlefield": True, "show_state": True, "golden_src": "fut_vwap_week",
+         "ladder_4h": True, "ladder_weekly": True}  # fmt: skip
+    vol = {b.bar_start_utc: 100.0 for b in daily_bars}
+    batch = run_batch("pine.ladder_zones", p, daily_bars, "1m", proxy_volume_1m=vol, **KW3)
+    for cut in (30, 70, 200):
+        rs = run_with_restart("pine.ladder_zones", p, daily_bars, "1m", cut=cut,
+                              proxy_volume_1m=vol, **KW3)  # fmt: skip
+        assert _view(rs) == _view(batch), cut

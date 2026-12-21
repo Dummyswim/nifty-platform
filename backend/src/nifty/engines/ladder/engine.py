@@ -17,11 +17,37 @@ import nifty.engines.pinekit as pk
 from nifty.contracts import Bar, EngineOutput, Ev, OverlayElement, PlotSpec
 from nifty.engines.base import register_engine
 from nifty.engines.context import EngineContext
+from nifty.engines.gti.zones import WeekProfile, accumulation_gap, compression, compression_type
 from nifty.engines.ladder.params import LadderParams
 from nifty.engines.ladder.zones import LABEL, ZONES, ZoneAtr, pivot, zone_ladder
 from nifty.engines.pinekit.session import bucket_start
 
 TAG = {"1d": "D", "4h": "4H", "1w": "W"}
+GOLDEN = {
+    "week_open": "Weekly POC (week open)",
+    "fut_vwap_week": "Golden line (futures VWAP, proxy)",
+    "vp_poc_week": "Golden line (futures volume POC, proxy)",
+}
+
+
+def gti_state(
+    sets: dict[str, dict[str, tuple[float, float]]], atr_d: float, p: LadderParams
+) -> tuple[int | None, str]:
+    """S-03 / S-05 / S-04 across the given timeframes' zones: 1 / 2 / 3 = compression of type
+    level / zone / area, -1 = accumulation, 0 = neither, None = fewer than two timeframes."""
+    if len(sets) < 2:
+        return None, "needs a second timeframe (4H or weekly)"
+    ov = compression(sets)
+    if ov is not None:
+        t = compression_type(ov, sets, p.level_r, p.zone_r, p.area_span, p.area_count)
+        pair = f"{TAG[ov.buy_tf]} {LABEL[ov.buy_zone]} / {TAG[ov.sell_tf]} {LABEL[ov.sell_zone]}"
+        return {"level": 1, "zone": 2, "area": 3}[t], (
+            f"compression ({t}): {pair}, {ov.bot:.1f} - {ov.top:.1f}"
+        )
+    g = accumulation_gap(sets, atr_d)
+    if g == g and g >= p.acc_atr:
+        return -1, f"accumulation: zones {g:.1f} daily ATRs apart"
+    return 0, "neither" if g != g else f"neither (zones {g:.1f} daily ATRs apart)"
 
 
 @dataclass
@@ -65,13 +91,14 @@ class _Zbar:
 
 class LadderZones:
     id = "pine.ladder_zones"
-    version = "2"  # 2: Weekly POC = the week's open; no weekly line from a week entered midway
+    version = "3"  # 3: GTI switches (off by default: version 2 output unchanged)
     default_timeframe = "3m"
     Params = LadderParams
     plots = [
         PlotSpec(name="daily_pivot", kind="step", role="info", pane="overlay"),  # Daily POC
         PlotSpec(name="weekly_open", kind="step", role="warn", pane="overlay"),  # Weekly POC (gold)
         PlotSpec(name="weekly_pivot", kind="step", role="neutral", pane="overlay"),
+        PlotSpec(name="gti_state", role="hidden"),  # only with show_state
     ]
     warmup_bars = 0  # warm-up is counted in sessions (ATR of completed daily bars)
     warmup_sessions = 60  # live replay: RMA(20) from 60 sessions is within ~3 pts of full history
@@ -85,6 +112,8 @@ class LadderZones:
             "1w": _Zbar("1w", ZoneAtr(params.w_atr_len, m), params.w_slope),
         }
         self.drawn = {"1d": True, "4h": params.ladder_4h, "1w": params.ladder_weekly}
+        self.wp = WeekProfile(params.vp_bin_pts)  # golden-line VWAP / POC of the week
+        self.state_txt = ""
 
     # ---- zone-timeframe buckets ---------------------------------------------------------------
     def _key(self, tf: str, t: datetime) -> str:
@@ -132,6 +161,8 @@ class LadderZones:
             zb.prev_pivot = pivot(zb.h, zb.lo, zb.c) if zb.whole else pk.NaN
         # a run that starts inside a week knows neither that week's open nor its full range
         zb.whole = not first or zb.tf != "1w" or self._opens_week(bar)
+        if zb.tf == "1w":
+            self.wp.reset()
         zb.key, zb.start = key, bar.bar_start_utc.isoformat()
         zb.o, zb.h, zb.lo, zb.c = bar.open, bar.high, bar.low, bar.close
         zb.touch = {}
@@ -173,6 +204,21 @@ class LadderZones:
                     },
                 )  # fmt: skip
             )
+        if self.p.show_battlefield:  # S-01: between the two weak zones
+            bot, top = zb.zones["demand"][1], zb.zones["supply"][0]
+            out.overlay_ops.append(
+                OverlayElement(
+                    id=f"ladder:{zb.tf}:{zb.start}:battlefield",
+                    kind="zone",
+                    t0=bar.bar_start_utc,
+                    t1=t1,
+                    p0=top,
+                    p1=bot,
+                    text=f"{tag} Battlefield",
+                    style={"role": "neutral"},
+                    meta={"status": "active", "tier": 0, "top": top, "bot": bot, "tf": zb.tf},
+                )  # fmt: skip
+            )
 
     def _touches(self, zb: _Zbar, bar: Bar, out: EngineOutput) -> None:
         if zb.zones is None or not self.drawn[zb.tf]:
@@ -207,13 +253,29 @@ class LadderZones:
             else:
                 zb.h, zb.lo, zb.c = max(zb.h, bar.high), min(zb.lo, bar.low), bar.close
             self._touches(zb, bar, out)
-        d, w = self.z["1d"].prev_pivot, self.z["1w"].prev_pivot
+        wk = self.z["1w"]
+        if wk.whole:
+            self.wp.add(bar.high, bar.low, bar.close, self.ctx.proxy_volume(bar))
+        d, w, g = self.z["1d"].prev_pivot, wk.prev_pivot, self._golden()
         out.plots = {
             "daily_pivot": None if d != d else d,
             "weekly_pivot": None if w != w else w,
-            "weekly_open": self.z["1w"].o if self.z["1w"].whole else None,
+            "weekly_open": None if g != g else g,
         }
+        if self.p.show_state:
+            sets = {tf: zb.zones for tf, zb in self.z.items() if self.drawn[tf] and zb.zones}
+            code, self.state_txt = gti_state(sets, self.z["1d"].atr.value, self.p)
+            out.plots["gti_state"] = code
         return out
+
+    def _golden(self) -> float:
+        """B-01 golden-line candidate of this week (NaN for a week entered midway)."""
+        w, src = self.z["1w"], self.p.golden_src
+        if not w.whole:
+            return pk.NaN
+        if src == "week_open":
+            return w.o
+        return self.wp.vwap() if src == "fut_vwap_week" else self.wp.poc()
 
     # ---- Engine protocol ----------------------------------------------------------------------
     def on_bar(self, bar: Bar) -> EngineOutput:
@@ -225,11 +287,14 @@ class LadderZones:
         return EngineOutput(plots=tmp._step(bar).plots)
 
     def snapshot(self) -> dict[str, Any]:
-        return {tf: zb.state() for tf, zb in self.z.items()}
+        return {**{tf: zb.state() for tf, zb in self.z.items()}, "wp": self.wp.state(),
+                "state_txt": self.state_txt}  # fmt: skip
 
     def restore(self, snap: dict[str, Any]) -> None:
         for tf, zb in self.z.items():
             zb.load(snap[tf])
+        self.wp.load(snap["wp"])
+        self.state_txt = snap["state_txt"]
 
     def panel(self) -> dict[str, Any] | None:
         d = self.z["1d"]
@@ -259,8 +324,10 @@ class LadderZones:
                 rows.append((f"{tag} {LABEL[k]}", f"{f(bot)} - {f(top)}", role))
         w = self.z["1w"]
         rows.append(("Daily POC", f(d.prev_pivot), "info"))
-        rows.append(("Weekly POC (week open)", f(w.o if w.whole else pk.NaN), "warn"))
+        rows.append((GOLDEN[self.p.golden_src], f(self._golden()), "warn"))
         rows.append(("Previous week pivot", f(w.prev_pivot), "neutral"))
+        if self.p.show_state:
+            rows.append(("GTI state", self.state_txt or "n/a", "info"))
         return {"rows": [{"label": a, "value": b, "role": c} for a, b, c in rows]}
 
 
