@@ -491,6 +491,19 @@ def _strategy_test(a: argparse.Namespace) -> int:
 
     with get_engine().connect() as c:
         nvs = json.loads(a.nvs_params) if a.nvs_params else None
+        if a.ghost_map:
+            from nifty.analytics.strategy_test import parse_set, render_ghost_map_markdown
+
+            sets = [parse_set(x) for x in a.set or []]
+            md = render_ghost_map_markdown(
+                strategy_test.run_ghost_map(c, a.symbol, a.cost_pts, sets, tf=a.gm_tf)
+            )
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
         if a.scalp_map:
             from nifty.analytics.strategy_test import parse_set, render_scalp_map_markdown
 
@@ -686,9 +699,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--scalp-map", action="store_true", help="scalp_map at defaults + --set runs")
     p.add_argument(
         "--set", action="append",
-        help="scalp_map switch set, repeatable: 'name:k=v,k=v', e.g. 'veto:golden_mode=veto'",
+        help="scalp_map / ghost_map set, repeatable: 'name:k=v,k=v', e.g. 'v:golden_mode=veto'",
     )  # fmt: skip
     p.add_argument("--sm-tf", default="3m", help="chart timeframe for --scalp-map")
+    # Ghost Map step 1b: research.ghost_map's trades, overall and per setup
+    p.add_argument("--ghost-map", action="store_true", help="ghost_map at defaults + --set runs")
+    p.add_argument("--gm-tf", default="3m", help="chart timeframe for --ghost-map")
     p.add_argument(
         "--classic",
         action="store_true",

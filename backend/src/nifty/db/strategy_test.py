@@ -19,6 +19,7 @@ from nifty.analytics.strategy_test import (
     atr_series,
     candle_twin,
     filter_row,
+    ghost_map_trades,
     judge,
     keep_days,
     label_candidates,
@@ -682,4 +683,70 @@ def run_scalp_map(
         "sessions": len(days), "first": days[0].isoformat() if days else None,
         "last": days[-1].isoformat() if days else None, "flow_sessions": len(flow_days),
         "rows": rows,
+    }  # fmt: skip
+
+
+def run_ghost_map(
+    conn: Connection, symbol: str, cost: float, sets: Sequence[tuple[str, dict[str, Any]]],
+    tf: str = "3m", seed: int = 7,
+) -> dict[str, Any]:  # fmt: skip
+    """research.ghost_map at its defaults (GTI's day rules), as "each setup" (one side per day and
+    the two-trade cap off, so every setup gets its trades) and per switch set, each twice: price
+    only (every session, proxy colours) and with futures flow (judged on the sessions that have
+    it). The "each setup" run is also judged setup by setup."""
+    from collections import Counter
+
+    from nifty.engines.ghost_map.params import GhostParams
+
+    load_builtin_engines()
+    runs = [("defaults", {}), ("each setup", {"one_side": False, "max_trades": 99}), *sets]
+    for _, params in runs:
+        GhostParams.model_validate(params)  # an unknown setting fails before any run
+    cal = Calendar.load()
+    ins = find_instrument(conn, symbol)
+    if ins is None:
+        raise ValueError(f"unknown symbol {symbol!r}")
+    ok, _ = validate_bars(read_bars(conn, ins.instrument_id, "1m", None, None), cal)
+    flow = fut_flow_for(conn, ins, ok, cal, "volume") or {}
+    flow_days = {cal.session_date(m) for m in flow}
+    eid, iid = "research.ghost_map", ins.instrument_id
+
+    def judged(name: str, mode: str, params: dict[str, Any], trades: list[TradeRecord],
+               bars: list[Any], sess: list[Any], setup: str | None = None) -> dict[str, Any]:  # fmt: skip
+        atr = atr_series(bars)
+        rand = random_expectancies(trades, bars, sess, cal.session_date,
+                                   partial(_hold_twin, bars, sess, atr, cost, iid), seed)  # fmt: skip
+        j = judge(f"{name} ({mode})", trades, bars, sess, cal.session_date,
+                  timedelta(minutes=60), rand, seed)  # fmt: skip
+        j["scorecard"] = scorecard(trades, sess, cal.session_date,
+                                   j["random_share_at_least_as_good"])  # fmt: skip
+        setups = Counter(f.split("=", 1)[1] for t in trades for f in t.flags
+                         if f.startswith("setup="))  # fmt: skip
+        j.update(set=name, mode=mode, params=params, sessions=len(set(sess)),
+                 setups=dict(setups), setup=setup)  # fmt: skip
+        return j
+
+    rows: list[dict[str, Any]] = []
+    per_setup: list[dict[str, Any]] = []
+    for name, params in runs:
+        for mode, ff in (("price only", None), ("futures flow", flow)):
+            if ff is not None and not flow_days:
+                continue
+            res = run_batch(eid, params, ok, tf, instrument=ins, calendar=cal, fut_flow_1m=ff)
+            bars, sess = res.bars, sessions_index(res.bars, cal.session_date)
+            trades = ghost_map_trades(res.trades, cost)
+            if ff is not None:
+                bars, sess, trades = keep_days(bars, sess, trades, flow_days, cal.session_date)
+            j = judged(name, mode, params, trades, bars, sess)
+            rows.append(j)
+            if name == "each setup":
+                for su in sorted(j["setups"]):
+                    sub = [t for t in trades if f"setup={su}" in t.flags]
+                    per_setup.append(judged(name, mode, params, sub, bars, sess, su))
+    days = sorted({cal.session_date(b.bar_start_utc) for b in ok})
+    return {
+        "symbol": ins.tradingsymbol, "timeframe": tf, "cost_pts": cost, "seed": seed,
+        "sessions": len(days), "first": days[0].isoformat() if days else None,
+        "last": days[-1].isoformat() if days else None, "flow_sessions": len(flow_days),
+        "rows": rows, "per_setup": per_setup,
     }  # fmt: skip

@@ -1405,6 +1405,25 @@ def scalp_map_trades(
     return out
 
 
+def ghost_map_trades(trades: Sequence[TradeRecord], cost: float) -> list[TradeRecord]:
+    """research.ghost_map's trades at the test's flat cost; R = net / the stop distance the engine
+    records in the `risk_pts=` flag (None without it)."""
+    out = []
+    for t in trades:
+        risk = next((float(f.split("=", 1)[1]) for f in t.flags if f.startswith("risk_pts=")), 0.0)
+        net = t.gross_pts - cost
+        out.append(
+            t.model_copy(
+                update={
+                    "cost_pts": cost,
+                    "net_pts": net,
+                    "r_multiple": net / risk if risk > 0 else None,
+                }
+            )
+        )
+    return out
+
+
 def keep_days(
     bars: Sequence[Any], sess: list[date], trades: Sequence[TradeRecord], days: set[date],
     session_of: Callable[[datetime], date],
@@ -1471,5 +1490,64 @@ def render_scalp_map_markdown(r: dict[str, Any]) -> str:
             for y in x["scorecard"]["rules"]
         )
         lines.append(f"- **{x['set']} ({x['mode']})**: {rules}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _gm_row(x: dict[str, Any], first: list[str]) -> str:
+    c = x["scorecard"]
+    return (
+        "| " + " | ".join(first) + f" | {x['sessions']} | {x['n_trades']} | "
+        f"{_f(c['win_pct'], '.0f')} | {_f(c['breakeven_win_pct'], '.0f')} | "
+        f"{_f(c['avg_net_pts'])} | {_f(c['avg_r'])} | {_f(c['profit_factor'], '.2f')} | "
+        f"{_f(x['random_avg_pts'])} | {_f(x['random_share_at_least_as_good'], '.2f')} | "
+        f"{_f(c['tuning_net_pts'], '+.0f')} | {_f(c['heldout_net_pts'], '+.0f')} | "
+        f"{_f(c['max_drawdown_pts'], '.0f')} | **{c['label']}**: {c['reason']} |"
+    )
+
+
+def render_ghost_map_markdown(r: dict[str, Any]) -> str:
+    """Report of `db.strategy_test.run_ghost_map`: one row per run and data kind, then one row per
+    setup of the "each setup" run (GTI's one-side and two-trade rules off, so every setup gets its
+    trades; still one position at a time)."""
+    cols = (
+        "| Sessions | Trades | Win % | Break-even win % | Avg net | Avg R | Profit factor "
+        "| Random avg | Random as good | Tuning net | Held-out net | Max drawdown | Verdict |"
+    )
+    sep = "|---" * 13 + "|"
+    lines = [
+        f"# Strategy test: research.ghost_map ({r['timeframe']})",
+        "",
+        f"Data: {r['sessions']} sessions of stored 1m bars, {r['first']} to {r['last']}. Index "
+        f"points, one unit, flat round-trip cost {r['cost_pts']:g} points per trade (an "
+        "assumption, not measured). Ghost Map's own entries (stop orders on 1m bars) and exits; "
+        "R = net points / the stop distance. Random = the same number of random trades per day, "
+        "held as long.",
+        "",
+        "**Price only** runs every session with no futures flow: every candle colour is the OHLC "
+        "proxy, so every trade is tagged `proxy`. **Futures flow** runs every session with the "
+        f"stored futures ticks and judges only the {r['flow_sessions']} sessions that have them "
+        "(real colours), so it cannot reach the 60-session rule yet.",
+        "",
+        "Descriptive research, not advice: every setting is PROVISIONAL and nothing here has a "
+        "proven edge. With this many rows, one can pass by chance.",
+        "",
+        "| Run | Data " + cols,
+        "|---|---" + sep,
+    ]
+    lines += [_gm_row(x, [x["set"], x["mode"]]) for x in r["rows"]]
+    lines += ["", "Per setup (each setup run):", "", "| Setup | Run | Data " + cols,
+              "|---|---|---" + sep]  # fmt: skip
+    lines += [_gm_row(x, [x["setup"], x["set"], x["mode"]]) for x in r["per_setup"]]
+    lines += ["", "Settings and trades per setup:", ""]
+    seen: set[str] = set()
+    for x in r["rows"]:
+        if x["set"] not in seen:
+            seen.add(x["set"])
+            lines.append(f"- **{x['set']}**: `{json.dumps(x['params'], sort_keys=True)}`")
+    for x in r["rows"]:
+        most = sorted(x["setups"].items(), key=lambda kv: (-kv[1], kv[0]))
+        per = ", ".join(f"{k} {v}" for k, v in most) or "no trades"
+        lines.append(f"- {x['set']} ({x['mode']}): {per}")
     lines.append("")
     return "\n".join(lines)

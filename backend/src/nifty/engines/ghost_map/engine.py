@@ -106,7 +106,8 @@ class GhostMap:
             net_pts=t["net"], r_multiple=t["net"] / t["risk"] if t["risk"] > 0 else None,
             mae_pts=t["mae"], mfe_pts=t["mfe"], bars_held=max(t["bars"], 1),
             execution_mode="conservative",
-            flags=[f"setup={t['setup']}", f"proxy={int(t['proxy'])}", f"score={t['score']}"],
+            flags=[f"setup={t['setup']}", f"proxy={int(t['proxy'])}", f"score={t['score']}",
+                   f"risk_pts={t['risk']:.2f}"],
         )  # fmt: skip
 
     def _step(self, bar: Bar) -> EngineOutput:
