@@ -543,3 +543,15 @@ def test_all_switches_restart_equals_batch(daily_bars: list[Bar]) -> None:
         rs = run_with_restart("pine.ladder_zones", p, daily_bars, "1m", cut=cut,
                               proxy_volume_1m=vol, **KW3)  # fmt: skip
         assert _view(rs) == _view(batch), cut
+
+
+def test_zone_to_zone_target() -> None:
+    from nifty.analytics.strategy_test import _next_zone
+
+    bars, sess, lad = _synthetic()
+    assert [_next_zone(lad, z) for z in ("demand", "demand_target", "supply", "supply_target")] == [
+        1020, 970, 980, 1030,
+    ]  # fmt: skip
+    (t,) = ladder_trades(bars, sess, [lad], 3.0, "e", "csv:T", target="zone")
+    assert "target_pts=34.00" in t.flags  # demand -> the supply zone's bottom (1020)
+    assert (t.exit_reason, t.exit_px) == ("EOD", 988)  # the rally stops at 1015

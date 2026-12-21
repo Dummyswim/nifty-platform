@@ -266,6 +266,18 @@ def _next_level(lad: Ladder, zone: str) -> float:
     }[zone]
 
 
+def _next_zone(lad: Ladder, zone: str) -> float:
+    """F29 / X-03 zone to zone: the near edge of the next zone in the trade's direction (demand ->
+    the supply zone's bottom, demand target -> the demand zone's bottom, and the mirror)."""
+    z = lad.zones
+    return {
+        "demand_target": z["demand"][0],
+        "demand": z["supply"][0],
+        "supply_target": z["supply"][1],
+        "supply": z["demand"][1],
+    }[zone]
+
+
 def ladder_exit(
     bars: Sequence[Bar], sess: list[date], sig_i: int, side: Literal["long", "short"],
     stop_edge: float, target: float, cost: float, engine_id: str, instrument_id: str, tag: str,
@@ -325,7 +337,7 @@ def ladder_trades(
     bars: Sequence[Bar], sess: list[date], ladders: Sequence[Ladder], cost: float,
     engine_id: str, instrument_id: str, *, tfs: tuple[str, ...] = ("1d",),
     zones: tuple[str, ...] = ("supply_target", "supply", "demand", "demand_target"),
-    target: Literal["r", "next"] = "r", first_entry_min: int = 0,
+    target: Literal["r", "next", "zone"] = "r", first_entry_min: int = 0,
     session_open: Callable[[date], datetime] | None = None, tag: str = "ladder",
     min_stop: float | None = None, skips: dict[str, int] | None = None,
 ) -> list[TradeRecord]:  # fmt: skip
@@ -379,6 +391,8 @@ def ladder_trades(
                         continue
                     entry = bars[e].open
                     tgt = entry + (1 if long else -1) * LADDER_TARGET_R * abs(entry - edge)
+                elif target == "zone":
+                    tgt = _next_zone(lad, zn)
                 else:
                     tgt = _next_level(lad, zn)
                 r = ladder_exit(bars, sess, i, side, edge, tgt, cost, engine_id, instrument_id,

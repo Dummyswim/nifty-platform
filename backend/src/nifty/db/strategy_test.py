@@ -186,6 +186,7 @@ def run(
 LADDER_VARIANTS: list[tuple[str, dict[str, Any]]] = [
     ("ladder D, target 1.7R", {}),
     ("ladder D, target next level", {"target": "next"}),
+    ("ladder D, target zone to zone (GTI F29)", {"target": "zone"}),
     ("ladder D + 4H, target 1.7R", {"tfs": ("1d", "4h")}),
     ("ladder D, entries from 09:20, 1.7R", {"first_entry_min": 5}),
     ("ladder D Supply/Demand only, 1.7R", {"zones": ("supply", "demand")}),
