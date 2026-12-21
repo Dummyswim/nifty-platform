@@ -51,6 +51,37 @@ z: rolling over the last 50 bars that have flow (20 needed), or vs the same time
 net selling, radius by band). On 2026-11-30..12-04 (5m): 6 strong buying, 12 strong selling, 9 operator of 375 bars, 10 bubbles.
 The rules are inferred (ladder-notes §1, §11.2, §12.3–12.4); test them as signals only with ~60 sessions of ticks (~Mar 2027).
 
+## GTI marks (version 2, every switch off by default)
+These come from `nifty.engines.gti.flow` (GTI_EXECUTION_FORMULAS I-02..I-12). They are display labels only, with
+ids `flow:gti:<t>:<kind>` and no trades or events. At defaults the output equals version 1 (golden test
+`flow_golden_v1.json`), and the candle colours are unchanged.
+- **The detectors' colour.** They read the GTI colour `zone_reader.rules.base_color`: blue or black when delta z is
+  at least k with volume z above 0, whatever the candle's direction, and yellow when volume z is at least k. A label
+  can therefore disagree with the colour drawn on the candle.
+- **Which bars they see.** Only bars that have flow. A bar without ticks is skipped and does not count as "normal".
+- **Zones.** These are the daily ladder, built as zone_reader builds it (`atr_method`, `d_atr_len`, `d_slope`). A bar
+  is at a buy or sell zone when it overlaps zones of one side only. Zone marks need `d_atr_len` sessions of warm-up
+  (`warmup_sessions` 60), and the panel says "warming up" until then.
+- **ATR.** Session-adjusted RMA(`atr_len` 14) of the chart bars. The price tolerance eps is 0.05 ATR.
+
+| Switch | Mark | Rule (defaults) |
+|---|---|---|
+| `show_lock` | yellow lock box; lock break ↑ / ↓ / whipsaw | A yellow bar locks for `lock_min` 90 minutes (bar start times, so it works on any timeframe). The box spans the lock's high and low and is drawn once the lock ends. The first bar through it marks the break (through both sides = whipsaw). A yellow during the lock is ignored. |
+| `show_trap` | trapped sellers / trapped buyers | A black bar at a buy zone whose low holds within eps for the next `trap_bars` 3 bars; a blue bar at a sell zone mirrors it. |
+| `show_fuel` | fuel n; "n blacks, close above" | Black bars counted in the current visit of a buy zone. Once there are `fuel_n` 3, the first close above their highest body top fires. Blues at a sell zone mirror it. |
+| `show_retest` | LVT; ST ↑ (or ↓) | A level is retested when price has left it by `retest_atr` 0.5 ATR and is back within `touch_atr` 0.15 ATR. Levels are the day's zone edges, today's blue and black highs and lows, and swings. LVT = quiet (volume z ≤ `lvt_zv` −0.5) and closes at or above support. ST = quiet with \|delta z\| < `st_zd` 1, either from below a level or on the first such bar of a sell-zone visit. `st_dir` (+1 sellers turn buyers / −1 sell initiation) only sets the label and role. These marks arm a setup only. |
+| `show_end` | BE / SE | BE: in an up leg (close above the last swing low), on a new `end_bars` 5 bar high, with delta z below the last swing high's by more than `end_div` 1, or a climax (volume z ≥ k with an upper wick ≥ `end_wick` 0.4 of the range). SE mirrors it. Swings are pivots of `swing_len` 3. |
+| `show_bubble_check` | valid / invalid | A bubble is valid when bar i−1, i or i+1 has its side's colour, so it can be decided one bar late. The session net sums the bands of valid buy bubbles minus valid sell bubbles. The bias appears in the panel when \|net\| ≥ `bias_min` 2. |
+| `show_cluster` | bull / bear cluster; mixed: sideways | At least 2 bars with a bull signal (blue, buy bubble, LVT, trapped sellers) within `cluster_bars` 5 flow bars, with their closes spanning ≤ `cluster_atr` 0.5 ATR. Bear signals (black, sell bubble, BE, trapped buyers) mirror it. Bull and bear together = mixed. |
+| `show_two_black` | 2 blacks: sweep / retrace / sell on rise | After two black bars in a row, the next `two_black_bars` 20 flow bars are watched for the first of: sweep (low below both by eps, close back above), retrace (close above both), sell on rise (high back between the 2nd bar's low and the 1st bar's mid, with a bearish structure read). |
+
+Every switch runs all the detectors, because clusters use trap, LVT, BE and bubbles; the switches only choose what is
+drawn. A session roll drops any open lock, trap, watch or pending bubble.
+
+Descriptive counts on the 16 tick sessions are in `docs/research/gti-flow-candles-marks.md`. They are too few to read:
+LVT came out slightly positive, ST read as a buy came out negative (`st_dir` is disputed), and the lock breaks mostly
+reversed.
+
 ## Chart
 `PlotSpec.kind = "color"` is a per-bar code the web applies to the candles (`barColors`, `FLOW_COLORS`) when the run is
 on the chart's own timeframe; toggles `show_colors`, `show_bubbles`, `show_delta`, `show_panel`; colours are display settings (C21c) `color_strong_buy` #2962ff, `color_strong_sell` #e040fb (magenta: black was invisible on the user's dark chart; teal too close to blue), `color_operator` #ffd600, `color_exhaustion` #76ff03, `color_bubble_buy` / `color_bubble_sell` (codes unchanged); VWAP toggles
