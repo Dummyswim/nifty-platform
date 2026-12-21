@@ -1,8 +1,10 @@
 """C16 ladder engine (`pine.ladder_zones`): geometry, ATR variant parity with dated screenshot
 measurements, no lookahead, restart, 4H re-draw, and the vendor zone rules in the strategy test."""
 
+import hashlib
 import json
 import math
+import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -401,3 +403,60 @@ def test_scalp_r2_target_cap_or_next_edge() -> None:
     near = Ladder(lad.start, "1d", 22520.0, _SCALP_ZONES)
     assert r2_target(near, "long", 22486.0) == 22520.0  # the open is nearer
     assert r2_target(lad, "short", 22715.0) == 22635.0  # mirrored: open 22600 further than -80
+
+
+# ---- defaults unchanged (GTI step 3): version 2 output pinned before any GTI change ------------
+GOLDEN = Path(__file__).parent / "ladder_golden_v2.json"
+ID_FIELDS = {"engine_version", "config_hash", "event_id"}  # identity: changes with the version
+
+
+def _drift(n: int) -> list[Bar]:
+    """n full sessions drifting from each day's open to its close (swings at bars 100 / 300)."""
+    out: list[Bar] = []
+    for d in DAYS[:n]:
+        t0 = CAL.session_bounds(date.fromisoformat(d))[0]
+        o, h, lo, c = DAILY[d]
+        for i in range(375):
+            p = o + (c - o) * i / 374
+            out.append(bar(t0 + timedelta(minutes=i), p, max(p + 1, h if i == 100 else p + 1),
+                           min(p - 1, lo if i == 300 else p - 1), p))  # fmt: skip
+    return [b.model_copy(update={"instrument_id": INST.instrument_id}) for b in out]
+
+
+def _canon(r: RunResult) -> str:
+    def strip(d: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in d.items() if k not in ID_FIELDS}
+
+    return json.dumps(
+        {
+            "plots": [[t.isoformat(), p] for t, p in r.plots],
+            "events": [strip(e.model_dump(mode="json")) for e in r.events],
+            "overlays": [strip(o.model_dump(mode="json")) for o in r.overlays],
+            "panel": r.panel,
+        },
+        sort_keys=True,
+        default=str,
+    )
+
+
+def _fingerprint(daily: list[Bar], extra: dict[str, Any]) -> dict[str, Any]:
+    kw: dict[str, Any] = dict(instrument=INST, calendar=CAL, source_id="t")
+    cases = {
+        "daily 1m": (daily, "1m", {}),
+        "daily 1m 4h+w": (daily, "1m", {"ladder_4h": True, "ladder_weekly": True}),
+        "drift 15m 4h+w": (_drift(30), "15m", {"ladder_4h": True, "ladder_weekly": True}),
+    }
+    out = {}
+    for name, (bars_, tf, p) in cases.items():
+        r = run_batch("pine.ladder_zones", {**p, **extra}, bars_, tf, **kw)
+        out[name] = {"sha256": hashlib.sha256(_canon(r).encode()).hexdigest(),
+                     "events": len(r.events), "overlays": len(r.overlays)}  # fmt: skip
+    return out
+
+
+def test_defaults_reproduce_v2(daily_bars: list[Bar]) -> None:
+    got = _fingerprint(daily_bars, {})
+    if os.environ.get("LADDER_WRITE_GOLDEN") == "1":
+        GOLDEN.write_text(json.dumps(got, indent=1, sort_keys=True) + "\n")
+        pytest.skip("golden written")
+    assert got == json.loads(GOLDEN.read_text())

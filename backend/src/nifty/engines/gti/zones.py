@@ -59,6 +59,72 @@ def compression(sets: dict[str, Zones]) -> Overlap | None:
     return best
 
 
+def compression_type(
+    ov: Overlap, sets: dict[str, Zones], level_r: float = 0.25, zone_r: float = 1.0,
+    area_span: float = 2.0, area_count: int = 3,
+) -> Literal["level", "zone", "area"]:  # fmt: skip
+    """S-05: r = overlap / mean width of the pair; AREA when the zones touching the overlap span
+    more than area_span mean widths or number area_count or more; else LEVEL (r < level_r) or
+    ZONE (r <= zone_r; wider overlaps also count as ZONE)."""
+    b, s = sets[ov.buy_tf][ov.buy_zone], sets[ov.sell_tf][ov.sell_zone]
+    w = ((b[1] - b[0]) + (s[1] - s[0])) / 2
+    touching = [z for zs in sets.values() for z in zs.values() if z[0] <= ov.top and z[1] >= ov.bot]
+    span = max(z[1] for z in touching) - min(z[0] for z in touching)
+    if len(touching) >= area_count or (w > 0 and span > area_span * w):
+        return "area"
+    r = (ov.top - ov.bot) / w if w > 0 else 0.0
+    return "level" if r < level_r else "zone"
+
+
+def accumulation_gap(sets: dict[str, Zones], atr_d: float) -> float:
+    """S-04 across timeframes: the smallest positive gap from a buy zone's top up to another
+    timeframe's sell zone bottom, in daily ATRs (NaN when there is none or the ATR is unknown)."""
+    if atr_d != atr_d or atr_d <= 0:
+        return NaN
+    gaps = [
+        sz[s][0] - bz[b][1]
+        for btf, bz in sets.items() for stf, sz in sets.items() if btf != stf
+        for b in BUYZ for s in SELLZ if sz[s][0] > bz[b][1]
+    ]  # fmt: skip
+    return min(gaps) / atr_d if gaps else NaN
+
+
+class WeekProfile:
+    """A week's futures-volume VWAP and volume-profile POC of the index's hlc3 (a proxy)."""
+
+    def __init__(self, bin_pts: float) -> None:
+        self.bin = bin_pts
+        self.reset()
+
+    def reset(self) -> None:
+        self.pv = self.vv = 0.0
+        self.bins: dict[str, float] = {}
+
+    def add(self, h: float, lo: float, c: float, vol: float | None) -> None:
+        if vol is None or vol <= 0:
+            return
+        m = (h + lo + c) / 3
+        self.pv += m * vol
+        self.vv += vol
+        k = str(math.floor(m / self.bin))
+        self.bins[k] = self.bins.get(k, 0.0) + vol
+
+    def vwap(self) -> float:
+        return self.pv / self.vv if self.vv > 0 else NaN
+
+    def poc(self) -> float:
+        if not self.bins:
+            return NaN
+        k = max(sorted(self.bins, key=int), key=lambda x: self.bins[x])  # ties: the lowest bin
+        return (int(k) + 0.5) * self.bin
+
+    def state(self) -> dict[str, Any]:
+        return {"pv": self.pv, "vv": self.vv, "bins": dict(self.bins)}
+
+    def load(self, st: dict[str, Any]) -> None:
+        self.pv, self.vv, self.bins = st["pv"], st["vv"], dict(st["bins"])
+
+
 def next_up(levels: Iterable[float], px: float) -> float:
     return min((x for x in levels if x > px), default=NaN)
 
@@ -77,7 +143,8 @@ class ZoneTrack:
         self, d_atr_len: int, d_slope: float, w_atr_len: int, w_slope: float,
         method: Literal["rma", "sma"], vp_bin_pts: float,
     ) -> None:  # fmt: skip
-        self.d_slope, self.w_slope, self.bin = d_slope, w_slope, vp_bin_pts
+        self.d_slope, self.w_slope = d_slope, w_slope
+        self.wp = WeekProfile(vp_bin_pts)
         self.datr = ZoneAtr(d_atr_len, method)
         self.watr = ZoneAtr(w_atr_len, method)
         self.day: str | None = None
@@ -85,8 +152,6 @@ class ZoneTrack:
         self.whole = False
         self.d = [NaN] * 4  # today's o, h, l, c
         self.w = [NaN] * 4  # this week's o, h, l, c
-        self.pv = self.vv = 0.0
-        self.bins: dict[str, float] = {}
         self.day_zones: Zones | None = None
         self.week_zones: Zones | None = None
 
@@ -107,30 +172,20 @@ class ZoneTrack:
                     self.watr.update(self.w[1], self.w[2], self.w[3])
                 self.whole = self.wk is not None
                 self.wk, self.w = wk, [o, h, lo, c]
-                self.pv = self.vv = 0.0
-                self.bins = {}
+                self.wp.reset()
                 a = self.watr.value
                 self.week_zones = None if a != a else zone_ladder(o, a, self.w_slope)
         for x in (self.d, self.w):
             x[1], x[2], x[3] = max(x[1], h), min(x[2], lo), c
-        if self.whole and vol is not None and vol > 0:
-            m = (h + lo + c) / 3
-            self.pv += m * vol
-            self.vv += vol
-            k = str(math.floor(m / self.bin))
-            self.bins[k] = self.bins.get(k, 0.0) + vol
+        if self.whole:
+            self.wp.add(h, lo, c, vol)
 
     def golden(self, src: GoldenSrc) -> float:
         if not self.whole:
             return NaN
         if src == "week_open":
             return float(self.w[0])
-        if src == "fut_vwap_week":
-            return self.pv / self.vv if self.vv > 0 else NaN
-        if not self.bins:
-            return NaN
-        k = max(sorted(self.bins, key=int), key=lambda x: self.bins[x])  # ties: the lowest bin
-        return (int(k) + 0.5) * self.bin
+        return self.wp.vwap() if src == "fut_vwap_week" else self.wp.poc()
 
     def state(self) -> dict[str, Any]:
         def zs(z: Zones | None) -> dict[str, list[float]] | None:
@@ -138,8 +193,8 @@ class ZoneTrack:
 
         return {
             "datr": self.datr.state(), "watr": self.watr.state(), "day": self.day, "wk": self.wk,
-            "whole": self.whole, "d": pk.enc(self.d), "w": pk.enc(self.w), "pv": self.pv,
-            "vv": self.vv, "bins": dict(self.bins), "dz": zs(self.day_zones),
+            "whole": self.whole, "d": pk.enc(self.d), "w": pk.enc(self.w), "wp": self.wp.state(),
+            "dz": zs(self.day_zones),
             "wz": zs(self.week_zones),
         }  # fmt: skip
 
@@ -148,7 +203,7 @@ class ZoneTrack:
         self.watr.load(st["watr"])
         self.day, self.wk, self.whole = st["day"], st["wk"], st["whole"]
         self.d, self.w = pk.dec(st["d"]), pk.dec(st["w"])
-        self.pv, self.vv, self.bins = st["pv"], st["vv"], dict(st["bins"])
+        self.wp.load(st["wp"])
         self.day_zones = (
             None if st["dz"] is None else {k: (v[0], v[1]) for k, v in st["dz"].items()}
         )

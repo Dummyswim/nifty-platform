@@ -1,0 +1,17 @@
+{
+ "daily 1m": {
+  "events": 514,
+  "overlays": 452,
+  "sha256": "33df46ead70979c22f2dc7cda7582390999ff30b058f10ef54b29bb3d23f4bf8"
+ },
+ "daily 1m 4h+w": {
+  "events": 1170,
+  "overlays": 996,
+  "sha256": "32955c900359c8c86696a6a41259d78381b063dfa24dfeea9d2c1294f648f5c2"
+ },
+ "drift 15m 4h+w": {
+  "events": 108,
+  "overlays": 128,
+  "sha256": "3f3dfb27ef168dbddab9a7219c2237ec86d2d39444a2541c27cbdf5f7ad26fbe"
+ }
+}

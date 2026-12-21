@@ -8,8 +8,11 @@ import pytest
 from nifty.engines.gti.codes import BUY, SELL
 from nifty.engines.gti.score import ITEMS, confirmations
 from nifty.engines.gti.zones import (
+    WeekProfile,
     ZoneTrack,
+    accumulation_gap,
     compression,
+    compression_type,
     golden_side,
     magnet,
     next_down,
@@ -133,3 +136,41 @@ def test_confirmations_count_items_toward_the_trade() -> None:
     assert confirmations(-1, zone=False, golden=-1, structure=-1, colors=[SELL], pattern=-1) == [
         "golden", "structure", "institutional", "pattern",
     ]  # fmt: skip
+
+
+def test_week_profile_vwap_poc_reset_and_state() -> None:
+    wp = WeekProfile(5.0)
+    assert math.isnan(wp.vwap()) and math.isnan(wp.poc())
+    wp.add(125, 110, 120, 100.0)  # hlc3 118.33
+    wp.add(131, 119, 130, 300.0)  # hlc3 126.67
+    wp.add(131, 119, 130, None)  # no volume: ignored
+    assert wp.vwap() == pytest.approx((355 / 3 * 100 + 380 / 3 * 300) / 400)
+    assert wp.poc() == 127.5
+    again = WeekProfile(5.0)
+    again.load(json.loads(json.dumps(wp.state())))
+    assert again.state() == wp.state()
+    wp.reset()
+    assert math.isnan(wp.vwap())
+
+
+def test_compression_type_level_zone_area() -> None:
+    day = zones((80, 85), (90, 100), (130, 140), (150, 160))
+    level = zones((0, 5), (10, 15), (99, 109), (200, 210))  # overlap 1 of mean width 10
+    ov = compression({"1d": day, "1w": level})
+    assert ov is not None and compression_type(ov, {"1d": day, "1w": level}) == "level"
+    zone = zones((0, 5), (10, 15), (95, 105), (200, 210))  # overlap 5 of 10
+    ov = compression({"1d": day, "1w": zone})
+    assert ov is not None and compression_type(ov, {"1d": day, "1w": zone}) == "zone"
+    h4 = zones((0, 5), (93, 97), (300, 310), (400, 410))  # a third zone over the overlap
+    sets = {"1d": day, "1w": zone, "4h": h4}
+    ov = compression(sets)
+    assert ov is not None and compression_type(ov, sets) == "area"
+
+
+def test_accumulation_gap_across_timeframes_in_daily_atrs() -> None:
+    day = zones((80, 85), (90, 100), (130, 140), (150, 160))
+    week = zones((0, 5), (10, 20), (300, 310), (400, 410))
+    # cross pairs with sell above buy: W sell 300 - D demand top 100 = 200; D sell 130 - W top 20
+    assert accumulation_gap({"1d": day, "1w": week}, 50.0) == pytest.approx(110 / 50)
+    assert math.isnan(accumulation_gap({"1d": day}, 50.0))
+    assert math.isnan(accumulation_gap({"1d": day, "1w": week}, math.nan))
