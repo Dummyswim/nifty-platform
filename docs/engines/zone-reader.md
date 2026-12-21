@@ -84,7 +84,7 @@ give version 1's output exactly (test `test_legacy_settings_reproduce_v1`, golde
 | Rule | Setting (default) | What it does |
 |---|---|---|
 | T-03 M | `mw_mode` (`gti`) | swings low0, top1, neck, top2 on 1-bar pivots (`gti_swing_len`) within `m_max_bars` (8); second swing >= `m_ratio` (1.5) x the first; counts on the first close below the neck. Tops within `equal_atr` (0.2) ATR: drawn grey "M FAKE" |
-| T-05 W | `mw_mode` | three attempts (`w_attempts`, [S]) at one low (within `w_touch_atr` 0.15 ATR, no close below it), then a close above the highest high since attempt 1; two attempts = grey "W FAKE"; `w_max_bars` (12) |
+| T-05 W | `mw_mode` | three attempts (`w_attempts`, [S]) at one low (within `w_touch_atr` 0.15 ATR, no close below it), then, from the second attempt on, a close above the highest high between the attempts; two attempts = grey "W FAKE"; `w_max_bars` (12) |
 | T-06 | `mw_mode` | W tagged "(whale)" when its low is under the nearest daily Demand zone, "(shark)" when attempt 1 swept the lowest low of the `shark_lookback` (20) bars before |
 | C-01, C-03 | `gti_candles` (on) | hammer / shooting star also need range >= `pin_size` (1.5) x the median range of the last 5 bars, the long wick <= `pin_wick_max` (0.85) and the other wick <= `opp_wick_max` (0.15) of the range. An inverted hammer is a shooting-star shape, which is never read as bullish (C-03 holds without a label) |
 | C-04 belan | `gti_candles` | wicks within `belan_diff` (0.2) of each other, both >= `belan_min_wick` (0.25), body 0.1-`belan_bf_max` (0.5): no zone reading (`meta.shape = "belan"`) |

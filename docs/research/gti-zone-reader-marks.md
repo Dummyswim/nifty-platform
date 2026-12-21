@@ -1,7 +1,7 @@
 # GTI marks of `pine.zone_reader` version 2 on stored sessions (descriptive)
 
 **Descriptive only: no costs, no held-out split, no random twin, not a test of an edge.** Run 2026-12-21 on the dev
-database, NIFTY 50, 3m, defaults plus `stall_marks` and `proxy_colors` on. Script kept outside the repo (scratch).
+database, NIFTY 50, 3m (W rows re-run after the W neck fix the same day), defaults plus `stall_marks` and `proxy_colors` on. Script kept outside the repo (scratch).
 
 - Sessions: 750 (2023-12-04 .. 2026-12-21); futures flow (ticks) on 16 of them (2026-11-30 .. 2026-12-21).
 - Coloured-candle readings: 168 from futures flow, 10,535 from the price-only proxy colour (proxy is off by default).
@@ -15,11 +15,11 @@ database, NIFTY 50, 3m, defaults plus `stall_marks` and `proxy_colors` on. Scrip
 | 4-flag (T-02) | 2,959 | 64 | +0.3 | 51 % | +0.0 | 51 % |
 | M (T-03) | 452 | 13 | −0.0 | 43 % | +1.4 | 47 % |
 | M FAKE | 866 | 26 | −2.0 | 46 % | −1.7 | 45 % |
-| W (T-05) | 46 | 0 | −7.4 | 39 % | −10.2 | 34 % |
-| W FAKE | 599 | 11 | −0.1 | 51 % | −1.7 | 46 % |
-| W (shark) | 6 | 0 | −3.8 | 17 % | −6.0 | 50 % |
-| W (whale) | 5 | 0 | +20.7 | 75 % | +19.5 | 50 % |
-| W whale + shark | 3 | 0 | −5.9 | 33 % | −13.9 | 33 % |
+| W (T-05) | 46 | 0 | −6.3 | 39 % | −14.2 | 35 % |
+| W FAKE | 554 | 11 | −0.7 | 50 % | −0.8 | 49 % |
+| W (shark) | 9 | 0 | −9.2 | 22 % | +7.9 | 62 % |
+| W (whale) | 6 | 1 | +20.6 | 67 % | +29.8 | 83 % |
+| W whale + shark | 4 | 0 | +0.7 | 50 % | −2.7 | 50 % |
 | double trap (T-09) | 11,398 | 220 | +0.1 | 50 % | +0.1 | 50 % |
 | stall, any (T-08), mean \|move\| | 19,300 | 381 | 19.4 | – | 27.4 | – |
 

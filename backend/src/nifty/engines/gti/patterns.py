@@ -7,9 +7,10 @@ the first (small then big). Either counts on the first close below the neck with
 of top2; a close above both tops drops it.
 
 W (T-05): a pivot low L opens a series (attempt 1); later pivot lows within w_touch_atr ATR of L
-are further attempts; a close below L - eps_atr ATR, or more than w_max_bars bars, ends it. On a
-close above the neck (highest high since attempt 1): w_attempts attempts = W, two = fake W, one =
-nothing. Shark (T-06): attempt 1 swept the lowest low of the shark_lookback bars before it.
+are further attempts; a close below L - eps_atr ATR, or more than w_max_bars bars, ends it. From the
+second attempt on, a close above the neck (highest high between the attempts) counts: w_attempts
+attempts = W, two = fake W. Shark (T-06): attempt 1 swept the lowest low of the shark_lookback
+bars before it.
 Flags (T-01, T-02), stall (T-08) and double trap (T-09): see their docstrings.
 Every threshold is PROVISIONAL.
 """
@@ -132,15 +133,14 @@ class GtiMW:
                 self._m = None
         w = self._w
         if w is not None and i > w["att"][-1]:
-            a1 = w["att"][0]
-            neck_px = max(self._h[a1:i])
-            if i - a1 > self.w_max or c < w["L"] - self.eps * atr:
+            att = w["att"]
+            if i - att[0] > self.w_max or c < w["L"] - self.eps * atr:
                 self._w = None
-            elif c > neck_px:
-                self._w = None
-                n = len(w["att"])
-                if n >= 2:
-                    out.append(self._w_found(w, i, neck_px, fake=n < self.w_n))
+            elif len(att) >= 2:
+                neck_px = max(self._h[att[0] : att[-1] + 1])  # the highest high between attempts
+                if c > neck_px:
+                    self._w = None
+                    out.append(self._w_found(w, i, neck_px, fake=len(att) < self.w_n))
         return out
 
     def _w_found(self, w: dict[str, Any], i: int, neck: float, fake: bool) -> MWFound:

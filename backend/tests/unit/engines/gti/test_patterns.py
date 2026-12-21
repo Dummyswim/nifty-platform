@@ -180,3 +180,16 @@ def test_flags_and_trap_state_roundtrip() -> None:
     b2.load(a2.state())
     (m,) = [x for x in [b2.step("t2", 121.0, 115.0, 119.0, [100.0], [120.0], 0.5)] if x]
     assert m.d == -1 and m.t0 == "t0"
+
+
+def test_w_survives_bounces_between_attempts() -> None:
+    # each attempt is followed by a bounce above the attempt-1 bar's high; the neck is the
+    # highest high between the attempts (105), broken only by the last bar
+    bars = [
+        (104, 105, 102, 103), (101.5, 102, 100, 101), (101, 103.5, 100.5, 103),
+        (103, 104, 101, 101.5), (101.5, 102, 100.4, 101), (101, 104.5, 100.6, 104),
+        (104, 105, 101, 101.5), (101.5, 102, 100.2, 101), (101, 104, 100.5, 103.5),
+        (103.5, 110, 103, 109.5),
+    ]  # fmt: skip
+    ((i, f),) = _run(GtiMW(), bars)
+    assert i == 9 and not f.top and not f.fake and f.neck == 105
