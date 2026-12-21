@@ -35,6 +35,33 @@ def score(
     return len(items), items
 
 
+def col_strict(
+    col: int, *, in_zone: bool, bf: float, lw: float, uw: float, r: float, zv: float,
+    h_min: int, h_bf: float, h_wick: float, h_zv: float,
+) -> int:  # fmt: skip
+    """Phase 2 h1-h4: a BLUE / BLACK bar keeps its colour only when at least `h_min` of the hidden
+    conditions hold (zone, body, the wick on its side, volume). Other colours pass through."""
+    if h_min <= 0 or col not in (BLUE, BLACK):
+        return col
+    wick = lw if col == BLUE else uw
+    n = in_zone + (bf >= h_bf) + (r > 0 and wick >= h_wick * r) + (zv == zv and zv >= h_zv)
+    return col if n >= h_min else 0
+
+
+def indicator_dir(
+    c: float, vp: dict[str, Any] | None, bb: tuple[float, float, float] | None
+) -> int:
+    """P-02 ranking: yesterday's value area first, then the Bollinger mid; 0 = no opinion."""
+    if vp is not None:
+        if c > vp["vah"]:
+            return 1
+        if c < vp["val"]:
+            return -1
+    if bb is not None:
+        return 1 if c > bb[1] else -1 if c < bb[1] else 0
+    return 0
+
+
 @dataclass(frozen=True)
 class Facts:
     """The bar's state the no-trade rules read (directions: +1 / -1, 0 = none)."""

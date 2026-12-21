@@ -35,7 +35,7 @@ def _fmt(x: float, nd: int = 1) -> str:
 
 class GhostMap:
     id = "research.ghost_map"
-    version = "2"
+    version = "3"
     default_timeframe = "3m"
     Params = GhostParams
     plots = [
@@ -174,6 +174,19 @@ class GhostMap:
             k, d, n = lt["gap"]
             rows.append(("Gaps", f"last: {k} {'up' if d > 0 else 'down'}"
                          + (f" #{n}" if n is not None else ""), "neutral"))  # fmt: skip
+        if p.bb_phase or p.bb_score:
+            rows.append(("Bollinger (15m)", lt.get("bb15") or "neither squeeze nor flat",
+                         "neutral"))  # fmt: skip
+        if p.vp_comp or p.show_profile or p.use_s09 or p.use_ir02 or p.mixed_full:
+            vp = lt.get("vp")
+            rows.append(("Value area (yesterday)", "n/a (no futures volume)" if vp is None
+                         else f"VAL {vp['val']:,.0f} / POC {vp['poc']:,.0f} / VAH "
+                              f"{vp['vah']:,.0f}" + (", tight" if vp["tight"] else ""),
+                         "neutral"))  # fmt: skip
+        if c.p2_flow:
+            net, bias = lt.get("bub", [0, 0])
+            rows.append(("Bubbles (session net)", f"{net:+d}, bias "
+                         + {1: "buyers", -1: "sellers", 0: "none"}[bias], "neutral"))  # fmt: skip
         bk = c.book
         side = {1: "long", -1: "short", 0: "no side yet"}[bk.side]
         rows.append(("Today", f"{bk.trades} / {p.max_trades} trades, {side}"

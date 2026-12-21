@@ -489,7 +489,10 @@ class Setups:
         vp, bb = x.vp_prev, x.bb
         if p.use_ir02 and vp is not None and bb is not None and x.rsi == x.rsi:
             tol = p.touch_atr * x.atr if x.atr == x.atr else 0.0
-            near = lambda lv: x.lo - tol <= lv <= x.h + tol  # noqa: E731
+
+            def near(lv: float) -> bool:
+                return x.lo - tol <= lv <= x.h + tol
+
             if (near(vp["val"]) or near(vp["poc"])) and x.lo <= bb[0] and x.rsi < p.rsi_lo \
                     and x.rsi > x.rsi_prev:  # fmt: skip
                 add("IR-02", 1, "FADE", x.h, x.lo - p.sl_buf, up(x.h))

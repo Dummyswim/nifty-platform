@@ -243,3 +243,23 @@ def test_both_oco_legs_in_one_bar_is_a_loss_not_a_skip() -> None:
              order(d=-1, trigger=97.0, stop=103.0, target=85.0, oco="a")])  # fmt: skip
     out = b.step(subs(0, [(100, 104, 96, 100)]), EOD)
     assert len(out) == 1 and out[0]["reason"] == "SL" and out[0]["gross"] == -6.0
+
+
+def test_col_strict_needs_h_min_hidden_conditions() -> None:
+    from nifty.engines.ghost_map.risk import col_strict
+
+    kw: dict[str, Any] = {"in_zone": True, "bf": 0.6, "lw": 0.5, "uw": 0.0, "r": 1.0, "zv": 2.0,
+                          "h_bf": 0.5, "h_wick": 0.4, "h_zv": 1.0}  # fmt: skip
+    assert col_strict(1, h_min=0, **(kw | {"in_zone": False, "bf": 0.0, "zv": 0.0})) == 1
+    assert col_strict(1, h_min=4, **kw) == 1  # zone, body, lower wick, volume
+    assert col_strict(2, h_min=4, **kw) == 0  # black needs the upper wick
+    assert col_strict(3, h_min=4, **kw) == 3  # yellow is not institutional buying / selling
+
+
+def test_indicator_opinion_follows_the_ranking() -> None:
+    from nifty.engines.ghost_map.risk import indicator_dir
+
+    vp = {"poc": 100.0, "val": 95.0, "vah": 105.0}
+    assert indicator_dir(106.0, vp, (90.0, 110.0, 130.0)) == 1  # VP first: above the value area
+    assert indicator_dir(100.0, vp, (90.0, 98.0, 106.0)) == 1  # inside: Bollinger mid decides
+    assert indicator_dir(100.0, None, None) == 0

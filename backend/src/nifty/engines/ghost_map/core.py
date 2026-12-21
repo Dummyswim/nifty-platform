@@ -11,8 +11,13 @@ Step 1b ("the trades"): the order book fills last bar's orders on this bar's 1m 
 open position (`risk.Book`); at the close the setups (`setups.Setups`) propose candidates, each is
 scored (A7) and checked against the no-trade reasons, and the first clean one (or OCO pair) is
 placed for the next bar. Exits decided at the close (X-03 close stop, R-09) fill at the next open.
+
+Phase 2 (every switch off by default): the gti.flow I-07..I-11 detectors on tick bars, the
+session / half-session volume profile, chart and 15m Bollinger bands and RSI (`indic`), the I-01
+strict colour, extra score items and vetoes, and the yesterday value-area overlay.
 """
 
+import math
 from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -23,9 +28,21 @@ from typing import Any
 
 import nifty.engines.gti.zones as gz
 import nifty.engines.pinekit as pk
+from nifty.engines.flow.engine import bubble_tier
 from nifty.engines.ghost_map.gaps import GapHit, Gaps
+from nifty.engines.ghost_map.indic import Bands, Bb15, Profile
 from nifty.engines.ghost_map.params import GhostParams
-from nifty.engines.ghost_map.risk import Book, Facts, Sub, reasons, score
+from nifty.engines.ghost_map.risk import (
+    BLACK,
+    BLUE,
+    Book,
+    Facts,
+    Sub,
+    col_strict,
+    indicator_dir,
+    reasons,
+    score,
+)
 from nifty.engines.ghost_map.setups import Cand, Ctx, Setups
 from nifty.engines.ghost_map.state import (
     PHASE_CODE,
@@ -39,7 +56,18 @@ from nifty.engines.ghost_map.state import (
 )
 from nifty.engines.gti.candles import ShapeParams, geom, gti_shape, proxy_color, structure_read
 from nifty.engines.gti.codes import BELAN, DOJIS, HAMMER, MASTER_DOJI, OPERATOR, STAR, STRONG_DOJI
-from nifty.engines.gti.flow import Fb, Fuel, Hit, Trap, TwoBlack, YellowLock
+from nifty.engines.gti.flow import (
+    BubbleCheck,
+    Cluster,
+    EndOfLeg,
+    Fb,
+    Fuel,
+    Hit,
+    Retest,
+    Trap,
+    TwoBlack,
+    YellowLock,
+)
 from nifty.engines.gti.patterns import (
     DoubleTrap,
     Flags,
@@ -59,6 +87,10 @@ PLOTS = ("gm_color", "phase", "score", "bias", "golden")
 FLOAT_FACTS = ("golden", "magnet", "acc_gap", "atr_d")
 OWN_PATTERN = {"T-01", "T-02", "T-03", "T-05", "X-05", "X-06", "X-08", "G-06"}  # A7 c_pattern
 IST_CLOSE = 930  # session end, IST minutes (the clock's fallback when BarIn has no midnight)
+HALF = 742.5  # S-09 half-session split, IST minutes (09:15-12:22:30 | 12:22:30-15:30)
+G0: dict[str, Any] = {"mix": [], "mixed": None, "stall": None, "c06": 0, "sweep": 0, "pat": [],
+                      "trap": [0, 0, 0], "be": None, "se": None, "clmix": 0, "fuel": [0, 0],
+                      "mx": [False, False]}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -164,8 +196,21 @@ class GhostCore:
         self.ylock, self.ttrap = YellowLock(p.yellow_min), Trap(p.i03_bars, p.eps_atr)
         self.fuel, self.tb = Fuel(p.fuel_n), TwoBlack(p.two_black_bars, p.eps_atr)
         self.last_c = self.pd_c = NaN  # the previous bar's close; the previous session's close
-        self.g: dict[str, Any] = {"mix": [], "mixed": None, "stall": None, "c06": 0,
-                                  "sweep": 0, "pat": [], "trap": [0, 0, 0]}  # fmt: skip
+        self.g: dict[str, Any] = deepcopy(G0)
+        # Phase 2
+        self.p2_flow = any((p.use_x04, p.use_i09, p.use_i10, p.be_veto, p.use_i11, p.mixed_full,
+                            p.bubble_score))  # fmt: skip
+        self.retest = Retest(p.retest_atr, p.touch_atr, p.lvt_zv, p.st_zd)
+        self.end = EndOfLeg(p.swing_len, p.end_bars, p.end_div, p.end_wick, p.k)
+        self.bub, self.cl = BubbleCheck(p.bias_min), Cluster(p.cluster_bars, p.cluster_atr)
+        self.prof = Profile(p.vp_bin_pts, p.vp_hist, p.vp_min, p.vp_pct)
+        self.bands = Bands(p.bb_len, p.bb_mult)
+        self.bb15 = Bb15(p.bb_len, p.bb_mult, p.bb15_hist, p.bb15_min, p.bb15_pct,
+                         p.bb_slope_bars, p.bb_flat_atr, p.bb_touch_bars)  # fmt: skip
+        self.rsi = pk.Rsi(p.rsi_len)
+        self.rsi_prev = NaN
+        self.vp_prev: dict[str, float] | None = None  # yesterday's {poc, val, vah}
+        self.vp_tight = False  # yesterday's value area in its lowest vp_pct % (S-06)
 
     # ---- helpers ----------------------------------------------------------------------------
     def sets(self) -> dict[str, gz.Zones]:
@@ -177,9 +222,10 @@ class GhostCore:
             self.pd_hl = list(self.dhl)
             self.pd_c = self.last_c
         self.day, self.day_open, self.dhl = b.day, b.o, [b.h, b.lo]
-        for d in (self.gmw, self.flags, self.trap, self.ylock, self.ttrap, self.fuel, self.tb):
+        for d in (self.gmw, self.flags, self.trap, self.ylock, self.ttrap, self.fuel, self.tb,
+                  self.retest, self.end, self.bub, self.cl):  # fmt: skip
             d.reset()
-        self.g.update(mix=[], mixed=None, stall=None, c06=0, sweep=0, pat=[], trap=[0, 0, 0])
+        self.g.update(deepcopy(G0))
         self.ohlc.clear()
         self.win.clear()
         self.comp = None
@@ -227,6 +273,12 @@ class GhostCore:
         closed = self._book(b, new_day, midnight, out)
         self.zt.step(b.day, b.o, b.h, b.lo, b.c, b.vol)
         atr_d = self.zt.atr_d
+        seg = self._profile(b, new_day, midnight, atr_d, out)
+        if new_day and self.p2_flow:
+            dz0 = self.zt.day_zones
+            self.retest.set_fixed(
+                [] if dz0 is None else sorted({e for z in dz0.values() for e in z})
+            )
         if b.bucket4h != self.h4_key:  # 4H zones from the daily ATR, fixed at the bucket's open
             self.h4_key = b.bucket4h
             self.h4 = None if atr_d != atr_d else zone_ladder(b.o, atr_d, p.h4_slope)
@@ -254,6 +306,14 @@ class GhostCore:
         at_sell = any(lo <= z[k][1] and h >= z[k][0] for z in sets.values() for k in gz.SELLZ)
         if at_buy and at_sell:
             at_buy = at_sell = False
+        if p.h_min > 0:
+            col = col_strict(col, in_zone=at_buy if col == BLUE else at_sell, bf=g.bf, lw=g.lw,
+                             uw=g.uw, r=g.r, zv=zv, h_min=p.h_min, h_bf=p.h_bf, h_wick=p.h_wick,
+                             h_zv=p.h_zv)  # fmt: skip
+        bb = self.bands.update(c)
+        rsi = self.rsi.update(c)
+        mins = (b.t - midnight).total_seconds() / 60
+        bb15 = self.bb15.update(f"{b.day}:{math.floor((mins - 555) / 15)}", h, lo, c, atr)
         cls = self._c07(read, updown, shape, at_buy, at_sell)
         leg_prev = (self.leg_hi, self.leg_lo)  # the leg before this bar (G-01)
         self._swings(b)
@@ -273,6 +333,9 @@ class GhostCore:
         comp = self.comp is not None and self.comp["on"]
         gap = gz.accumulation_gap(distinct_sets(sets), atr_d)
         acc = gap == gap and gap >= p.acc_atr
+        # Phase 2: S-06 tight profile and S-08 squeeze count as compression, S-08 flat as acc.
+        comp2 = comp or (p.vp_comp and self.vp_tight) or (p.bb_phase and bb15 == "squeeze")
+        acc2 = acc or (p.bb_phase and bb15 == "flat")
         dz = self.zt.day_zones
         inside_bf = dz is not None and dz["demand"][1] <= c <= dz["supply"][0]
         self.win.append((h, lo, NaN if b.flow is None else b.flow[0] - b.flow[1]))
@@ -286,7 +349,7 @@ class GhostCore:
             if self.last_swing[0] != self.prev_swing[0]:
                 r = retrace(self.prev_swing[1], self.last_swing[1], c)
                 corr = r == r and p.corr_lo <= r <= p.corr_hi
-        ph = phase(compression=comp, manipulation=manip, accumulation=acc, inside_bf=inside_bf,
+        ph = phase(compression=comp2, manipulation=manip, accumulation=acc2, inside_bf=inside_bf,
                    distribution=dist, correction=corr)  # fmt: skip
         if new_day:
             self.first_phase = ph
@@ -318,9 +381,11 @@ class GhostCore:
             sup=[z[k] for z in sets.values() for k in gz.SELLZ],
             win_end=self._win_end(b.t, b.t_end, midnight), stopped=self._stopped(b, closed),
             tick=self._tick(b, col, zd, zv, read, atr, at_buy, at_sell),
+            flow2=self._flow2(b, col, zd, zv, read, atr, at_sell, bb), vp_prev=self.vp_prev,
+            seg=seg, bb=bb, rsi=rsi, rsi_prev=self.rsi_prev,
         )  # fmt: skip
         sc = self._trades(b, x, midnight, ph, st, cls, gl, mag, unstructured, stall, comp, proxy,
-                          out)  # fmt: skip
+                          out, comp2=comp2)  # fmt: skip
         # outputs
         out.plots.update({
             "gm_color": float(col) if p.show_colors and col else NaN,
@@ -339,8 +404,11 @@ class GhostCore:
             "phase": ph, "dtype": self.dtype, "structure": st, "golden": gl, "side": side,
             "magnet": mag, "proxy": proxy, "col": col, "read": read, "cls": cls,
             "acc_gap": gap, "sets": sorted(sets), "unstructured": unstructured,
-            "atr_d": atr_d, "atr_n": self.zt.datr.n,
+            "atr_d": atr_d, "atr_n": self.zt.datr.n, "bb15": bb15,
+            "vp": None if self.vp_prev is None else {**self.vp_prev, "tight": self.vp_tight},
+            "bub": [self.bub.net, self.bub.bias],
         })  # fmt: skip
+        self.rsi_prev = rsi
         # remember for the next bar
         self.ranges.append(g.r)
         self.dirs.append(updown)
@@ -573,8 +641,14 @@ class GhostCore:
             hits += th
             trap = th[-1].side if th else 0
         g["trap"] = [*g["trap"][-2:], trap]
-        if p.use_x08:
-            hits += self.fuel.step(fb, side)
+        if p.use_x08 or p.fuel_inst:
+            fh = self.fuel.step(fb, side)
+            hits += fh
+            if side is None:
+                g["fuel"] = [0, 0]
+            for x in fh:
+                if x.kind == "fuel_n":
+                    g["fuel"][0 if x.side > 0 else 1] = x.extra["n"]
         g["sweep"] = max(0, g["sweep"] - 1)
         if p.two_black:
             for x in self.tb.step(fb, read, atr):
@@ -582,11 +656,90 @@ class GhostCore:
                     g["sweep"] = p.two_black_bars
         return hits
 
+    def _profile(self, b: BarIn, new_day: bool, midnight: datetime, atr_d: float,
+                 out: Out) -> dict[str, Any] | None:  # fmt: skip
+        """Feed the volume profile; returns a half-session finished on this bar (S-09). Volume:
+        the futures volume, else the tick buy + sell; none: no profile (n/a)."""
+        half = int(b.t >= midnight + timedelta(minutes=HALF))
+        vol = b.vol if b.vol is not None else None if b.flow is None else b.flow[0] + b.flow[1]
+        po = self.prof.add(b.day, half, b.h, b.lo, b.c, vol, atr_d)
+        if new_day:
+            s = po.sess
+            self.vp_prev = None if s is None else {k: s[k] for k in ("poc", "val", "vah")}
+            self.vp_tight = bool(s is not None and s["tight"])
+            vp = self.vp_prev
+            if self.p.show_profile and vp is not None:
+                out.draws.append(Draw(
+                    f"gm:vp:{b.day}", "zone", b.t, "S-06", t1=b.sess_end, p0=vp["vah"],
+                    p1=vp["val"], text=f"value area (yesterday), POC {vp['poc']:,.0f}",
+                    meta={"status": "projected", "top": vp["vah"], "bot": vp["val"],
+                          "poc": vp["poc"], "tight": self.vp_tight},
+                ))  # fmt: skip
+        return po.seg
+
+    def _flow2(self, b: BarIn, col: int, zd: float, zv: float, read: int, atr: float,
+               at_sell: bool, bb: tuple[float, float, float] | None) -> list[Hit]:  # fmt: skip
+        """Phase 2 tick detectors (I-07..I-11), only when a Phase 2 flow switch is on and the bar
+        has ticks; the I-10 vetoes, the I-11 countdown and the B-07 extras they feed."""
+        p, g, c = self.p, self.g, b.c
+        if g["be"] is not None and col == BLUE and c > g["be"]:
+            g["be"] = None
+        if g["se"] is not None and col == BLACK and c < g["se"]:
+            g["se"] = None
+        g["clmix"] = max(0, g["clmix"] - 1)
+        conflict = read != 0 and indicator_dir(c, self.vp_prev, bb) == -read  # P-02
+        g["mx"] = [p.mixed_full and conflict] * 2
+        if not self.p2_flow or b.flow is None:
+            return []
+        fb = Fb(b.t, b.o, b.h, b.lo, c, col, zd, zv)
+        hits = self.retest.step(fb, atr, at_sell)
+        for e in self.end.step(fb):
+            if e.kind.startswith("swing"):
+                self.retest.add_level(e.p)
+            else:
+                hits.append(e)
+        delta = b.flow[0] - b.flow[1]
+        tier = bubble_tier(zv, p.bubble_z) if delta != 0 else 0
+        buying = delta > 0
+        bubs = self.bub.step(fb, tier, buying)
+        ks = [(x.kind, x.side) for x in hits]
+        trap = g["trap"][-1]
+        bull = (col == BLUE) + (tier > 0 and buying) + ks.count(("lvt", 1)) + (trap == 1)
+        bear = (col == BLACK) + (tier > 0 and not buying) + ks.count(("be", -1)) + (trap == -1)
+        hits += self.cl.step(fb, bull, bear, atr)
+        if col in (BLUE, BLACK):
+            self.retest.add_level(b.h)
+            self.retest.add_level(b.lo)
+        valid = [x.side for x in bubs if x.extra["valid"]]
+        for x in hits:
+            if x.kind == "be":
+                g["be"] = x.p
+            elif x.kind == "se":
+                g["se"] = x.p
+            elif x.kind == "cluster" and x.side == 0:
+                g["clmix"] = p.cluster_bars
+        if p.mixed_full:
+            g["mx"] = [conflict or 1 in valid or ("lvt", 1) in ks,
+                       conflict or -1 in valid or ("be", -1) in ks]  # fmt: skip
+        return hits
+
+    def _extras(self, d: int, x: Ctx, items: list[str]) -> list[str]:
+        """Phase 2 score items: c_bb (the low at the lower band for a long, the high at the upper
+        for a short), the I-08 session bubble bias, I-05 fuel as institutional."""
+        p, out = self.p, []
+        if p.bb_score and x.bb is not None and (x.lo <= x.bb[0] if d > 0 else x.h >= x.bb[2]):
+            out.append("bb")
+        if p.bubble_score and self.bub.bias == d:
+            out.append("bubbles")
+        if p.fuel_inst and "inst" not in items and self.g["fuel"][0 if d > 0 else 1] >= p.fuel_n:
+            out.append("inst")
+        return out
+
     def _gate_state(self, b: BarIn, col: int, unstructured: bool, stall: str | None) -> None:
         """B-07 mixed box, T-08 stall box, C-06 cool-off, from this bar."""
         p, g, c = self.p, self.g, b.c
-        bull = col == 1 or g["trap"][-1] == 1
-        bear = col == 2 or g["trap"][-1] == -1
+        bull = col == 1 or g["trap"][-1] == 1 or g["mx"][0]
+        bear = col == 2 or g["trap"][-1] == -1 or g["mx"][1]
         g["mix"] = [*g["mix"][-2:], [b.h, b.lo, bull, bear, col]]
         if g["mixed"] is not None and not g["mixed"][0] <= c <= g["mixed"][1]:
             g["mixed"] = None
@@ -601,6 +754,7 @@ class GhostCore:
     def _trades(
         self, b: BarIn, x: Ctx, midnight: datetime, ph: str, st: int, cls: str, gl: float,
         mag: float, unstructured: bool, stall: str | None, comp: bool, proxy: bool, out: Out,
+        comp2: bool = False,
     ) -> float:  # fmt: skip
         """Exits decided at this close, then candidates: score, reasons, place. Returns the
         score of the bar's first candidate (NaN when none)."""
@@ -657,16 +811,24 @@ class GhostCore:
                               read=x.read, structure=st, cols3=[m[4] for m in g["mix"]],
                               trapped=cd.d if cd.d in g["trap"] else 0, pattern=pat,
                               golden_in=p.golden_mode == "score")  # fmt: skip
+            extra = self._extras(cd.d, x, items)
+            sc, items = sc + len(extra), [*items, *extra]
             if p.c07_on and cls != "struct_sr":
                 sc -= 1
                 items = [*items, "C-07 -1"]
-            need = p.min_conf + cd.need_plus + (p.p05_on and cd.kind == "BREAK" and not comp)
+            need = p.min_conf + cd.need_plus + (p.p05_on and cd.kind == "BREAK" and not comp2)
             c8 = self.setups.c08
             busy = bk.busy or bool(orders and (cd.oco is None or orders[0]["oco"] != cd.oco))
             fx = replace(facts, pattern=pat, busy=busy,
                         c08_veto=cd.d if c8 and c8[0] == cd.d and cd.d * (ref - c8[1]) > 0
                         else 0)  # fmt: skip
             why = reasons(cd.d, cd.kind, sc, need, max(risk, 0.0), fx, **kw)
+            if p.be_veto and cd.d > 0 and g["be"] is not None:
+                why.append("I-10 buying end")
+            if p.be_veto and cd.d < 0 and g["se"] is not None:
+                why.append("I-10 selling end")
+            if p.use_i11 and g["clmix"] > 0:
+                why.append("I-11 mixed cluster")
             if cd.target != cd.target or cd.d * (cd.target - ref) <= 0 or risk <= 0:
                 why.append("R-03 no target or stop")
             if first != first:
@@ -737,6 +899,11 @@ class GhostCore:
             "book": self.book.state(), "setups": self.setups.state(),
             "tick": [self.ylock.state(), self.ttrap.state(), self.fuel.state(), self.tb.state()],
             "f2": pk.enc([self.last_c, self.pd_c]), "g": deepcopy(self.g),
+            "p2": {"retest": self.retest.state(), "end": self.end.state(),
+                   "bub": self.bub.state(), "cl": self.cl.state(), "prof": self.prof.state(),
+                   "bands": self.bands.state(), "bb15": self.bb15.state(),
+                   "rsi": self.rsi.state(), "rsi_prev": pk.enc([self.rsi_prev]),
+                   "vp_prev": self.vp_prev, "vp_tight": self.vp_tight},
             "last": {k: pk.enc([v])[0] if isinstance(v, float) else v
                      for k, v in self.last.items()},
         }  # fmt: skip
@@ -780,4 +947,9 @@ class GhostCore:
         self.tb.load(st["tick"][3])
         self.last_c, self.pd_c = pk.dec(st["f2"])
         self.g = deepcopy(st["g"])
+        p2 = st["p2"]
+        for k in ("retest", "end", "bub", "cl", "prof", "bands", "bb15", "rsi"):
+            getattr(self, k).load(p2[k])
+        self.rsi_prev = pk.dec(p2["rsi_prev"])[0]
+        self.vp_prev, self.vp_tight = deepcopy(p2["vp_prev"]), p2["vp_tight"]
         self.last = {k: pk.dec([v])[0] if k in FLOAT_FACTS else v for k, v in st["last"].items()}
