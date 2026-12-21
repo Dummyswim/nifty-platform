@@ -1,0 +1,17 @@
+{
+ "1m": {
+  "overlays": 261,
+  "plots": 9375,
+  "sha256": "4d7ba13169adf1eb35ac7ef465cb43e994e3a30638df49449b1f9787503ec771"
+ },
+ "1m tod": {
+  "overlays": 271,
+  "plots": 9375,
+  "sha256": "14da84148f4086c75b41ec5475ecb97830cb68e4718cd1023b51c9606113e026"
+ },
+ "5m": {
+  "overlays": 41,
+  "plots": 1875,
+  "sha256": "61389ac5e97c85e6dd3f0c8a72143ef67c31deb119c70050216568e4fee9091b"
+ }
+}
