@@ -254,8 +254,10 @@ class Book:
 
     # ---- snapshot -------------------------------------------------------------------------------
     def state(self) -> dict[str, Any]:
-        def enc(o: dict[str, Any]) -> dict[str, Any]:
-            return {k: v.isoformat() if isinstance(v, datetime) else v for k, v in o.items()}
+        def enc(o: dict[str, Any]) -> dict[str, Any]:  # JSON-safe: datetimes as ISO, NaN as None
+            return {k: v.isoformat() if isinstance(v, datetime)
+                    else None if isinstance(v, float) and v != v else v
+                    for k, v in o.items()}  # fmt: skip
 
         return {"pending": [enc(o) for o in self.pending],
                 "pos": None if self.pos is None else enc(self.pos), "why": self.why_next,
@@ -267,6 +269,8 @@ class Book:
             for k in ("until", "t"):
                 if isinstance(o.get(k), str):
                     o[k] = datetime.fromisoformat(o[k])
+            if "trigger" in o and o["trigger"] is None:
+                o["trigger"] = NaN
             return o
 
         self.pending = [dec(o) for o in st["pending"]]

@@ -1,20 +1,24 @@
-"""Engine `research.ghost_map` (step 1a, the map; GHOST_MAP_BUILD_BRIEF.md): the GTI rules as one
-chart: market state, readings, patterns and gap trendlines (docs/engines/ghost-map.md). Nothing in
-it has a tested edge; every threshold is PROVISIONAL. Trades come in step 1b.
+"""Engine `research.ghost_map` (GHOST_MAP_BUILD_BRIEF.md): the GTI rules as one chart: market
+state, readings, patterns and gap trendlines (step 1a), and named setups traded under his day rules
+with a confirmation score and no-trade reasons (step 1b; docs/engines/ghost-map.md). Nothing in it
+has a tested edge; every threshold is PROVISIONAL.
 
 Live safety: the first exception switches the engine off (plots NaN) and shows it on the panel,
 so a bug cannot stop the collector.
 """
 
+from datetime import UTC, datetime, time
 from typing import Any
 
 import nifty.engines.pinekit as pk
-from nifty.contracts import Bar, EngineOutput, Ev, OverlayElement, PlotSpec
+from nifty.contracts import Bar, EngineOutput, Ev, OverlayElement, PlotSpec, TradeRecord
 from nifty.engines.base import register_engine
 from nifty.engines.context import EngineContext
 from nifty.engines.ghost_map.core import PLOTS, BarIn, Draw, GhostCore
 from nifty.engines.ghost_map.params import GhostParams
+from nifty.engines.ghost_map.risk import Sub
 from nifty.engines.pinekit.session import bucket_start
+from nifty.timeutil import IST
 
 NaN = pk.NaN
 C07 = {  # C-07 classes with his claimed odds (claims to test, not priors)
@@ -31,7 +35,7 @@ def _fmt(x: float, nd: int = 1) -> str:
 
 class GhostMap:
     id = "research.ghost_map"
-    version = "1"
+    version = "2"
     default_timeframe = "3m"
     Params = GhostParams
     plots = [
@@ -65,15 +69,22 @@ class GhostMap:
             buy, sell = buy + up * v, sell + (1 - up) * v
         return (buy, sell) if subs else None
 
+    def _subs(self, bar: Bar) -> tuple[Sub, ...]:
+        if self.ctx.timeframe == "1m":
+            return ()
+        return tuple(Sub(m.bar_end_utc, m.open, m.high, m.low, m.close)
+                     for m in self.ctx.sub_bars(bar, "1m"))  # fmt: skip
+
     def _bar_in(self, bar: Bar) -> BarIn:
         cal = self.ctx.calendar
         d = cal.session_date(bar.bar_start_utc)
+        midnight = datetime.combine(d, time(0), tzinfo=IST).astimezone(UTC)
         return BarIn(
             t=bar.bar_start_utc, t_end=bar.bar_end_utc, day=d.isoformat(),
             sess_end=cal.session_bounds(d)[1],
             bucket4h=bucket_start("4h", bar.bar_start_utc, cal).isoformat(),
             o=bar.open, h=bar.high, lo=bar.low, c=bar.close, flow=self._flow(bar),
-            vol=self.ctx.proxy_volume(bar),
+            vol=self.ctx.proxy_volume(bar), subs=self._subs(bar), midnight=midnight,
         )  # fmt: skip
 
     @staticmethod
@@ -84,12 +95,27 @@ class GhostMap:
         return OverlayElement(id=d.id, kind=d.kind, t0=d.t0, t1=d.t1, p0=d.p0, p1=d.p1,  # type: ignore[arg-type]
                               text=d.text, style=style, meta={"rule": d.rule} | d.meta)  # fmt: skip
 
+    def _trade(self, t: dict[str, Any]) -> TradeRecord:
+        return TradeRecord(
+            trade_id=f"{self.id}:{t['sig']}", engine_id=self.id,
+            instrument_id=self.ctx.instrument.instrument_id,
+            side="long" if t["d"] > 0 else "short",
+            signal_bar_start=datetime.fromisoformat(t["sig"]), entry_time=t["entry_t"],
+            entry_px=t["entry"], exit_time=t["exit_t"], exit_px=t["exit"],
+            exit_reason=t["reason"], gross_pts=t["gross"], cost_pts=t["cost"],
+            net_pts=t["net"], r_multiple=t["net"] / t["risk"] if t["risk"] > 0 else None,
+            mae_pts=t["mae"], mfe_pts=t["mfe"], bars_held=max(t["bars"], 1),
+            execution_mode="conservative",
+            flags=[f"setup={t['setup']}", f"proxy={int(t['proxy'])}", f"score={t['score']}"],
+        )  # fmt: skip
+
     def _step(self, bar: Bar) -> EngineOutput:
         o = self.core.step(self._bar_in(bar))
         return EngineOutput(
             plots=o.plots,
             overlay_ops=[self._overlay(d) for d in o.draws],
             events=[Ev(k, v, "close") for k, v in o.events],
+            trades=[self._trade(t) for t in o.trades],
         )
 
     # ---- Engine protocol --------------------------------------------------------------------
@@ -147,7 +173,22 @@ class GhostMap:
             k, d, n = lt["gap"]
             rows.append(("Gaps", f"last: {k} {'up' if d > 0 else 'down'}"
                          + (f" #{n}" if n is not None else ""), "neutral"))  # fmt: skip
-        rows.append(("Rules", "PROVISIONAL: no tested edge; trades come in step 1b", "warn"))
+        bk = c.book
+        side = {1: "long", -1: "short", 0: "no side yet"}[bk.side]
+        rows.append(("Today", f"{bk.trades} / {p.max_trades} trades, {side}"
+                     + (", locked (big win)" if bk.locked else ""), "neutral"))  # fmt: skip
+        if bk.pos is not None:
+            ps = bk.pos
+            pos = (f"{ps['setup']} {'long' if ps['d'] > 0 else 'short'} from {ps['entry']:,.2f},"
+                   f" stop {ps['stop']:,.2f}, target {ps['target']:,.2f}")  # fmt: skip
+        elif bk.pending:
+            pos = "order waiting: " + ", ".join(o["setup"] for o in bk.pending)
+        else:
+            pos = "flat"
+        rows += [("Position", pos, "info"), ("Last signal", lt.get("signal", "none"), "neutral")]
+        if "no_trade" in lt:
+            rows.append(("Last no-trade", lt["no_trade"], "neutral"))
+        rows.append(("Rules", "PROVISIONAL: no tested edge; GTI day rules by default", "warn"))
         return {"rows": [{"label": a, "value": b, "role": r} for a, b, r in rows]}
 
 

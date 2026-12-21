@@ -207,6 +207,8 @@ class GhostParams(EngineParams):
     c07_on: bool = Field(True, title="C-07 a bar away from its zone scores one less")
     yellow_lock: bool = Field(False, title="I-02 yellow lock (N-02) [tick rule]")
     two_black: bool = Field(False, title="I-12 two blacks: avoid after a sweep (N-05) [tick rule]")
+    two_black_bars: int = Field(20, ge=1, le=200, title="I-12 bars watched / avoided [I]")
+    fuel_n: int = Field(3, ge=1, le=20, title="I-06 black bars in the buy zone [S]")
     unstructured_bars: int = Field(3, ge=0, le=50, title="C-06 no BREAK for bars [G] [PROVISIONAL]")
     pattern_bars: int = Field(
         5, ge=1, le=50, title="A7 pattern item: within bars [G] [PROVISIONAL]"

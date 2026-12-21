@@ -5,11 +5,17 @@ bucket), ATR, colour (A3 `base_color` from futures flow, else the OHLC proxy, ta
 candle shape (C-01, C-03..C-05), unstructured (C-06), probability class (C-07), swings and
 structure (A5), compression and its type (S-03, S-05, decided on the session's first bar),
 accumulation (S-04), golden line (B-01, B-02), phase (P-03), day type (P-04), patterns (T-01..T-03,
-T-05, T-06, T-08, T-09), gaps (G-01..G-05, G-07). No trades in step 1a.
+T-05, T-06, T-08, T-09), gaps (G-01..G-05, G-07).
+
+Step 1b ("the trades"): the order book fills last bar's orders on this bar's 1m bars and walks the
+open position (`risk.Book`); at the close the setups (`setups.Setups`) propose candidates, each is
+scored (A7) and checked against the no-trade reasons, and the first clean one (or OCO pair) is
+placed for the next bar. Exits decided at the close (X-03 close stop, R-09) fill at the next open.
 """
 
 from collections import deque
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 from statistics import median
@@ -19,6 +25,8 @@ import nifty.engines.gti.zones as gz
 import nifty.engines.pinekit as pk
 from nifty.engines.ghost_map.gaps import GapHit, Gaps
 from nifty.engines.ghost_map.params import GhostParams
+from nifty.engines.ghost_map.risk import Book, Facts, Sub, reasons, score
+from nifty.engines.ghost_map.setups import Cand, Ctx, Setups
 from nifty.engines.ghost_map.state import (
     PHASE_CODE,
     day_type,
@@ -31,6 +39,7 @@ from nifty.engines.ghost_map.state import (
 )
 from nifty.engines.gti.candles import ShapeParams, geom, gti_shape, proxy_color, structure_read
 from nifty.engines.gti.codes import BELAN, DOJIS, HAMMER, MASTER_DOJI, OPERATOR, STAR, STRONG_DOJI
+from nifty.engines.gti.flow import Fb, Fuel, Hit, Trap, TwoBlack, YellowLock
 from nifty.engines.gti.patterns import (
     DoubleTrap,
     Flags,
@@ -48,6 +57,8 @@ from nifty.engines.zone_reader.rules import base_color
 NaN = pk.NaN
 PLOTS = ("gm_color", "phase", "score", "bias", "golden")
 FLOAT_FACTS = ("golden", "magnet", "acc_gap", "atr_d")
+OWN_PATTERN = {"T-01", "T-02", "T-03", "T-05", "X-05", "X-06", "X-08", "G-06"}  # A7 c_pattern
+IST_CLOSE = 930  # session end, IST minutes (the clock's fallback when BarIn has no midnight)
 
 
 @dataclass(frozen=True)
@@ -63,6 +74,8 @@ class BarIn:
     c: float
     flow: tuple[float, float] | None  # futures (buy, sell) volume; None = no ticks
     vol: float | None  # futures volume (golden VWAP / POC); None = unknown
+    subs: tuple[Sub, ...] = ()  # the 1m bars inside (none: the bar is its own)
+    midnight: datetime | None = None  # 00:00 IST of the session day, in UTC
 
 
 @dataclass
@@ -85,6 +98,7 @@ class Out:
     plots: dict[str, float | None]
     draws: list[Draw] = field(default_factory=list)
     events: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    trades: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _num(x: float) -> float | None:
@@ -142,6 +156,15 @@ class GhostCore:
             None  # [line t1 iso, t iso, price]: where the next segment starts
         )
         self.last: dict[str, Any] = {}  # panel facts
+        # step 1b
+        self.book = Book(p.delta, p.cost_fixed_pts, p.cost_per_min_pts,
+                         p.tp1_opt if p.tp1_on else None, p.big_win_opt, p.big_win_r)  # fmt: skip
+        self.setups = Setups(p)
+        self.ylock, self.ttrap = YellowLock(p.yellow_min), Trap(p.i03_bars, p.eps_atr)
+        self.fuel, self.tb = Fuel(p.fuel_n), TwoBlack(p.two_black_bars, p.eps_atr)
+        self.last_c = self.pd_c = NaN  # the previous bar's close; the previous session's close
+        self.g: dict[str, Any] = {"mix": [], "mixed": None, "stall": None, "c06": 0,
+                                  "sweep": 0, "pat": [], "trap": [0, 0, 0]}  # fmt: skip
 
     # ---- helpers ----------------------------------------------------------------------------
     def sets(self) -> dict[str, gz.Zones]:
@@ -151,9 +174,11 @@ class GhostCore:
     def _roll(self, b: BarIn) -> None:
         if self.day is not None:
             self.pd_hl = list(self.dhl)
+            self.pd_c = self.last_c
         self.day, self.day_open, self.dhl = b.day, b.o, [b.h, b.lo]
-        for d in (self.gmw, self.flags, self.trap):
+        for d in (self.gmw, self.flags, self.trap, self.ylock, self.ttrap, self.fuel, self.tb):
             d.reset()
+        self.g.update(mix=[], mixed=None, stall=None, c06=0, sweep=0, pat=[], trap=[0, 0, 0])
         self.ohlc.clear()
         self.win.clear()
         self.comp = None
@@ -197,6 +222,8 @@ class GhostCore:
             self._roll(b)
         else:
             self.dhl = [max(self.dhl[0], b.h), min(self.dhl[1], b.lo)]
+        midnight = b.midnight or b.sess_end - timedelta(minutes=IST_CLOSE)
+        closed = self._book(b, new_day, midnight, out)
         self.zt.step(b.day, b.o, b.h, b.lo, b.c, b.vol)
         atr_d = self.zt.atr_d
         if b.bucket4h != self.h4_key:  # 4H zones from the daily ATR, fixed at the bucket's open
@@ -271,14 +298,31 @@ class GhostCore:
             self._day_draws(b, gl, out)
         if p.show_candles:
             self._candle(b, shape, pin, out)
-        self._patterns(b, atr, eps, out)
-        self._gaps(b, atr, leg_prev, out)
+        marks, found, stall = self._patterns(b, atr, eps, out)
+        ghits = self._gaps(b, atr, leg_prev, out)
+        x = Ctx(
+            n=self.n, t=b.t, first=new_day, o=o, h=h, lo=lo, c=c, atr=atr, eps=eps, col=col,
+            read=read, shape=shape, pin=pin, at_buy=at_buy, at_sell=at_sell, side=side,
+            comp=self.comp, zones=[z[k] for z in sets.values() for k in z],
+            buy_zones=[] if dz is None else [dz[k] for k in gz.BUYZ], cpr=self._cpr(),
+            marks=[m for m in marks if m.rule != "T-08"], found=found, gaps=ghits,
+            leg_hi_prev=leg_prev[0], prev_c=self.last_c,
+            sl_price=self.swing_hl[1][-1] if self.swing_hl[1] else NaN,
+            sh_price=self.swing_hl[0][-1] if self.swing_hl[0] else NaN,
+            supports=[v for v in (*self.pd_hl, *(self._cpr() or ()), *self.swing_hl[0][-1:],
+                                  *self.swing_hl[1][-1:]) if v == v],
+            win_end=self._win_end(b.t, midnight), stopped=self._stopped(b, closed),
+            tick=self._tick(b, col, zd, zv, read, atr, at_buy, at_sell),
+        )  # fmt: skip
+        sc = self._trades(b, x, midnight, ph, st, cls, gl, mag, unstructured, stall, comp, proxy,
+                          out)  # fmt: skip
         # outputs
         out.plots.update({
             "gm_color": float(col) if p.show_colors and col else NaN,
             "phase": float(PHASE_CODE[ph]),
             "bias": float(side) if gl == gl else NaN,
             "golden": gl,
+            "score": sc,
         })  # fmt: skip
         ctype = self.comp["type"] if comp and self.comp else None
         key = (ph, ctype, self.dtype, proxy)
@@ -297,6 +341,7 @@ class GhostCore:
         self.dirs.append(updown)
         self.ohlc.append((o, h, lo, c))
         self.prev_hl = [h, lo]
+        self.last_c = c
         self.n += 1
         return out
 
@@ -356,7 +401,9 @@ class GhostCore:
         out.draws.append(Draw(f"gm:candle:{b.t.isoformat()}", "label", b.t, rule,
                               p0=b.lo if bull else b.h, text=text, role=role))  # fmt: skip
 
-    def _patterns(self, b: BarIn, atr: float, eps: float, out: Out) -> None:
+    def _patterns(
+        self, b: BarIn, atr: float, eps: float, out: Out
+    ) -> tuple[list[Mark], list[MWFound], str | None]:
         t = b.t.isoformat()
         o, h, lo, c = b.o, b.h, b.lo, b.c
         lows, highs = trap_levels(
@@ -379,6 +426,7 @@ class GhostCore:
                                     -1 if f.top else 1]  # fmt: skip
             if self.p.show_patterns:
                 self._mw(b, f, out)
+        return marks, found, kind
 
     def _mark(self, b: BarIn, m: Mark, out: Out, text: str) -> None:
         role = "bull" if m.d > 0 else "bear" if m.d < 0 else "neutral"
@@ -411,13 +459,14 @@ class GhostCore:
                               p0=p_second, text=name, role=role,
                               meta={"fake": f.fake, "whale": whale, "shark": f.shark}))  # fmt: skip
 
-    def _gaps(self, b: BarIn, atr: float, leg: tuple[float, float], out: Out) -> None:
+    def _gaps(self, b: BarIn, atr: float, leg: tuple[float, float], out: Out) -> list[GapHit]:
         hits = self.gaps.step(self.n, b.t, b.o, b.h, b.lo, b.c, self.prev_hl[0], self.prev_hl[1],
                               leg[0], leg[1], atr)  # fmt: skip
         for x in hits:
             self.last["gap"] = [x.kind, x.d, x.extra.get("cnt", x.extra.get("n"))]
             if self.p.show_gaps:
                 out.draws.extend(self._gap_draws(x))
+        return hits
 
     def _gap_draws(self, x: GapHit) -> list[Draw]:
         role = "bull" if x.d > 0 else "bear"
@@ -447,6 +496,214 @@ class GhostCore:
         return [Draw(f"gm:gap:{ts}:{x.kind}", "label", x.t, "G-05", p0=x.p,
                      text=f"line {x.kind}", role="neutral")]  # fmt: skip
 
+    # ---- step 1b: trades ----------------------------------------------------------------------
+    def _book(self, b: BarIn, new_day: bool, midnight: datetime, out: Out) -> list[dict[str, Any]]:
+        """Fill the orders placed at the last close on this bar's 1m bars and walk the open
+        position. A new session drops yesterday's orders, closes a position left open (missing
+        data: no 15:15 bar) at the first open, and resets the day's count, side and lock."""
+        bk = self.book
+        if new_day:
+            bk.pending = []
+            bk.exit_next("EOD")
+        subs = list(b.subs) or [Sub(b.t_end, b.o, b.h, b.lo, b.c)]
+        closed = bk.step(subs, midnight + timedelta(minutes=self.p.eod_exit))
+        if new_day:
+            bk.new_day()
+        for t in closed:
+            out.trades.append(t)
+            if self.p.show_trades:
+                out.draws.extend(self._trade_draws(t))
+        return closed
+
+    def _trade_draws(self, t: dict[str, Any]) -> list[Draw]:
+        role = "bull" if t["net"] > 0 else "bear"
+        return [
+            Draw(f"gm:tr:{t['sig']}", "line", t["entry_t"], t["setup"], t1=t["exit_t"],
+                 p0=t["entry"], p1=t["exit"], role=role,
+                 meta={"reason": t["reason"], "net_pts": round(t["net"], 2)}),
+            Draw(f"gm:tr:{t['sig']}:exit", "label", t["exit_t"], t["setup"], p0=t["exit"],
+                 text=f"{t['setup']} {t['reason']} {t['net']:+.1f}", role=role),
+        ]  # fmt: skip
+
+    def _cpr(self) -> tuple[float, float] | None:
+        """X-09 CPR of the previous session: P = (H + L + C) / 3, BC = (H + L) / 2,
+        TC = 2P - BC."""
+        (ph, pl), pc = self.pd_hl, self.pd_c
+        if ph != ph or pl != pl or pc != pc:
+            return None
+        piv, bc = (ph + pl + pc) / 3, (ph + pl) / 2
+        tc = 2 * piv - bc
+        return min(bc, tc), max(bc, tc)
+
+    def _windows(self, midnight: datetime) -> list[tuple[datetime, datetime]]:
+        p, m = self.p, midnight
+        w = [(m + timedelta(minutes=p.win_from), m + timedelta(minutes=p.win_to))]
+        if p.pm_window:
+            w.append((m + timedelta(minutes=780), m + timedelta(minutes=900)))
+        return w
+
+    def _win_end(self, t: datetime, midnight: datetime) -> datetime | None:
+        """B-04: the end of the entry window the bar starts in, else None."""
+        return next((b for a, b in self._windows(midnight) if a <= t < b), None)
+
+    def _stopped(self, b: BarIn, closed: list[dict[str, Any]]) -> dict[str, Any] | None:
+        sl = [t for t in closed if t["reason"] == "SL"]
+        return {"d": sl[-1]["d"], "h": b.h, "l": b.lo} if sl else None
+
+    def _tick(self, b: BarIn, col: int, zd: float, zv: float, read: int, atr: float,
+              at_buy: bool, at_sell: bool) -> list[Hit]:  # fmt: skip
+        """gti.flow detectors for the tick rules, run only when their switch is on."""
+        p, g = self.p, self.g
+        fb = Fb(b.t, b.o, b.h, b.lo, b.c, col, zd, zv)
+        side = "buy" if at_buy else "sell" if at_sell else None
+        hits: list[Hit] = []
+        if p.use_x07 or p.yellow_lock:
+            hits += self.ylock.step(fb)
+        trap = 0
+        if p.use_i03:
+            th = self.ttrap.step(fb, side, atr)
+            hits += th
+            trap = th[-1].side if th else 0
+        g["trap"] = [*g["trap"][-2:], trap]
+        if p.use_x08:
+            hits += self.fuel.step(fb, side)
+        g["sweep"] = max(0, g["sweep"] - 1)
+        if p.two_black:
+            for x in self.tb.step(fb, read, atr):
+                if x.extra.get("branch") == "sweep":
+                    g["sweep"] = p.two_black_bars
+        return hits
+
+    def _gate_state(self, b: BarIn, col: int, unstructured: bool, stall: str | None) -> None:
+        """B-07 mixed box, T-08 stall box, C-06 cool-off, from this bar."""
+        p, g, c = self.p, self.g, b.c
+        bull = col == 1 or g["trap"][-1] == 1
+        bear = col == 2 or g["trap"][-1] == -1
+        g["mix"] = [*g["mix"][-2:], [b.h, b.lo, bull, bear, col]]
+        if g["mixed"] is not None and not g["mixed"][0] <= c <= g["mixed"][1]:
+            g["mixed"] = None
+        if p.mixed_on and any(x[2] for x in g["mix"]) and any(x[3] for x in g["mix"]):
+            g["mixed"] = [min(x[1] for x in g["mix"]), max(x[0] for x in g["mix"])]
+        if g["stall"] is not None and not g["stall"][0] <= c <= g["stall"][1]:
+            g["stall"] = None
+        if stall is not None:
+            g["stall"] = [min(b.lo, self.prev_hl[1]), max(b.h, self.prev_hl[0])]
+        g["c06"] = p.unstructured_bars if unstructured else max(0, g["c06"] - 1)
+
+    def _trades(
+        self, b: BarIn, x: Ctx, midnight: datetime, ph: str, st: int, cls: str, gl: float,
+        mag: float, unstructured: bool, stall: str | None, comp: bool, proxy: bool, out: Out,
+    ) -> float:  # fmt: skip
+        """Exits decided at this close, then candidates: score, reasons, place. Returns the
+        score of the bar's first candidate (NaN when none)."""
+        p, g, bk = self.p, self.g, self.book
+        self._gate_state(b, x.col, unstructured, stall)
+        for m in x.marks:
+            g["pat"].append([self.n, m.d])
+        for f in x.found:
+            if not f.fake:
+                g["pat"].append([self.n, -1 if f.top else 1])
+        g["pat"] = [q for q in g["pat"] if self.n - q[0] < p.pattern_bars]
+        dirs = list(self.dirs)
+        master = 0
+        if x.shape == MASTER_DOJI and dirs and len(set(dirs)) == 1 and dirs[0] != 0:
+            master = dirs[0]
+        pos = bk.pos
+        if pos is not None:
+            bk.after_close(b.c)
+            gain = pos["d"] * (b.c - pos["entry"]) > 0
+            if gain and p.exit_unstructured and unstructured:
+                bk.exit_next("UNSTRUCTURED")
+            elif gain and p.exit_stall and stall is not None:
+                bk.exit_next("STALL")
+            elif p.exit_master and master == pos["d"]:
+                bk.exit_next("MASTER")
+        cands = self.setups.step(x)
+        if not cands:
+            return NaN
+        ln = self.gaps.line
+        win_end = x.win_end
+        facts = Facts(
+            phase=ph, locked_yellow=p.yellow_lock and self.ylock.phase == "lock",
+            mixed=g["mixed"] is not None, sweep=g["sweep"] > 0, structure=st,
+            comp_area=comp and self.comp is not None and self.comp["type"] == "AREA",
+            pattern=False, day_side=bk.side, in_window=win_end is not None,
+            side=x.side, magnet=0.0 if mag != mag else mag, trades=bk.trades, locked=bk.locked,
+            busy=bk.busy, comp=comp, c06=g["c06"] > 0, stall=g["stall"] is not None,
+            c08_veto=0, touch3=ln["d"] if ln is not None and ln["touches"] == 3 else 0,
+            master=master,
+        )  # fmt: skip
+        kw: dict[str, Any] = {
+            "golden_mode": p.golden_mode, "magnet_on": p.magnet_on, "k_mag": p.k_mag,
+            "one_side": p.one_side, "max_trades": p.max_trades,
+            "require_pattern": p.require_pattern, "sl_max_idx": p.sl_max_idx,
+            "sl_max_opt": p.sl_max_opt, "delta": p.delta,
+        }  # fmt: skip
+        first = NaN
+        orders: list[dict[str, Any]] = []
+        for cd in cands:
+            ref = b.c if cd.entry == "next" else cd.trigger
+            risk = cd.d * (ref - cd.stop)
+            pat = cd.setup in OWN_PATTERN or any(q[1] == cd.d for q in g["pat"])
+            sc, items = score(cd.d, at_buy=x.at_buy, at_sell=x.at_sell, side=x.side,
+                              read=x.read, structure=st, cols3=[m[4] for m in g["mix"]],
+                              trapped=cd.d if cd.d in g["trap"] else 0, pattern=pat,
+                              golden_in=p.golden_mode == "score")  # fmt: skip
+            if p.c07_on and cls != "struct_sr":
+                sc -= 1
+                items = [*items, "C-07 -1"]
+            need = p.min_conf + cd.need_plus + (p.p05_on and cd.kind == "BREAK" and not comp)
+            c8 = self.setups.c08
+            busy = bk.busy or bool(orders and (cd.oco is None or orders[0]["oco"] != cd.oco))
+            fx = replace(facts, pattern=pat, busy=busy,
+                        c08_veto=cd.d if c8 and c8[0] == cd.d and cd.d * (ref - c8[1]) > 0
+                        else 0)  # fmt: skip
+            why = reasons(cd.d, cd.kind, sc, need, max(risk, 0.0), fx, **kw)
+            if cd.target != cd.target or cd.d * (cd.target - ref) <= 0 or risk <= 0:
+                why.append("R-03 no target or stop")
+            if first != first:
+                first = float(sc)
+            if why:
+                out.events.append(("no_trade", {"setup": cd.setup, "side": cd.d, "score": sc,
+                                                "reasons": why}))  # fmt: skip
+                self.last["no_trade"] = f"{cd.setup}: {why[0]}" + (
+                    f" (+{len(why) - 1})" if len(why) > 1 else ""
+                )
+                continue
+            orders.append(self._order(b, cd, win_end, sc, proxy))
+            self._signal(b, cd, ref, sc, items, need, proxy, out)
+        if orders:
+            bk.place(orders)
+        return first
+
+    def _order(self, b: BarIn, cd: Cand, win_end: datetime | None, sc: int,
+               proxy: bool) -> dict[str, Any]:  # fmt: skip
+        return {"setup": cd.setup, "d": cd.d, "entry": cd.entry, "trigger": cd.trigger,
+                "stop": cd.stop, "target": cd.target,
+                "ttl": 10_000 if cd.until_window else self.p.stop_ttl, "until": win_end,
+                "close_stop": cd.close_stop, "sig": b.t.isoformat(), "oco": cd.oco,
+                "score": sc, "proxy": proxy}  # fmt: skip
+
+    def _signal(self, b: BarIn, cd: Cand, ref: float, sc: int, items: list[str], need: int,
+                proxy: bool, out: Out) -> None:  # fmt: skip
+        side = "BUY" if cd.d > 0 else "SELL"
+        trig = None if cd.trigger != cd.trigger else round(cd.trigger, 2)
+        out.events.append(("signal", {
+            "setup": cd.setup, "rule": cd.setup, "side": side, "entry": cd.entry,
+            "trigger": trig, "stop": round(cd.stop, 2), "target": round(cd.target, 2),
+            "score": sc, "need": need, "items": items, "proxy": proxy, "kind": cd.kind,
+        }))  # fmt: skip
+        how = {"stop": f"stop at {ref:,.2f}", "limit": f"limit at {ref:,.2f}",
+               "next": "at the next open"}[cd.entry]  # fmt: skip
+        self.last["signal"] = (f"{cd.setup} {side} {how}, stop {cd.stop:,.2f}, "
+                               f"target {cd.target:,.2f} (score {sc})")  # fmt: skip
+        if self.p.show_trades:
+            out.draws.append(Draw(
+                f"gm:sig:{b.t.isoformat()}:{cd.setup}:{side}", "marker", b.t, cd.setup, p0=ref,
+                text=f"{cd.setup} {side}", role="bull" if cd.d > 0 else "bear",
+                meta={"stop": cd.stop, "target": cd.target, "score": sc, "kind": cd.kind},
+            ))  # fmt: skip
+
     # ---- snapshot ---------------------------------------------------------------------------
     def state(self) -> dict[str, Any]:
         ly = None if self.last_yellow is None else self.last_yellow.isoformat()
@@ -468,6 +725,9 @@ class GhostCore:
             "dtype": self.dtype,
             "state_key": None if self.state_key is None else list(self.state_key),
             "seg": self.seg,
+            "book": self.book.state(), "setups": self.setups.state(),
+            "tick": [self.ylock.state(), self.ttrap.state(), self.fuel.state(), self.tb.state()],
+            "f2": pk.enc([self.last_c, self.pd_c]), "g": self.g,
             "last": {k: pk.enc([v])[0] if isinstance(v, float) else v
                      for k, v in self.last.items()},
         }  # fmt: skip
@@ -503,4 +763,12 @@ class GhostCore:
         self.comp, self.first_phase, self.dtype = st["comp"], st["first_phase"], st["dtype"]
         self.state_key = None if st["state_key"] is None else tuple(st["state_key"])
         self.seg = st["seg"]
+        self.book.load(st["book"])
+        self.setups.load(st["setups"])
+        self.ylock.load(st["tick"][0])
+        self.ttrap.load(st["tick"][1])
+        self.fuel.load(st["tick"][2])
+        self.tb.load(st["tick"][3])
+        self.last_c, self.pd_c = pk.dec(st["f2"])
+        self.g = deepcopy(st["g"])
         self.last = {k: pk.dec([v])[0] if k in FLOAT_FACTS else v for k, v in st["last"].items()}
