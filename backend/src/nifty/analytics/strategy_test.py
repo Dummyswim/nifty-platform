@@ -20,6 +20,7 @@ far edge (exit at the next open); target 1.7R or the next ladder level; one trad
 ladder; one position at a time.
 """
 
+import json
 import math
 import random
 from collections.abc import Callable, Sequence
@@ -1349,3 +1350,96 @@ def vwap_pullback_signals(
                 out.append(Signal(i, side))
                 count[key] = count.get(key, 0) + 1
     return out
+
+
+# ---- research.scalp_map's own trades (GTI step 2: `strategy-test --scalp-map`) ---------------
+def parse_set(text: str) -> tuple[str, dict[str, Any]]:
+    """A switch set from the command line: `name:k=v,k=v` or `k=v,k=v` (named by its text).
+    Values are JSON where they parse (true, 2, 1.5), else plain text (veto)."""
+    name, _, body = text.rpartition(":") if ":" in text else (text, "", text)
+    params: dict[str, Any] = {}
+    for part in filter(None, (x.strip() for x in body.split(","))):
+        k, eq, v = part.partition("=")
+        if not eq or not k.strip():
+            raise ValueError(f"expected key=value, got {part!r}")
+        try:
+            params[k.strip()] = json.loads(v)
+        except json.JSONDecodeError:
+            params[k.strip()] = v.strip()
+    if not params:
+        raise ValueError(f"no settings in {text!r}")
+    return name.strip(), params
+
+
+def scalp_map_trades(
+    trades: Sequence[TradeRecord], events: Sequence[Any], cost: float
+) -> list[TradeRecord]:
+    """The engine's trades at the test's flat cost; R = net / |entry - the signal's stop|.
+    Flags carry the risk and the setup (reaction = today's setup)."""
+    sig = {e.bar_start_utc: e.payload for e in events if e.event_type == "signal"}
+    out = []
+    for t in trades:
+        p = sig.get(t.signal_bar_start, {})
+        risk = abs(t.entry_px - p["stop"]) if "stop" in p else None
+        net = t.gross_pts - cost
+        out.append(t.model_copy(update={
+            "cost_pts": cost, "net_pts": net, "r_multiple": net / risk if risk else None,
+            "flags": [*t.flags, *([f"risk_pts={risk:.2f}"] if risk else []),
+                      f"setup={p.get('setup', 'reaction')}"],
+        }))  # fmt: skip
+    return out
+
+
+def render_scalp_map_markdown(r: dict[str, Any]) -> str:
+    """Report of `db.strategy_test.run_scalp_map`: one row per switch set and data kind."""
+    lines = [
+        f"# Strategy test: research.scalp_map ({r['timeframe']})",
+        "",
+        f"Data: {r['sessions']} sessions of stored 1m bars, {r['first']} to {r['last']}. Index "
+        f"points, one unit, flat round-trip cost {r['cost_pts']:g} points per trade (an "
+        "assumption, not measured). scalp_map's own entries and exits; R = net points / the "
+        "signal's stop distance. Random = the same number of random trades per day, held as long.",
+        "",
+        "**Price only** runs every session with no futures flow (candle colours from price when "
+        "`proxy_colors` is on, else none). **Futures flow** runs only the "
+        f"{r['flow_sessions']} sessions with stored futures ticks, so it cannot reach the "
+        "60-session rule yet.",
+        "",
+        "Descriptive research, not advice: every setting is PROVISIONAL and nothing here has a "
+        "proven edge. With this many rows, one can pass by chance.",
+        "",
+        "| Set | Data | Sessions | Trades | Win % | Break-even win % | Avg net | Avg R "
+        "| Profit factor | Random avg | Random as good | Tuning net | Held-out net | Max drawdown "
+        "| Verdict |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for x in r["rows"]:
+        c = x["scorecard"]
+        lines.append(
+            f"| {x['set']} | {x['mode']} | {x['sessions']} | {x['n_trades']} | "
+            f"{_f(c['win_pct'], '.0f')} | {_f(c['breakeven_win_pct'], '.0f')} | "
+            f"{_f(c['avg_net_pts'])} | {_f(c['avg_r'])} | {_f(c['profit_factor'], '.2f')} | "
+            f"{_f(x['random_avg_pts'])} | {_f(x['random_share_at_least_as_good'], '.2f')} | "
+            f"{_f(c['tuning_net_pts'], '+.0f')} | {_f(c['heldout_net_pts'], '+.0f')} | "
+            f"{_f(c['max_drawdown_pts'], '.0f')} | **{c['label']}**: {c['reason']} |"
+        )
+    lines += ["", "Settings and trades per setup:", ""]
+    seen: set[str] = set()
+    for x in r["rows"]:
+        if x["set"] in seen:
+            continue
+        seen.add(x["set"])
+        lines.append(f"- **{x['set']}**: `{json.dumps(x['params'], sort_keys=True)}`")
+    for x in r["rows"]:
+        most = sorted(x["setups"].items(), key=lambda kv: (-kv[1], kv[0]))
+        per = ", ".join(f"{k} {v}" for k, v in most) or "no trades"
+        lines.append(f"- {x['set']} ({x['mode']}): {per}")
+    lines += ["", "Rules per row (yes / no, value):", ""]
+    for x in r["rows"]:
+        rules = "; ".join(
+            f"{y['name']}: {'yes' if y['passed'] else 'no'} ({y['detail']})"
+            for y in x["scorecard"]["rules"]
+        )
+        lines.append(f"- **{x['set']} ({x['mode']})**: {rules}")
+    lines.append("")
+    return "\n".join(lines)

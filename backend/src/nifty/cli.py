@@ -491,6 +491,19 @@ def _strategy_test(a: argparse.Namespace) -> int:
 
     with get_engine().connect() as c:
         nvs = json.loads(a.nvs_params) if a.nvs_params else None
+        if a.scalp_map:
+            from nifty.analytics.strategy_test import parse_set, render_scalp_map_markdown
+
+            sets = [parse_set(x) for x in a.set or []]
+            md = render_scalp_map_markdown(
+                strategy_test.run_scalp_map(c, a.symbol, a.cost_pts, sets, tf=a.sm_tf)
+            )
+            if a.out:
+                Path(a.out).write_text(md + "\n")
+                print(f"wrote {a.out}")
+            else:
+                print(md)
+            return 0
         if a.balu_v3:
             from nifty.analytics.balu_v3_test import render
 
@@ -669,6 +682,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--balu-v3", action="store_true", help="Balu v3 (phase 1) vs Balu v2.2, 5m, +1.5R"
     )
+    # GTI step 2: research.scalp_map's own trades at defaults and per switch set
+    p.add_argument("--scalp-map", action="store_true", help="scalp_map at defaults + --set runs")
+    p.add_argument(
+        "--set", action="append",
+        help="scalp_map switch set, repeatable: 'name:k=v,k=v', e.g. 'veto:golden_mode=veto'",
+    )  # fmt: skip
+    p.add_argument("--sm-tf", default="3m", help="chart timeframe for --scalp-map")
     p.add_argument(
         "--classic",
         action="store_true",

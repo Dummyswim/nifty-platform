@@ -28,6 +28,7 @@ from nifty.analytics.strategy_test import (
     prev_day_signals,
     random_expectancies,
     rescore_row,
+    scalp_map_trades,
     scalp_stats,
     scorecard,
     sessions_index,
@@ -39,6 +40,7 @@ from nifty.analytics.strategy_test import (
 )
 from nifty.contracts import TradeRecord
 from nifty.db.bars import read_bars
+from nifty.db.fut_flow import fut_flow_for
 from nifty.db.fut_volume import fut_volume_for
 from nifty.db.instruments import find_instrument
 from nifty.engines.base import load_builtin_engines
@@ -616,4 +618,65 @@ def run_balu_v3(
         "symbol": ins.tradingsymbol, "timeframe": tf, "cost_pts": cost, "seed": seed,
         "sessions": len(days), "first": days[0].isoformat(), "last": days[-1].isoformat(),
         "rows": rows, "no_trade": no_trade.most_common(),
+    }  # fmt: skip
+
+
+def _hold_twin(
+    bars: Any, sess: Any, atr: Any, cost: float, iid: str, s: Signal, r: TradeRecord
+) -> TradeRecord | None:
+    """Random twin of an engine trade: random bar and side, held as many bars as the real one."""
+    return simulate(bars, sess, s, "hold", atr, cost, "random", iid, r.bars_held)
+
+
+def run_scalp_map(
+    conn: Connection, symbol: str, cost: float, sets: Sequence[tuple[str, dict[str, Any]]],
+    tf: str = "3m", seed: int = 7,
+) -> dict[str, Any]:  # fmt: skip
+    """research.scalp_map at its defaults and per switch set, each twice: price only (every
+    session, no futures flow) and with futures flow (only the sessions that have it)."""
+    from collections import Counter
+
+    from nifty.engines.scalp_map.engine import ScalpMapParams
+
+    load_builtin_engines()
+    runs = [("defaults", {}), *sets]
+    for _, params in runs:
+        ScalpMapParams.model_validate(params)  # an unknown setting fails before any run
+    cal = Calendar.load()
+    ins = find_instrument(conn, symbol)
+    if ins is None:
+        raise ValueError(f"unknown symbol {symbol!r}")
+    ok, _ = validate_bars(read_bars(conn, ins.instrument_id, "1m", None, None), cal)
+    flow = fut_flow_for(conn, ins, ok, cal, "volume") or {}
+    flow_days = {cal.session_date(m) for m in flow}
+    ok_flow = [b for b in ok if cal.session_date(b.bar_start_utc) in flow_days]
+    eid, iid = "research.scalp_map", ins.instrument_id
+    rows: list[dict[str, Any]] = []
+    for name, params in runs:
+        for mode, bars_in, ff in (("price only", ok, None), ("futures flow", ok_flow, flow)):
+            if not bars_in:
+                continue
+            res = run_batch(eid, params, bars_in, tf, instrument=ins, calendar=cal, fut_flow_1m=ff)
+            bars = res.bars
+            sess = sessions_index(bars, cal.session_date)
+            atr = atr_series(bars)
+            trades = scalp_map_trades(res.trades, res.events, cost)
+            rand = random_expectancies(trades, bars, sess, cal.session_date,
+                                       partial(_hold_twin, bars, sess, atr, cost, iid), seed)  # fmt: skip
+            j = judge(f"{name} ({mode})", trades, bars, sess, cal.session_date,
+                      timedelta(minutes=60), rand, seed)  # fmt: skip
+            j["scorecard"] = scorecard(
+                trades, sess, cal.session_date, j["random_share_at_least_as_good"]
+            )
+            setups = Counter(f.split("=", 1)[1] for t in trades for f in t.flags
+                             if f.startswith("setup="))  # fmt: skip
+            j.update(set=name, mode=mode, params=params, sessions=len(set(sess)),
+                     setups=dict(setups))  # fmt: skip
+            rows.append(j)
+    days = sorted({cal.session_date(b.bar_start_utc) for b in ok})
+    return {
+        "symbol": ins.tradingsymbol, "timeframe": tf, "cost_pts": cost, "seed": seed,
+        "sessions": len(days), "first": days[0].isoformat() if days else None,
+        "last": days[-1].isoformat() if days else None, "flow_sessions": len(flow_days),
+        "rows": rows,
     }  # fmt: skip
