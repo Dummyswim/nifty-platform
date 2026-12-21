@@ -193,3 +193,9 @@ def test_w_survives_bounces_between_attempts() -> None:
     ]  # fmt: skip
     ((i, f),) = _run(GtiMW(), bars)
     assert i == 9 and not f.top and not f.fake and f.neck == 105
+
+
+def test_four_flag_needs_bodies() -> None:
+    # four equal 10-pt ranges, one colour, but 20 % bodies: not a flag
+    thin = [(100, 108, 98, 102), (102, 110, 100, 104), (104, 112, 102, 106), (106, 114, 104, 108)]
+    assert [m for m in _flags(thin) if m.kind == "4-flag"] == []

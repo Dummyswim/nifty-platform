@@ -455,3 +455,16 @@ def test_gti_no_lookahead_and_restart_matches_batch() -> None:
         for cut in cuts:
             rs = run_with_restart("pine.zone_reader", p, bars, "1m", cut=cut, **kw)
             assert _view(rs) == _view(full)
+
+
+def test_trap_levels_are_outer_zone_edges_and_the_previous_day() -> None:
+    from nifty.engines.zone_reader.engine import trap_levels
+
+    zones = {
+        "supply_target": (120.0, 122.0), "supply": (110.0, 112.0),
+        "demand": (90.0, 92.0), "demand_target": (80.0, 82.0),
+    }  # fmt: skip
+    lows, highs = trap_levels(zones, (105.0, 95.0), (103.0, 97.0), pivots=False)
+    assert (lows, highs) == ([90.0, 80.0, 95.0], [112.0, 122.0, 105.0])
+    lows, highs = trap_levels(None, (105.0, 95.0), (103.0, 97.0), pivots=True)
+    assert (lows, highs) == ([95.0, 97.0], [105.0, 103.0])

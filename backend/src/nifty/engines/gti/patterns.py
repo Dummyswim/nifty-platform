@@ -191,8 +191,9 @@ class Mark:
 class Flags:
     """3-flag (T-01): three bars in a row with the same structure read and body >= flag_bf of the
     range arm it; the first bar within `wait` bars reading the other way marks a move back toward
-    the first bar's open. 4-flag (T-02): four bars in a row of one colour with ranges of nearly
-    equal size (coefficient of variation <= cv_max) mark a reversal toward the first bar's open."""
+    the first bar's open. 4-flag (T-02): four bars in a row of one colour, each with a body >=
+    flag_bf of its range, with ranges of nearly equal size (coefficient of variation <= cv_max)
+    mark a reversal toward the first bar's open."""
 
     def __init__(self, flag_bf: float = 0.5, wait: int = 5, cv_max: float = 0.25) -> None:
         self.flag_bf, self.wait, self.cv_max = flag_bf, wait, cv_max
@@ -237,6 +238,8 @@ class Flags:
         if len(dirs) != 1 or 0 in dirs:
             return []
         r = [b[2] - b[3] for b in bars]
+        if any(abs(b[4] - b[1]) < self.flag_bf * (b[2] - b[3]) for b in bars):
+            return []
         mean = sum(r) / 4
         sd = (sum((x - mean) ** 2 for x in r) / 4) ** 0.5
         if mean <= 0 or sd / mean > self.cv_max:

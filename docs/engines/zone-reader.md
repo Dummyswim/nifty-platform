@@ -90,8 +90,8 @@ give version 1's output exactly (test `test_legacy_settings_reproduce_v1`, golde
 | C-04 belan | `gti_candles` | wicks within `belan_diff` (0.2) of each other, both >= `belan_min_wick` (0.25), body 0.1-`belan_bf_max` (0.5): no zone reading (`meta.shape = "belan"`) |
 | C-05 | `gti_candles` | doji with range >= `strong_atr` (1) ATR and volume z >= `strong_zv` (1) = "strong doji"; range <= `master_atr` (0.5) ATR after `master_run` (3) bars one way = "master doji"; both read at a zone as a doji |
 | T-01 3-flag | `gti_patterns` (on) | three bars with the same structure read and body >= `flag_bf` (0.5); the first bar within `flag_wait` (5) reading the other way: marker + dashed line at the first bar's open |
-| T-02 4-flag | `gti_patterns` | four bars of one colour with ranges varying <= `flag_cv` (0.25): marker toward the first bar's open |
-| T-09 double trap | `gti_patterns` | a sweep (wick through, close back, `eps_atr` 0.05 ATR) of a daily zone edge, the session high / low or the last pivot, then one on the other side within `trap_bars` (20): marker against the side trapped second |
+| T-02 4-flag | `gti_patterns` | four bars of one colour, each with a body >= `flag_bf` (0.5) of its range, ranges varying <= `flag_cv` (0.25): marker toward the first bar's open |
+| T-09 double trap | `gti_patterns` | a sweep (wick through, close back, `eps_atr` 0.05 ATR) of an outer daily zone edge (Demand bottoms, Supply tops) or the previous day's low / high (plus the last swing when `trap_pivots`, off), then one on the other side within `trap_bars` (20): marker against the side trapped second |
 | T-08 stall | `stall_marks` (off: inside bars are frequent on 3m) | diamond, equal opposite bodies (`equal_body` 0.1), inside bar |
 | A3 proxy colour | `proxy_colors` (off) | without futures flow: blue / magenta for a body >= 0.6 of a range >= `proxy_size` (1.5) x the median of the last 20 ranges, yellow for a body <= `proxy_yellow_bf` (0.3) of a range >= `proxy_yellow` (2) x; labels carry `meta.proxy` and the delta plots stay empty |
 

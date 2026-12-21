@@ -166,6 +166,9 @@ class ReaderParams(EngineParams):
     trap_bars: int = Field(
         20, ge=1, le=200, title="GTI double trap: bars between the traps [G] [PROVISIONAL]"
     )
+    trap_pivots: bool = Field(
+        False, title="GTI double trap: also sweeps of the last swing high / low"
+    )
     stall_marks: bool = Field(False, title="GTI stall marks (inside bar, equal bodies, diamond)")
     equal_body: float = Field(
         0.1, ge=0, le=1, title="GTI stall: equal bodies within (of range) [G] [PROVISIONAL]"
@@ -181,6 +184,22 @@ class ReaderParams(EngineParams):
         0.3, ge=0, le=1, title="Proxy yellow: body at most (of range) [G] [PROVISIONAL]"
     )
     ui: ReaderUi = Field(default_factory=ReaderUi)
+
+
+def trap_levels(
+    zones: dict[str, tuple[float, float]] | None, pd_hl: tuple[float, float],
+    last_hl: tuple[float, float], pivots: bool,
+) -> tuple[list[float], list[float]]:  # fmt: skip
+    """Levels a double-trap sweep may take (T-09, "a zone edge, day level or swing"): the outer
+    edge of each daily zone (Demand bottoms below, Supply tops above) and the previous day's low /
+    high, plus the last confirmed swing low / high when `pivots`. (lows, highs)."""
+    z = zones or {}
+    lows = [z[k][0] for k in ("demand", "demand_target") if k in z] + [pd_hl[1]]
+    highs = [z[k][1] for k in ("supply", "supply_target") if k in z] + [pd_hl[0]]
+    if pivots:
+        lows.append(last_hl[1])
+        highs.append(last_hl[0])
+    return lows, highs
 
 
 def _hhmm(ts: datetime) -> str:
@@ -229,7 +248,7 @@ class ZoneReader:
         self.ranges: deque[float] = deque(maxlen=20)  # ranges of the bars before (all sessions)
         self.dirs: deque[int] = deque(maxlen=params.master_run)
         self.ohlc: deque[tuple[float, float, float, float]] = deque(maxlen=5)
-        self.sess_hl = [NaN, NaN]  # session high / low before the bar
+        self.pd_hl = [NaN, NaN]  # previous session's high / low
         # the daily zones, built as the ladder builds them
         self.datr = ZoneAtr(params.d_atr_len, params.atr_method)
         self.day: str | None = None
@@ -244,6 +263,7 @@ class ZoneReader:
     def _new_day(self, bar: Bar, day: str) -> None:
         if self.day is not None:
             self.datr.update(self.dh, self.dl, self.dc)
+            self.pd_hl = [self.dh, self.dl]
         self.day, self.dh, self.dl, self.dc = day, bar.high, bar.low, bar.close
         a = self.datr.value
         self.zones = None if a != a else zone_ladder(bar.open, a, self.p.d_slope)
@@ -258,7 +278,6 @@ class ZoneReader:
         self.trap.reset()
         self.dirs.clear()
         self.ohlc.clear()
-        self.sess_hl = [NaN, NaN]
 
     def _touch(self, bar: Bar) -> tuple[str | None, str | None, bool]:
         """(side, zone, first visit today) of the daily zone the bar overlaps; no side when it
@@ -357,8 +376,6 @@ class ZoneReader:
         self.ranges.append(h - lo)
         self.dirs.append((c > o) - (c < o))
         self.ohlc.append((o, h, lo, c))
-        hi0, lo0 = self.sess_hl
-        self.sess_hl = [h if hi0 != hi0 else max(hi0, h), lo if lo0 != lo0 else min(lo0, lo)]
         return out
 
     def _patterns(self, out: EngineOutput, bar: Bar, t: str, atr: float) -> None:
@@ -367,9 +384,10 @@ class ZoneReader:
             for found in self.pat.step(t, h, lo, c, atr):
                 self._draw(out, found, bar)
         if p.gti_patterns:
-            edges = [x for z in self.zones.values() for x in z] if self.zones else []
-            lows = [*edges, self.sess_hl[1], self.gmw.last_low]
-            highs = [*edges, self.sess_hl[0], self.gmw.last_high]
+            lows, highs = trap_levels(
+                self.zones, (self.pd_hl[0], self.pd_hl[1]),
+                (self.gmw.last_high, self.gmw.last_low), p.trap_pivots,
+            )  # fmt: skip
             tr = self.trap.step(t, h, lo, c, lows, highs, p.eps_atr * atr)
             for m in [*self.flags.step(t, o, h, lo, c), *([tr] if tr else [])]:
                 self._mark(out, m, bar)
@@ -492,7 +510,7 @@ class ZoneReader:
             "ranges": list(self.ranges),
             "dirs": list(self.dirs),
             "ohlc": [list(x) for x in self.ohlc],
-            "sess_hl": pk.enc(self.sess_hl),
+            "pd_hl": pk.enc(self.pd_hl),
             "datr": self.datr.state(),
             "day": self.day,
             "dhlc": pk.enc([self.dh, self.dl, self.dc]),
@@ -519,7 +537,7 @@ class ZoneReader:
         self.dirs.extend(snap["dirs"])
         self.ohlc.clear()
         self.ohlc.extend((x[0], x[1], x[2], x[3]) for x in snap["ohlc"])
-        self.sess_hl = list(pk.dec(snap["sess_hl"]))
+        self.pd_hl = list(pk.dec(snap["pd_hl"]))
         self.datr.load(snap["datr"])
         self.day = snap["day"]
         self.dh, self.dl, self.dc = pk.dec(snap["dhlc"])
