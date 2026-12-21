@@ -73,3 +73,20 @@ after cost) and 2 are positive only on 8–9 trades.** The candle stop now loses
 grid), yet losers still net about −1.5R. Risk is about 5–7 pts, so the 3-pt cost alone costs about 0.5R a trade. Win rates of
 29–33 % sit below the 43–49 % break-even. The reject trigger fires only 6–9 times in 133 sessions.
 **GTI (ladder) goes back to display-only** (the brief said this was the last test before the candle data).
+
+## GTI switches (version 3, `nifty.engines.gti.zones`)
+
+Every switch is off by default. With all of them off, the output equals version 2: pinned by
+`test_ladder.py::test_defaults_reproduce_v2`, which ignores only the identity fields. Fidelity tags: [S] stated by
+GTI, [I] our reading, [G] our guess. All values are PROVISIONAL.
+
+| Rule | Setting (default) | Behaviour |
+|---|---|---|
+| S-01 battlefield | `show_battlefield` off | A neutral box from the Demand zone's top to the Supply zone's bottom, per drawn ladder (id `ladder:<tf>:<start>:battlefield`). |
+| S-03 / S-05 / S-04 state | `show_state` off; `acc_atr` 1.0, `level_r` 0.25, `zone_r` 1.0, `area_span` 2.0, `area_count` 3 | Measured across the drawn ladders only, so it needs the 4H or weekly ladder switched on. It shows as a hidden plot `gti_state` (1 / 2 / 3 = compression of type level / zone / area, −1 = accumulation, 0 = neither, empty with one timeframe) and a panel row naming the overlapping pair. Compression is a buy zone of one timeframe overlapping a sell zone of another; accumulation is the smallest cross-timeframe gap of at least `acc_atr` daily ATRs. Within one timeframe the gap is always about 0.38 ATR, so accumulation is cross-timeframe only. |
+| B-01 golden line source | `golden_src` week_open / fut_vwap_week / vp_poc_week; `vp_bin_pts` 5 | The gold line (`weekly_open` plot) shows the chosen candidate. VWAP and POC weigh the index's hlc3 by futures 1m volume (a proxy), are empty for a week the run entered midway, and are empty when there is no futures volume. |
+| F29 zone to zone (strategy test) | variant "ladder D, target zone to zone (GTI F29)" | Same entries and close-beyond-the-far-edge stop; the target is the near edge of the next zone (demand → supply bottom, demand target → demand bottom, mirror for supply). |
+
+Zone-to-zone result (2026-12-21, `nifty strategy-test --ladder`, 3m, 3-pt cost): 1146 trades, 35 % wins (break-even 39 %),
+−4.67 points a trade, FAIL; 1.7R −4.87, next level −4.16. The zone accuracy gate still fails (6 of 8 dated days), so
+by the rule none of these rows count.

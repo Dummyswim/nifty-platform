@@ -13,11 +13,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+import nifty.engines.gti.zones as gz  # module import: gti.zones imports ladder.zones (cycle)
 import nifty.engines.pinekit as pk
 from nifty.contracts import Bar, EngineOutput, Ev, OverlayElement, PlotSpec
 from nifty.engines.base import register_engine
 from nifty.engines.context import EngineContext
-from nifty.engines.gti.zones import WeekProfile, accumulation_gap, compression, compression_type
 from nifty.engines.ladder.params import LadderParams
 from nifty.engines.ladder.zones import LABEL, ZONES, ZoneAtr, pivot, zone_ladder
 from nifty.engines.pinekit.session import bucket_start
@@ -37,14 +37,14 @@ def gti_state(
     level / zone / area, -1 = accumulation, 0 = neither, None = fewer than two timeframes."""
     if len(sets) < 2:
         return None, "needs a second timeframe (4H or weekly)"
-    ov = compression(sets)
+    ov = gz.compression(sets)
     if ov is not None:
-        t = compression_type(ov, sets, p.level_r, p.zone_r, p.area_span, p.area_count)
+        t = gz.compression_type(ov, sets, p.level_r, p.zone_r, p.area_span, p.area_count)
         pair = f"{TAG[ov.buy_tf]} {LABEL[ov.buy_zone]} / {TAG[ov.sell_tf]} {LABEL[ov.sell_zone]}"
         return {"level": 1, "zone": 2, "area": 3}[t], (
             f"compression ({t}): {pair}, {ov.bot:.1f} - {ov.top:.1f}"
         )
-    g = accumulation_gap(sets, atr_d)
+    g = gz.accumulation_gap(sets, atr_d)
     if g == g and g >= p.acc_atr:
         return -1, f"accumulation: zones {g:.1f} daily ATRs apart"
     return 0, "neither" if g != g else f"neither (zones {g:.1f} daily ATRs apart)"
@@ -112,7 +112,7 @@ class LadderZones:
             "1w": _Zbar("1w", ZoneAtr(params.w_atr_len, m), params.w_slope),
         }
         self.drawn = {"1d": True, "4h": params.ladder_4h, "1w": params.ladder_weekly}
-        self.wp = WeekProfile(params.vp_bin_pts)  # golden-line VWAP / POC of the week
+        self.wp = gz.WeekProfile(params.vp_bin_pts)  # golden-line VWAP / POC of the week
         self.state_txt = ""
 
     # ---- zone-timeframe buckets ---------------------------------------------------------------

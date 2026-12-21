@@ -174,3 +174,12 @@ def test_accumulation_gap_across_timeframes_in_daily_atrs() -> None:
     assert accumulation_gap({"1d": day, "1w": week}, 50.0) == pytest.approx(110 / 50)
     assert math.isnan(accumulation_gap({"1d": day}, 50.0))
     assert math.isnan(accumulation_gap({"1d": day, "1w": week}, math.nan))
+
+
+@pytest.mark.parametrize("mod", ["nifty.engines.gti.zones", "nifty.engines.scalp_map.core"])
+def test_imports_first_without_a_cycle(mod: str) -> None:
+    import subprocess
+    import sys
+
+    r = subprocess.run([sys.executable, "-c", f"import {mod}"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-400:]
