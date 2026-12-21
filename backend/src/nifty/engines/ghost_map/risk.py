@@ -49,20 +49,6 @@ def col_strict(
     return col if n >= (h_min if zv == zv else min(h_min, 3)) else 0
 
 
-def indicator_dir(
-    c: float, vp: dict[str, Any] | None, bb: tuple[float, float, float] | None
-) -> int:
-    """P-02 ranking: yesterday's value area first, then the Bollinger mid; 0 = no opinion."""
-    if vp is not None:
-        if c > vp["vah"]:
-            return 1
-        if c < vp["val"]:
-            return -1
-    if bb is not None:
-        return 1 if c > bb[1] else -1 if c < bb[1] else 0
-    return 0
-
-
 @dataclass(frozen=True)
 class Facts:
     """The bar's state the no-trade rules read (directions: +1 / -1, 0 = none)."""

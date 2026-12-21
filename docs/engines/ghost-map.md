@@ -100,7 +100,7 @@ Defaults give exactly the step 1b output (pinned by `tests/unit/engines/ghost_ma
   VAL / POC with the low at the lower Bollinger band and RSI under `rsi_lo` and rising; mirror).
 - **Gate:** I-01 strict colour (`h_min` of zone, body, wick, volume), I-05 fuel as `inst` (`fuel_inst`), I-08
   session bubble bias as a score item (`bubble_score`), I-10 veto (`be_veto`), I-11 mixed cluster veto
-  (`use_i11`), B-07 full set with the P-02 indicator conflict (`mixed_full`), A7 `c_bb` (`bb_score`), S-06 tight
+  (`use_i11`), B-07 full set (`mixed_full`: valid bubbles, LVT, BE; the candle outranks indicators, P-02), A7 `c_bb` (`bb_score`), S-06 tight
   value area and S-08 squeeze / flat feeding the phase (`vp_comp`, `bb_phase`).
 - **Data:** the flow detectors (`gti.flow` Retest, EndOfLeg, BubbleCheck, Cluster) run only on bars with
   futures ticks. The volume profile uses futures volume, else tick buy + sell; without either, or with

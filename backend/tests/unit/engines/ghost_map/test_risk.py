@@ -256,15 +256,6 @@ def test_col_strict_needs_h_min_hidden_conditions() -> None:
     assert col_strict(3, h_min=4, **kw) == 3  # yellow is not institutional buying / selling
 
 
-def test_indicator_opinion_follows_the_ranking() -> None:
-    from nifty.engines.ghost_map.risk import indicator_dir
-
-    vp = {"poc": 100.0, "val": 95.0, "vah": 105.0}
-    assert indicator_dir(106.0, vp, (90.0, 110.0, 130.0)) == 1  # VP first: above the value area
-    assert indicator_dir(100.0, vp, (90.0, 98.0, 106.0)) == 1  # inside: Bollinger mid decides
-    assert indicator_dir(100.0, None, None) == 0
-
-
 def test_col_strict_without_volume_judges_the_three_it_can_see() -> None:
     """Minor fix: on proxy bars zv is n/a, so h4 cannot be judged; h_min caps at the other three."""
     from nifty.engines.ghost_map.risk import col_strict

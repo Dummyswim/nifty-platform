@@ -112,16 +112,16 @@ def _bar(i: int, c: float = 100.0) -> Any:
 def test_cluster_counts_valid_bubbles_only() -> None:
     """Minor fix (I-07): buying bubbles that never get a blue bar are not cluster signals."""
     core = _core(use_i11=True)
-    hits = [h for i in range(4) for h in core._flow2(_bar(i), 0, 0.0, 10.0, 0, 5.0, False, None)]
+    hits = [h for i in range(4) for h in core._flow2(_bar(i), 0, 0.0, 10.0, 5.0, False)]
     assert not [h for h in hits if h.kind == "cluster"]
 
 
 def test_late_valid_bubble_marks_its_own_bar() -> None:
     """Minor fix: a bubble confirmed by the next bar's blue marks the bubble's bar in B-07."""
     core = _core(mixed_full=True)
-    core._flow2(_bar(0), 0, 0.0, 10.0, 0, 5.0, False, None)  # buying bubble, not yet valid
+    core._flow2(_bar(0), 0, 0.0, 10.0, 5.0, False)  # buying bubble, not yet valid
     core.g["mix"] = [[101.0, 99.0, False, False, 0]]  # bar 0 as _gate_state left it
-    core._flow2(_bar(1), 1, 0.0, 0.0, 0, 5.0, False, None)  # blue: bar 0's bubble is valid
+    core._flow2(_bar(1), 1, 0.0, 0.0, 5.0, False)  # blue: bar 0's bubble is valid
     assert core.g["mix"][-1][2] is True and core.g["mx"][0] is False
 
 
@@ -160,3 +160,12 @@ def test_bollinger_15m_is_na_above_15m(mkt: tuple[list[Bar], Flow]) -> None:
     assert r.panel is not None
     row = next(x for x in r.panel["rows"] if x["label"] == "Bollinger (15m)")
     assert row["value"] == "n/a (chart above 15m)"
+
+
+def test_candle_wins_over_indicators_in_mixed_full() -> None:
+    """User 2026-12-21 (P-02): the candle outranks the indicators, so a candle read against the
+    Bollinger mid is not a mixed signal."""
+    core = _core(mixed_full=True)
+    core.vp_prev = {"poc": 120.0, "val": 115.0, "vah": 125.0}  # close 100 under the value area
+    core._flow2(_bar(0), 0, 0.0, 0.0, 5.0, False)
+    assert core.g["mx"] == [False, False]

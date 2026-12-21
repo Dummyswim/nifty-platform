@@ -39,7 +39,6 @@ from nifty.engines.ghost_map.risk import (
     Facts,
     Sub,
     col_strict,
-    indicator_dir,
     reasons,
     score,
 )
@@ -395,7 +394,7 @@ class GhostCore:
             sup=[z[k] for z in sets.values() for k in gz.SELLZ],
             win_end=self._win_end(b.t, b.t_end, midnight), stopped=self._stopped(b, closed),
             tick=self._tick(b, col, zd, zv, read, atr, at_buy, at_sell),
-            flow2=self._flow2(b, col, zd, zv, read, atr, at_sell, bb), vp_prev=self.vp_prev,
+            flow2=self._flow2(b, col, zd, zv, atr, at_sell), vp_prev=self.vp_prev,
             seg=seg, bb=bb, rsi=rsi, rsi_prev=self.rsi_prev,
         )  # fmt: skip
         sc = self._trades(b, x, midnight, ph, st, cls, gl, mag, unstructured, stall, comp, proxy,
@@ -692,8 +691,8 @@ class GhostCore:
                 ))  # fmt: skip
         return po.seg
 
-    def _flow2(self, b: BarIn, col: int, zd: float, zv: float, read: int, atr: float,
-               at_sell: bool, bb: tuple[float, float, float] | None) -> list[Hit]:  # fmt: skip
+    def _flow2(self, b: BarIn, col: int, zd: float, zv: float, atr: float,
+               at_sell: bool) -> list[Hit]:  # fmt: skip
         """Phase 2 tick detectors (I-07..I-11), only when a Phase 2 flow switch is on and the bar
         has ticks; the I-10 vetoes, the I-11 countdown and the B-07 extras they feed."""
         p, g, c = self.p, self.g, b.c
@@ -705,7 +704,6 @@ class GhostCore:
         g["mx"] = [False, False]
         if not self.p2_flow or b.flow is None:
             return []
-        conflict = read != 0 and indicator_dir(c, self.vp_prev, bb) == -read  # P-02, ticks only
         fb = Fb(b.t, b.o, b.h, b.lo, c, col, zd, zv)
         hits = self.retest.step(fb, atr, at_sell)
         for e in self.end.step(fb):
@@ -736,8 +734,8 @@ class GhostCore:
             elif x.kind == "cluster" and x.side == 0:
                 g["clmix"] = p.cluster_bars
         if p.mixed_full:
-            g["mx"] = [conflict or 1 in now or ("lvt", 1) in ks,
-                       conflict or -1 in now or ("be", -1) in ks]  # fmt: skip
+            # P-02: the candle outranks indicators, so an indicator disagreeing is not mixed
+            g["mx"] = [1 in now or ("lvt", 1) in ks, -1 in now or ("be", -1) in ks]
             if g["mix"]:  # a late bubble marks its own (the previous) bar in the B-07 window
                 g["mix"][-1][2] = g["mix"][-1][2] or 1 in late
                 g["mix"][-1][3] = g["mix"][-1][3] or -1 in late
