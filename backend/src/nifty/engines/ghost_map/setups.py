@@ -71,6 +71,13 @@ class Ctx:
     win_end: datetime | None  # end of today's entry window
     stopped: dict[str, Any] | None  # a trade stopped out on this bar {d, h, l}
     tick: list[Hit] = field(default_factory=list)  # gti.flow hits (tick rules)
+    # Phase 2
+    flow2: list[Hit] = field(default_factory=list)  # lvt, st, be, se, cluster hits
+    vp_prev: dict[str, Any] | None = None  # yesterday's {poc, val, vah}
+    seg: dict[str, Any] | None = None  # a half-session finished on this bar {shape, low, high}
+    bb: tuple[float, float, float] | None = None  # chart Bollinger (lower, mid, upper)
+    rsi: float = NaN
+    rsi_prev: float = NaN
 
 
 @dataclass(frozen=True)
@@ -86,6 +93,7 @@ class Cand:
     oco: str | None = None
     until_window: bool = False  # lives to the window's end instead of stop_ttl bars
     need_plus: int = 0  # extra confirmations needed (T-04, I-02)
+    ttl: int | None = None  # bars the stop order lives (None: stop_ttl)
 
 
 class Setups:
@@ -101,6 +109,8 @@ class Setups:
         self.g07: list[Any] | None = None  # [d, pre-gap close, bars left]
         self.x11: dict[str, Any] | None = None
         self.i03: list[Any] | None = None  # [d, stop, bars left]
+        self.arm: dict[str, int] = {}  # Phase 2: lvt / st / cl+ / cl- -> bars left
+        self.seg: dict[str, Any] | None = None  # the last finished half-session (S-09)
 
     def new_day(self) -> None:
         """Intraday sequences end with the session (B-05). Swing (C-12) and gap (G-06) state spans
@@ -108,6 +118,7 @@ class Setups:
         self.hist.clear()
         self.c09 = self.c08 = self.t13 = self.g07 = self.x11 = self.i03 = None
         self.visit = {}
+        self.arm = {}  # LVT / ST / cluster arming is intraday; S-09 halves may span sessions
 
     # ---- per bar ------------------------------------------------------------------------------
     def step(self, x: Ctx) -> list[Cand]:
@@ -186,6 +197,7 @@ class Setups:
         self._t13(x, add, up)
         self._gaps(x, add, dn)
         self._tick(x, add, up, dn)
+        self._phase2(x, add, up, dn)
         self.hist.append([x.t.isoformat(), x.o, x.h, x.lo, x.c, x.col])
         return out
 
@@ -422,14 +434,78 @@ class Setups:
                     stop = bar[3] - p.sl_buf if h.side > 0 else bar[2] + p.sl_buf
                     self.i03 = [h.side, stop, p.i03_wait]
 
+    def _phase2(self, x: Ctx, add: Add, up: Lvl, dn: Lvl) -> None:
+        """Phase 2 (switches off by default). I-09: an LVT arms longs and an ST arms the st_dir
+        side for arm_bars bars; a W (M) breakout then enters at its neck (a short needs one more,
+        T-04). X-04: an LVT and a bull cluster armed, then a W (mirror: ST with st_dir -1, a bear
+        cluster, an M). I-10: a buying end places a sell stop at its low for be_bars bars, stop
+        sl_buf over its high (selling end mirrors). S-09: two finished half-sessions shaped b and P
+        (either order) place OCO stops at their joint range; the leg against the order's bias
+        (b then P = +1) needs one more. IR-02: a touch of yesterday's VAL or POC with the low at
+        the lower band and RSI under rsi_lo and rising: stop at the high (mirror at VAH)."""
+        p, a = self.p, self.arm
+        for k in list(a):
+            a[k] -= 1
+            if a[k] <= 0:
+                del a[k]
+        for h in x.flow2:
+            if h.kind == "lvt":
+                a["lvt"] = p.arm_bars
+            elif h.kind == "st":
+                a["st"] = p.arm_bars
+            elif h.kind == "cluster" and h.side:
+                a["cl+" if h.side > 0 else "cl-"] = p.arm_bars
+            elif h.kind in ("be", "se") and p.use_i10:
+                d = h.side
+                trig = x.lo if d < 0 else x.h
+                stop = x.h + p.sl_buf if d < 0 else x.lo - p.sl_buf
+                add("I-10", d, "FADE", trig, stop, dn(trig) if d < 0 else up(trig), ttl=p.be_bars)
+        for f in x.found:
+            if f.fake:
+                continue
+            if f.top:
+                stop, tgt = f.neck + 0.5 * (f.pts[-2][1] - f.neck), dn(f.neck)
+                st_short = "st" in a and p.st_dir == -1
+                if p.use_i09 and st_short:
+                    add("I-09", -1, "FADE", f.neck, stop, tgt, need_plus=1)
+                if p.use_x04 and st_short and "cl-" in a:
+                    add("X-04", -1, "FADE", f.neck, stop, tgt, need_plus=1)
+            else:
+                stop, tgt = f.neck - 0.5 * (f.neck - f.low), up(f.neck)
+                arm_long = "lvt" in a or ("st" in a and p.st_dir == 1)
+                if p.use_i09 and arm_long:
+                    add("I-09", 1, "FADE", f.neck, stop, tgt)
+                if p.use_x04 and "lvt" in a and "cl+" in a:
+                    add("X-04", 1, "FADE", f.neck, stop, tgt)
+        if x.seg is not None:
+            prev, self.seg = self.seg, x.seg
+            pair = {prev["shape"], x.seg["shape"]} if prev else set()
+            if p.use_s09 and prev is not None and pair == {"b", "P"}:
+                lo, hi = min(prev["low"], x.seg["low"]), max(prev["high"], x.seg["high"])
+                bias = 1 if prev["shape"] == "b" else -1
+                oco = f"S-09:{x.t.isoformat()}"
+                add("S-09", 1, "BREAK", hi, lo, up(hi), oco=oco, need_plus=int(bias < 0))
+                add("S-09", -1, "BREAK", lo, hi, dn(lo), oco=oco, need_plus=int(bias > 0))
+        vp, bb = x.vp_prev, x.bb
+        if p.use_ir02 and vp is not None and bb is not None and x.rsi == x.rsi:
+            tol = p.touch_atr * x.atr if x.atr == x.atr else 0.0
+            near = lambda lv: x.lo - tol <= lv <= x.h + tol  # noqa: E731
+            if (near(vp["val"]) or near(vp["poc"])) and x.lo <= bb[0] and x.rsi < p.rsi_lo \
+                    and x.rsi > x.rsi_prev:  # fmt: skip
+                add("IR-02", 1, "FADE", x.h, x.lo - p.sl_buf, up(x.h))
+            elif (near(vp["vah"]) or near(vp["poc"])) and x.h >= bb[2] and x.rsi > p.rsi_hi \
+                    and x.rsi < x.rsi_prev:  # fmt: skip
+                add("IR-02", -1, "FADE", x.lo, x.h + p.sl_buf, dn(x.lo))
+
     # ---- snapshot -----------------------------------------------------------------------------
     def state(self) -> dict[str, Any]:
         return deepcopy({"hist": [list(b) for b in self.hist], "c09": self.c09,
                          "c08": self.c08, "visit": self.visit, "c12": self.c12, "t13": self.t13,
                          "g06": self.g06, "g07": self.g07, "x11": self.x11,
-                         "i03": self.i03})  # fmt: skip
+                         "i03": self.i03, "arm": self.arm, "seg": self.seg})  # fmt: skip
 
     def load(self, st: dict[str, Any]) -> None:
         self.hist = deque((list(b) for b in st["hist"]), maxlen=30)
         for k in ("c09", "c08", "visit", "c12", "t13", "g06", "g07", "x11", "i03"):
             setattr(self, k, deepcopy(st[k]))
+        self.arm, self.seg = deepcopy(st.get("arm", {})), deepcopy(st.get("seg"))

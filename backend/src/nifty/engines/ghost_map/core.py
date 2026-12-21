@@ -688,7 +688,8 @@ class GhostCore:
                proxy: bool) -> dict[str, Any]:  # fmt: skip
         return {"setup": cd.setup, "d": cd.d, "entry": cd.entry, "trigger": cd.trigger,
                 "stop": cd.stop, "target": cd.target,
-                "ttl": 10_000 if cd.until_window else self.p.stop_ttl, "until": win_end,
+                "ttl": 10_000 if cd.until_window else cd.ttl or self.p.stop_ttl,
+                "until": win_end,
                 "close_stop": cd.close_stop, "sig": b.t.isoformat(), "oco": cd.oco,
                 "score": sc, "proxy": proxy}  # fmt: skip
 

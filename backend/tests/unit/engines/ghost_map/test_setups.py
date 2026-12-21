@@ -247,3 +247,62 @@ def test_state_is_a_copy_not_the_live_objects() -> None:
     before = deepcopy(st)
     s.step(cx(1, read=1, at_buy=True, h=130.0))
     assert st == before
+
+
+# ---- Phase 2 (switches off by default) ----------------------------------------------------------
+W_OK = MWFound(False, (("a", 1.0),), 100.0, ((0.0, 0.0), (0.0, 0.0)), False, False, 90.0)
+M_OK = MWFound(True, (("a", 95.0), ("b", 110.0), ("c", 100.0)), 100.0,
+               ((0.0, 0.0), (0.0, 0.0)), False, False, NAN)  # fmt: skip
+
+
+def test_phase_2_setups_are_off_by_default() -> None:
+    lvt = Hit("lvt", 1, 95.0, T0)
+    be = Hit("be", -1, 104.0, T0)
+    rows = [cx(0, flow2=[lvt, be]), cx(1, found=[W_OK])]
+    assert {c.setup for c in run(rows)} <= {"T-05"}
+
+
+def test_i09_lvt_then_w_long_and_st_then_m_short() -> None:
+    rows = [cx(0, flow2=[Hit("lvt", 1, 95.0, T0)]), cx(1, found=[W_OK])]
+    c = one(rows, "I-09", use_i09=True)
+    assert (c.d, c.trigger, c.stop, c.target) == (1, 100.0, 95.0, 115.0)
+    rows = [cx(0, flow2=[Hit("st", 0, 112.0, T0)]), cx(1, found=[M_OK])]
+    c = one(rows, "I-09", use_i09=True, st_dir=-1)
+    assert (c.d, c.trigger, c.stop, c.need_plus) == (-1, 100.0, 105.0, 1)
+    assert [x for x in run(rows, use_i09=True) if x.setup == "I-09"] == []  # st_dir +1: no short
+
+
+def test_x04_cluster_and_lvt_then_w() -> None:
+    rows = [cx(0, flow2=[Hit("lvt", 1, 95.0, T0)]), cx(1, flow2=[Hit("cluster", 1, 96.0, T0)]),
+            cx(2, found=[W_OK])]  # fmt: skip
+    c = one(rows, "X-04", use_x04=True)
+    assert (c.d, c.trigger, c.stop, c.target) == (1, 100.0, 95.0, 115.0)
+    assert [x for x in run(rows[1:], use_x04=True) if x.setup == "X-04"] == []  # no LVT
+
+
+def test_i10_buying_end_short_on_its_break() -> None:
+    c = one([cx(0, h=104.0, lo=101.0, flow2=[Hit("be", -1, 104.0, T0)])], "I-10", use_i10=True)
+    assert (c.d, c.trigger, c.stop, c.target, c.ttl) == (-1, 101.0, 106.0, 85.0, 5)
+    c = one([cx(0, h=99.0, lo=96.0, flow2=[Hit("se", 1, 96.0, T0)])], "I-10", use_i10=True)
+    assert (c.d, c.trigger, c.stop) == (1, 99.0, 94.0)
+
+
+def test_s09_b_then_p_box_break() -> None:
+    b = {"shape": "b", "low": 98.0, "high": 104.0, "poc": 99.0}
+    pp = {"shape": "P", "low": 99.0, "high": 106.0, "poc": 105.0}
+    got = [c for c in run([cx(0, seg=b), cx(1, seg=pp)], use_s09=True) if c.setup == "S-09"]
+    assert [(c.d, c.trigger, c.stop, c.target, c.need_plus) for c in got] == [
+        (1, 106.0, 98.0, 115.0, 0),
+        (-1, 98.0, 106.0, 85.0, 1),
+    ]
+    assert got[0].oco == got[1].oco is not None
+    d = {"shape": "D", "low": 99.0, "high": 106.0, "poc": 102.0}
+    assert run([cx(0, seg=b), cx(1, seg=d)], use_s09=True) == []
+
+
+def test_ir02_value_area_band_and_rsi() -> None:
+    vp = {"poc": 102.0, "val": 99.2, "vah": 108.0}
+    x = cx(0, lo=99.0, h=101.0, vp_prev=vp, bb=(99.5, 103.0, 106.5), rsi=35.0, rsi_prev=32.0)
+    c = one([x], "IR-02", use_ir02=True)
+    assert (c.d, c.trigger, c.stop, c.target) == (1, 101.0, 97.0, 115.0)
+    assert run([replace(x, rsi_prev=38.0)], use_ir02=True) == []  # RSI falling
