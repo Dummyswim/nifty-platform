@@ -203,7 +203,7 @@ class GhostCore:
         self.retest = Retest(p.retest_atr, p.touch_atr, p.lvt_zv, p.st_zd)
         self.end = EndOfLeg(p.swing_len, p.end_bars, p.end_div, p.end_wick, p.k)
         self.bub, self.cl = BubbleCheck(p.bias_min), Cluster(p.cluster_bars, p.cluster_atr)
-        self.prof = Profile(p.vp_bin_pts, p.vp_hist, p.vp_min, p.vp_pct)
+        self.prof = Profile(p.vp_bin_pts, p.vp_hist, p.vp_min, p.vp_pct, p.vp_cover)
         self.bands = Bands(p.bb_len, p.bb_mult)
         self.bb15 = Bb15(p.bb_len, p.bb_mult, p.bb15_hist, p.bb15_min, p.bb15_pct,
                          p.bb_slope_bars, p.bb_flat_atr, p.bb_touch_bars)  # fmt: skip
@@ -644,9 +644,9 @@ class GhostCore:
         if p.use_x08 or p.fuel_inst:
             fh = self.fuel.step(fb, side)
             hits += fh
-            if side is None:
+            if side is None or b.flow is None:  # I-05 as c_inst: tick bars only
                 g["fuel"] = [0, 0]
-            for x in fh:
+            for x in fh if b.flow is not None else ():
                 if x.kind == "fuel_n":
                     g["fuel"][0 if x.side > 0 else 1] = x.extra["n"]
         g["sweep"] = max(0, g["sweep"] - 1)
@@ -687,10 +687,10 @@ class GhostCore:
         if g["se"] is not None and col == BLACK and c < g["se"]:
             g["se"] = None
         g["clmix"] = max(0, g["clmix"] - 1)
-        conflict = read != 0 and indicator_dir(c, self.vp_prev, bb) == -read  # P-02
-        g["mx"] = [p.mixed_full and conflict] * 2
+        g["mx"] = [False, False]
         if not self.p2_flow or b.flow is None:
             return []
+        conflict = read != 0 and indicator_dir(c, self.vp_prev, bb) == -read  # P-02, ticks only
         fb = Fb(b.t, b.o, b.h, b.lo, c, col, zd, zv)
         hits = self.retest.step(fb, atr, at_sell)
         for e in self.end.step(fb):

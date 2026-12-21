@@ -288,6 +288,7 @@ class GhostParams(EngineParams):
     vp_hist: int = Field(60, ge=5, le=500, title="S-06 tightness over sessions [S]")
     vp_min: int = Field(20, ge=2, le=500, title="S-06 sessions before a rank [G] [PROVISIONAL]")
     vp_pct: float = Field(20.0, ge=0, le=100, title="S-06 tight at most (percentile) [S]")
+    vp_cover: float = Field(0.9, gt=0, le=1, title="S-06 share of bars with volume a profile needs")
     rsi_len: int = Field(14, ge=2, le=200, title="IR-02 RSI length [S]")
     rsi_lo: float = Field(40.0, ge=0, le=100, title="IR-02 long: RSI under [G] [PROVISIONAL]")
     rsi_hi: float = Field(60.0, ge=0, le=100, title="IR-02 short: RSI over [G] [PROVISIONAL]")

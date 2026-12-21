@@ -94,3 +94,13 @@ def test_state_round_trips() -> None:
     c = Bb15(5, 2.0, 20, 5, 20.0, 3, 0.05, 10)
     c.load(b.state())
     assert c.update("d:50", 1, 1, 1, 5.0) == b.update("d:50", 1, 1, 1, 5.0)
+
+
+def test_profile_with_partial_volume_is_na() -> None:
+    """Review fix: a half / session with volume on too few of its bars gives no shape and no value
+    area (a part-day profile would read too tight), and adds nothing to the history."""
+    p = Profile(bin_pts=5.0, hist=60, min_sessions=2, min_cover=0.9)
+    feed(p, "d1", 0, [(100.0, 5.0), (110.0, 0.0), (120.0, 0.0)])  # 1 of 3 bars has volume
+    got = feed(p, "d2", 0, [(100.0, 1.0)])
+    assert [x for x in got if "poc" in x] == [] and [x["shape"] for x in got] == [None]
+    assert list(p.hist) == []

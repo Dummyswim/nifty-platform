@@ -6,7 +6,8 @@
   (S-09: P when the POC sits in the top third of its range, b in the bottom third, else D); a
   finished session gives POC / VAL / VAH, q = (VAH - VAL) / ATR_D and `tight` = q at or under the
   20th percentile of the last `hist` sessions (n/a before `min_sessions`). No volume: n/a, never a
-  guessed profile.
+  guessed profile; volume on fewer than `min_cover` of a half's (session's) bars: n/a too (a
+  part-day profile would read too tight).
 - `Bands`: Bollinger(20, 2) on chart closes (A7 c_bb, IR-02).
 - `Bb15`: Bollinger on 15m buckets (S-08): `squeeze` when the band width ranks in its lowest
   `pct` % of the last `hist` buckets, `flat` when the mid barely moves (`flat_atr` ATR over
@@ -52,8 +53,9 @@ class ProfileOut:
 
 class Profile:
     def __init__(self, bin_pts: float, hist: int = 60, min_sessions: int = 20,
-                 pct: float = 20.0) -> None:  # fmt: skip
-        self.bin, self.min_n, self.pct = bin_pts, min_sessions, pct
+                 pct: float = 20.0, min_cover: float = 0.9) -> None:  # fmt: skip
+        self.bin, self.min_n, self.pct, self.min_cover = bin_pts, min_sessions, pct, min_cover
+        self.hn, self.sn = [0, 0], [0, 0]  # [bars, bars with volume] of the half, the session
         self.hist: deque[float] = deque(maxlen=hist)
         self.key: list[Any] | None = None  # [day, half]
         self.sbins: dict[int, float] = {}
@@ -65,7 +67,12 @@ class Profile:
 
     def _seg(self) -> dict[str, Any]:
         va = value_area(self.hbins)
-        if va is None or self.hl is None or self.hl[1] <= self.hl[0]:
+        if (
+            va is None
+            or self.hn[1] < self.min_cover * self.hn[0]
+            or self.hl is None
+            or self.hl[1] <= self.hl[0]
+        ):
             return {"shape": None}
         lo, hi = self.hl
         poc = (va[0] + 0.5) * self.bin
@@ -75,7 +82,7 @@ class Profile:
 
     def _sess(self, atr_d: float) -> dict[str, Any] | None:
         va = value_area(self.sbins)
-        if va is None:
+        if va is None or self.sn[1] < self.min_cover * self.sn[0]:
             return None
         poc, val, vah = (va[0] + 0.5) * self.bin, va[1] * self.bin, (va[2] + 1) * self.bin
         q = (vah - val) / atr_d if atr_d == atr_d and atr_d > 0 else NaN
@@ -92,12 +99,15 @@ class Profile:
         out = ProfileOut()
         if self.key is not None and [day, half] != self.key:
             out.seg = self._seg()
-            self.hbins, self.hl = {}, None
+            self.hbins, self.hl, self.hn = {}, None, [0, 0]
             if day != self.key[0]:
                 out.sess = self._sess(atr_d)
-                self.sbins = {}
+                self.sbins, self.sn = {}, [0, 0]
         self.key = [day, half]
         self.hl = [lo, h] if self.hl is None else [min(self.hl[0], lo), max(self.hl[1], h)]
+        has = vol is not None and vol > 0
+        self.hn = [self.hn[0] + 1, self.hn[1] + has]
+        self.sn = [self.sn[0] + 1, self.sn[1] + has]
         if vol is not None and vol > 0:
             k = self._k((h + lo + c) / 3)
             self.sbins[k] = self.sbins.get(k, 0.0) + vol
@@ -107,7 +117,8 @@ class Profile:
     def state(self) -> dict[str, Any]:
         return {"hist": list(self.hist), "key": self.key,
                 "sb": {str(k): v for k, v in self.sbins.items()},
-                "hb": {str(k): v for k, v in self.hbins.items()}, "hl": self.hl}  # fmt: skip
+                "hb": {str(k): v for k, v in self.hbins.items()}, "hl": self.hl,
+                "hn": self.hn, "sn": self.sn}  # fmt: skip
 
     def load(self, st: dict[str, Any]) -> None:
         self.hist = deque(st["hist"], maxlen=self.hist.maxlen)
@@ -115,6 +126,7 @@ class Profile:
         self.sbins = {int(k): v for k, v in st["sb"].items()}
         self.hbins = {int(k): v for k, v in st["hb"].items()}
         self.hl = None if st["hl"] is None else list(st["hl"])
+        self.hn, self.sn = list(st["hn"]), list(st["sn"])
 
 
 class Bands:

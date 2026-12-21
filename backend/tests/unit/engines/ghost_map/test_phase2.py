@@ -68,3 +68,26 @@ def test_h_min_strips_colours(mkt: tuple[list[Bar], Flow]) -> None:
     n4 = sum(p["gm_color"] is not None
              for _, p in run(bars, ff, show_colors=True, h_min=4).plots)  # fmt: skip
     assert n4 < n0
+
+
+def test_mixed_full_is_silent_without_ticks(mkt: tuple[list[Bar], Flow]) -> None:
+    """Review fix: the P-02 conflict is part of the [flow] B-07 set, so no ticks = no change."""
+    bars, _ = mkt
+    a, b = run(bars, None, min_conf=1), run(bars, None, min_conf=1, mixed_full=True)
+    key = [(e.event_type, e.bar_start_utc, e.payload) for e in a.events]
+    assert key == [(e.event_type, e.bar_start_utc, e.payload) for e in b.events]
+
+
+def test_fuel_inst_never_counts_proxy_bars() -> None:
+    """Review fix: proxy SELL candles (code 2) in a buy zone are not tick fuel."""
+    from datetime import UTC, datetime, timedelta
+
+    from nifty.engines.ghost_map.core import BarIn, GhostCore
+
+    core = GhostCore(GhostParams.model_validate({"fuel_inst": True}))
+    t = datetime(2026, 12, 1, 4, 0, tzinfo=UTC)
+    for i in range(5):
+        b = BarIn(t + timedelta(minutes=3 * i), t + timedelta(minutes=3 * i + 3), "2026-12-01",
+                  t + timedelta(hours=6), "x", 100.0, 101.0, 98.0, 98.5, None, None)  # fmt: skip
+        core._tick(b, 2, float("nan"), float("nan"), -1, 5.0, True, False)
+    assert core.g["fuel"] == [0, 0]

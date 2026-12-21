@@ -103,8 +103,9 @@ Defaults give exactly the step 1b output (pinned by `tests/unit/engines/ghost_ma
   (`use_i11`), B-07 full set with the P-02 indicator conflict (`mixed_full`), A7 `c_bb` (`bb_score`), S-06 tight
   value area and S-08 squeeze / flat feeding the phase (`vp_comp`, `bb_phase`).
 - **Data:** the flow detectors (`gti.flow` Retest, EndOfLeg, BubbleCheck, Cluster) run only on bars with
-  futures ticks. The volume profile uses futures volume, else tick buy + sell; without either it is n/a and S-09
-  / IR-02 / `vp_comp` never fire. Bollinger and RSI use index closes and work on every session.
+  futures ticks. The volume profile uses futures volume, else tick buy + sell; without either, or with
+  volume on fewer than `vp_cover` (90 %) of its bars, it is n/a and S-09 / IR-02 / `vp_comp` never fire.
+  Bollinger and RSI use index closes and work on every session.
 - **Outputs:** `gm:vp:<day>` zone (yesterday's value area, `show_profile`); panel rows "Bollinger (15m)",
   "Value area (yesterday)", "Bubbles (session net)" when their switches are on; no-trade reasons "I-10 buying
   end", "I-10 selling end", "I-11 mixed cluster"; score items "bb", "bubbles".

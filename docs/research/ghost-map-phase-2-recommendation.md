@@ -75,7 +75,7 @@ exactly as before.**
 | Bollinger as a confirmation (`bb_score`) | 19 | 79 | +7.80 | EDGE NOT ESTABLISHED |
 | Bollinger feeding the phase (`bb_phase`) | 15 | 80 | +9.77 | identical to defaults |
 | Volume-profile rules (`use_s09`, `use_ir02`, `vp_comp`) | 15 | 80 | +9.77 | identical: no volume on these days |
-| Flow rules (all tick rules on) | 1 | 100 | +2.00 | EDGE NOT ESTABLISHED |
+| Flow rules (all tick rules on) | 15 | 80 | +9.77 | identical: no ticks on these days |
 
 Every "futures flow" row (the 16 sessions with ticks, 2026-11-29 to 2026-12-21) has **0 trades**, defaults
 included.
@@ -88,12 +88,10 @@ What this means:
   label on some bars, but none of the 15 trades sat on such a bar.
 - **The volume-profile rules** need futures volume. We only have that for the last 16 sessions, so on the other
   734 days they simply do not run. That is by design: no volume means no profile, never a guessed one.
-- **The flow rules** cut 15 trades to 1 even on days with no ticks. That is because one part of the bundle, the
-  "full mixed-signals" switch (`mixed_full`), also uses the Bollinger middle line: when a candle reads up but price
-  sits on the other side of the middle line (or the other way round), it counts as a conflict and blocks the
-  trade. That happens on most bars, so the switch blocks almost everything (about 14,000 candidate trades marked
-  "mixed signals"). Treat it as very strict, not as a finding.
-- **On the 16 tick sessions** the new setups do show up: about 130 Phase 2 trade ideas (I-10 113, IR-02 8, S-09 8,
+- **The flow rules** change nothing on days without ticks, as intended: they need real buyer / seller volume.
+  (A first run showed 15 trades cut to 1 because the "full mixed-signals" switch also checked the candle against
+  the Bollinger middle line on every day. The final review caught it; that check now runs only on tick days.)
+- **On the 16 tick sessions** the new setups do show up: about 130 Phase 2 trade ideas (I-10 113, S-09 8, IR-02 6,
   I-09 1; X-04 none). All were blocked, mostly because the confirmation score was too low, then mixed signals.
   That is a description of what the rules see, not a test: 16 days is far too few.
 
