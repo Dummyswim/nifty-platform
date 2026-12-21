@@ -131,6 +131,7 @@ class GhostCore:
         self.prev_swing: list[Any] | None = None
         self.leg_hi = self.leg_lo = NaN
         self.leg_up = 0  # bars since the last swing low with closes above it
+        self.recent: deque[tuple[float, float]] = deque(maxlen=p.swing_len + 1)  # (h, l)
         self.last_sweep = -999
         self.last_yellow: datetime | None = None
         self.comp: dict[str, Any] | None = None  # today's compression (decided on bar 1)
@@ -170,6 +171,7 @@ class GhostCore:
         return code, NaN, NaN, True
 
     def _swings(self, b: BarIn) -> None:
+        self.recent.append((b.h, b.lo))  # the pivot bar and the bars confirming it
         sh, sl = self.ph.update(b.h), self.pl.update(b.lo)
         for is_high, v in ((True, sh), (False, sl)):
             if v != v:
@@ -177,10 +179,10 @@ class GhostCore:
             lst = self.swing_hl[0 if is_high else 1]
             lst[:] = [*lst[-1:], v]
             self.prev_swing, self.last_swing = self.last_swing, [is_high, v]
-            if is_high:
-                self.leg_lo = v
+            if is_high:  # the new leg down starts at the pivot bar: its low since then
+                self.leg_lo = min(x[1] for x in self.recent)
             else:
-                self.leg_hi, self.leg_up = v, self.p.swing_len
+                self.leg_hi, self.leg_up = max(x[0] for x in self.recent), self.p.swing_len
         self.leg_hi = b.h if self.leg_hi != self.leg_hi else max(self.leg_hi, b.h)
         self.leg_lo = b.lo if self.leg_lo != self.leg_lo else min(self.leg_lo, b.lo)
         sl_price = self.swing_hl[1][-1] if self.swing_hl[1] else NaN
@@ -461,6 +463,7 @@ class GhostCore:
             "ohlc": [list(x) for x in self.ohlc], "win": [pk.enc(list(x)) for x in self.win],
             "swing_hl": [list(x) for x in self.swing_hl], "last_swing": self.last_swing,
             "prev_swing": self.prev_swing, "leg_up": self.leg_up, "last_sweep": self.last_sweep,
+            "recent": [list(x) for x in self.recent],
             "last_yellow": ly, "comp": self.comp, "first_phase": self.first_phase,
             "dtype": self.dtype,
             "state_key": None if self.state_key is None else list(self.state_key),
@@ -494,6 +497,7 @@ class GhostCore:
         self.swing_hl = [list(x) for x in st["swing_hl"]]
         self.last_swing, self.prev_swing = st["last_swing"], st["prev_swing"]
         self.leg_up, self.last_sweep = st["leg_up"], st["last_sweep"]
+        self.recent = deque(((x[0], x[1]) for x in st["recent"]), maxlen=self.p.swing_len + 1)
         ly = st["last_yellow"]
         self.last_yellow = None if ly is None else datetime.fromisoformat(ly)
         self.comp, self.first_phase, self.dtype = st["comp"], st["first_phase"], st["dtype"]

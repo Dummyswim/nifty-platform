@@ -163,3 +163,19 @@ def test_compression_needs_the_first_bar_near_the_overlap() -> None:
     assert in_overlap(100.0, 110.0, 114.9, atr=10, k=0.5)  # within 0.5 ATR above
     assert not in_overlap(100.0, 110.0, 116.0, atr=10, k=0.5)
     assert not in_overlap(100.0, 110.0, 104.0, atr=float("nan"), k=0.5)
+
+
+def test_leg_high_keeps_the_bars_between_a_pivot_and_its_confirmation() -> None:
+    from nifty.engines.ghost_map.core import BarIn, GhostCore
+    from nifty.engines.ghost_map.params import GhostParams
+
+    core = GhostCore(GhostParams.model_validate({}))
+    t0 = CAL.session_bounds(date(2026, 11, 2))[0]
+    # (high, low): a swing low at bar 3, a rally to 100 on bar 4, confirmed at bar 6
+    hl = [(92, 90), (91, 89), (90, 88), (85, 80), (100, 86), (93, 87), (93.5, 88), (95, 94)]
+    for i, (h, lo) in enumerate(hl):
+        t = t0 + timedelta(minutes=3 * i)
+        core.step(BarIn(t, t + timedelta(minutes=3), "2026-11-02", t0 + timedelta(hours=6),
+                        t0.isoformat(), (h + lo) / 2, h, lo, (h + lo) / 2, None, None))  # fmt: skip
+    # bar 4 gapped up beyond the leg; bar 7 (high 95) is not beyond the rally to 100
+    assert core.gaps.cnt == 1
