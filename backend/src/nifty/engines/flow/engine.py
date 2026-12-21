@@ -6,6 +6,9 @@ was black, invisible on a dark chart; code unchanged), 3 operator / absorption (
 4 exhaustion (parrot green); NaN = normal candle. Colours are display settings (`ui.color_*`).
 Direction is the chart bar's own (close vs open). All thresholds are PROVISIONAL: the vendor's
 rules are unknown (docs/engines/ladder-notes.md §1, §12.3-12.4); test them at ~60 sessions of ticks.
+
+GTI marks (step 4, each switch off by default, `gti.flow`): labels / boxes `flow:gti:<t>:<kind>`
+from the GTI colour (`zone_reader.rules.base_color`) and the daily zones, built as zone_reader does.
 """
 
 import math
@@ -17,10 +20,21 @@ import nifty.engines.pinekit as pk
 from nifty.contracts import Bar, EngineOutput, EngineParams, OverlayElement, PlotSpec, UiParams
 from nifty.engines.base import register_engine
 from nifty.engines.context import EngineContext
+from nifty.engines.gti import flow as gf
+from nifty.engines.gti.candles import geom, structure_read
+from nifty.engines.ladder.zones import ZONES, ZoneAtr, zone_ladder
+from nifty.engines.zone_reader.rules import base_color
 
 NaN = pk.NaN
 BUY, SELL, OPERATOR, EXHAUST = 1, 2, 3, 4
 NAMES = {BUY: "buy", SELL: "sell", OPERATOR: "operator", EXHAUST: "exhaustion"}
+KIND_SWITCH = {
+    "lock": "show_lock", "lock_break": "show_lock", "trap": "show_trap", "fuel_n": "show_fuel",
+    "fuel": "show_fuel", "lvt": "show_retest", "st": "show_retest", "be": "show_end",
+    "se": "show_end", "bubble_ok": "show_bubble_check", "cluster": "show_cluster",
+    "two_black": "show_two_black",
+}  # fmt: skip
+GTI_SWITCHES = tuple(dict.fromkeys(KIND_SWITCH.values()))
 
 
 class FlowUi(UiParams):
@@ -52,7 +66,43 @@ class FlowParams(EngineParams):
     bubble_z: list[float] = Field(
         default_factory=lambda: [3.0, 6.0, 9.0, 12.0], title="Bubble z bands [PROVISIONAL]"
     )
+    # GTI marks (GTI_EXECUTION_FORMULAS I-02..I-12): display only, each off by default
+    show_lock: bool = Field(False, title="GTI: yellow lock box and its break (I-02)")
+    show_trap: bool = Field(False, title="GTI: trapped sellers / buyers at a zone (I-03/I-04)")
+    show_fuel: bool = Field(False, title="GTI: three-black counter, close above (I-05/I-06)")
+    show_retest: bool = Field(False, title="GTI: LVT / ST retests (I-09)")
+    show_end: bool = Field(False, title="GTI: Buying End / Selling End (I-10)")
+    show_bubble_check: bool = Field(
+        False, title="GTI: bubble valid / invalid, session net (I-07/08)"
+    )
+    show_cluster: bool = Field(False, title="GTI: signal clusters (I-11)")
+    show_two_black: bool = Field(False, title="GTI: two-black branch label (I-12)")
+    lock_min: int = Field(90, ge=1, title="GTI: yellow lock minutes [S]")
+    trap_bars: int = Field(3, ge=1, title="GTI: bars the trapped low / high must hold [G]")
+    fuel_n: int = Field(3, ge=1, title="GTI: black (blue) bars in a zone visit [S]")
+    retest_atr: float = Field(0.5, gt=0, title="GTI: price leaves a level by (ATR) [G]")
+    touch_atr: float = Field(0.15, ge=0, title="GTI: touch tolerance (ATR) [G]")
+    lvt_zv: float = Field(-0.5, title="GTI: LVT / ST volume z at most [G]")
+    st_zd: float = Field(1.0, gt=0, title="GTI: ST |delta z| below [G]")
+    st_dir: Literal[1, -1] = Field(1, title="GTI: ST = +1 sellers turn buyers | -1 sell initiation")
+    end_bars: int = Field(5, ge=1, title="GTI: BE / SE new high / low over bars [G]")
+    end_div: float = Field(1.0, ge=0, title="GTI: BE / SE delta z below the last swing's by [G]")
+    end_wick: float = Field(0.4, ge=0, le=1, title="GTI: BE / SE climax wick (of range) [G]")
+    swing_len: int = Field(3, ge=1, title="GTI: swing pivot length")
+    bias_min: int = Field(2, ge=1, title="GTI: bubble net for a bias [G]")
+    cluster_bars: int = Field(5, ge=2, title="GTI: cluster window (bars with flow) [I]")
+    cluster_atr: float = Field(0.5, gt=0, title="GTI: cluster price span (ATR) [I]")
+    two_black_bars: int = Field(20, ge=1, title="GTI: two-black watch (bars with flow) [I]")
+    eps_atr: float = Field(0.05, ge=0, title="GTI: price tolerance (ATR) [G]")
+    atr_len: int = Field(14, ge=2, title="GTI: chart ATR length")
+    atr_method: Literal["rma", "sma"] = Field("rma", title="Daily zones: ATR method (as ladder)")
+    d_atr_len: int = Field(20, ge=1, title="Daily zones: ATR length (as ladder)")
+    d_slope: float = Field(0.69, gt=0, title="Daily zones: ATR slope (as ladder)")
     ui: FlowUi = Field(default_factory=FlowUi)
+
+    @property
+    def gti_on(self) -> bool:
+        return any(getattr(self, s) for s in GTI_SWITCHES)
 
 
 def candle_color(
@@ -82,9 +132,132 @@ def bubble_tier(zv: float, bands: list[float]) -> int:
     return sum(1 for b in sorted(bands) if zv >= b)
 
 
+def _text(h: gf.Hit, p: FlowParams) -> str:
+    k, x = h.kind, h.extra
+    if k == "lock":
+        return "yellow lock"
+    if k == "lock_break":
+        return {1: "lock break ↑", -1: "lock break ↓", 0: "lock whipsaw"}[h.side]
+    if k == "trap":
+        return "trapped sellers" if h.side > 0 else "trapped buyers"
+    if k == "fuel_n":
+        return f"fuel {x['n']}"
+    if k == "fuel":
+        return f"{x['n']} blacks, close above" if h.side > 0 else f"{x['n']} blues, close below"
+    if k == "lvt":
+        return "LVT"
+    if k == "st":
+        return "ST ↑" if p.st_dir == 1 else "ST ↓"
+    if k in ("be", "se"):
+        return k.upper()
+    if k == "bubble_ok":
+        return "valid" if x["valid"] else "invalid"
+    if k == "cluster":
+        return {1: "bull cluster", -1: "bear cluster", 0: "mixed: sideways"}[h.side]
+    return f"2 blacks: {x['branch'].replace('_', ' ')}"
+
+
+class _Gti:
+    """The GTI detectors, the daily zones (as zone_reader) and the chart ATR they need."""
+
+    def __init__(self, p: FlowParams) -> None:
+        self.p = p
+        self.datr = ZoneAtr(p.d_atr_len, p.atr_method)
+        self.atr = pk.AtrSess(p.atr_len)
+        self.day: str | None = None
+        self.dh = self.dl = self.dc = self.a = NaN
+        self.zones: dict[str, tuple[float, float]] | None = None
+        self.count: dict[str, int] = {}
+        self.lock = gf.YellowLock(p.lock_min)
+        self.trap = gf.Trap(p.trap_bars, p.eps_atr)
+        self.fuel = gf.Fuel(p.fuel_n)
+        self.retest = gf.Retest(p.retest_atr, p.touch_atr, p.lvt_zv, p.st_zd)
+        self.end = gf.EndOfLeg(p.swing_len, p.end_bars, p.end_div, p.end_wick, p.k)
+        self.bub = gf.BubbleCheck(p.bias_min)
+        self.cl = gf.Cluster(p.cluster_bars, p.cluster_atr)
+        self.tb = gf.TwoBlack(p.two_black_bars, p.eps_atr)
+
+    def dets(self) -> dict[str, Any]:
+        return {"lock": self.lock, "trap": self.trap, "fuel": self.fuel, "retest": self.retest,
+                "end": self.end, "bub": self.bub, "cl": self.cl, "tb": self.tb}  # fmt: skip
+
+    def price(self, bar: Bar, day: str) -> None:
+        """Every bar, with or without flow: the session roll, daily zones and chart ATR."""
+        new = day != self.day
+        if new:
+            if self.day is not None:
+                self.datr.update(self.dh, self.dl, self.dc)
+            self.day, self.dh, self.dl = day, bar.high, bar.low
+            a = self.datr.value
+            self.zones = None if a != a else zone_ladder(bar.open, a, self.p.d_slope)
+            for d in self.dets().values():
+                d.reset()
+            edges = (
+                [] if self.zones is None else sorted({x for z in self.zones.values() for x in z})
+            )
+            self.retest.set_fixed(edges)
+            self.count = {}
+        self.dh, self.dl, self.dc = max(self.dh, bar.high), min(self.dl, bar.low), bar.close
+        self.a = self.atr.update(bar.high, bar.low, bar.close, new_session=new)
+
+    def side(self, bar: Bar) -> str | None:
+        """'buy' / 'sell' when the bar overlaps daily zones of one side only."""
+        if self.zones is None:
+            return None
+        hit = {z.split("_")[0] for z in ZONES
+               if bar.low <= self.zones[z][1] and bar.high >= self.zones[z][0]}  # fmt: skip
+        if len(hit) != 1:
+            return None
+        return "buy" if hit == {"demand"} else "sell"
+
+    def step(self, bar: Bar, zd: float, zv: float, delta: float, tier: int) -> list[gf.Hit]:
+        col = base_color(zd, zv, self.p.k)
+        o, h, lo, c = bar.open, bar.high, bar.low, bar.close
+        b = gf.Fb(bar.bar_start_utc, o, h, lo, c, col, zd, zv)
+        side, a = self.side(bar), self.a
+        hits = self.lock.step(b) + self.trap.step(b, side, a) + self.fuel.step(b, side)
+        hits += self.retest.step(b, a, side == "sell")
+        for e in self.end.step(b):
+            if e.kind.startswith("swing"):
+                self.retest.add_level(e.p)
+            else:
+                hits.append(e)
+        tier = tier if delta != 0 else 0
+        buying = delta > 0
+        hits += self.bub.step(b, tier, buying)
+        hits += self.tb.step(b, structure_read(geom(o, h, lo, c), (c > o) - (c < o)), a)
+        ks = [(x.kind, x.side) for x in hits]
+        bull = (col == gf.BLUE) + (tier > 0 and buying) + ks.count(("lvt", 1))
+        bull += ks.count(("trap", 1))
+        bear = (col == gf.BLACK) + (tier > 0 and not buying) + ks.count(("be", -1))
+        bear += ks.count(("trap", -1))
+        hits += self.cl.step(b, bull, bear, a)
+        if col in (gf.BLUE, gf.BLACK):
+            self.retest.add_level(h)
+            self.retest.add_level(lo)
+        return hits
+
+    def state(self) -> dict[str, Any]:
+        z = None if self.zones is None else {k: list(v) for k, v in self.zones.items()}
+        return {"datr": self.datr.state(), "atr": self.atr.state(), "day": self.day,
+                "v": pk.enc([self.dh, self.dl, self.dc, self.a]), "zones": z,
+                "count": dict(self.count),
+                "det": {k: d.state() for k, d in self.dets().items()}}  # fmt: skip
+
+    def load(self, st: dict[str, Any]) -> None:
+        self.datr.load(st["datr"])
+        self.atr.load(st["atr"])
+        self.day, self.count = st["day"], dict(st["count"])
+        self.dh, self.dl, self.dc, self.a = pk.dec(st["v"])
+        z = st["zones"]
+        self.zones = None if z is None else {k: (v[0], v[1]) for k, v in z.items()}
+        for k, d in self.dets().items():
+            d.load(st["det"][k])
+
+
 class FlowCandles:
     id = "pine.flow_candles"
-    version = "1"
+    version = "2"
     default_timeframe = "5m"
     Params = FlowParams
     plots = [
@@ -96,6 +269,7 @@ class FlowCandles:
         PlotSpec(name="vol_z", role="hidden"),
     ]
     warmup_bars = 50
+    warmup_sessions = 60  # the daily zone ATR (GTI marks), as zone_reader
     uses_fut_flow = True  # runners load ticks-derived flow only for engines that ask
 
     def __init__(self, params: FlowParams, ctx: EngineContext) -> None:
@@ -109,10 +283,13 @@ class FlowCandles:
         self.n_flow = 0
         self.counts = {n: 0 for n in NAMES.values()}
         self.last: dict[str, float] = {}
+        self.g = _Gti(params) if params.gti_on else None
 
     def _step(self, bar: Bar) -> EngineOutput:
         names = ("flow_color", "delta", "buy_vol", "sell_vol", "delta_z", "vol_z")
         nan: dict[str, float | None] = dict.fromkeys(names, NaN)
+        if self.g is not None:
+            self.g.price(bar, self.ctx.calendar.session_date(bar.bar_start_utc).isoformat())
         f = self.ctx.flow(bar)
         if f is None:
             return EngineOutput(plots=nan)
@@ -150,8 +327,31 @@ class FlowCandles:
                     text=f"{math.floor(zv)}σ",
                 )  # fmt: skip
             )
+        if self.g is not None:
+            self._marks(self.g.step(bar, zd, zv, delta, tier), out)
         self.last = {"buy": buy, "sell": sell, "zd": zd, "zv": zv, "code": code}
         return out
+
+    def _marks(self, hits: list[gf.Hit], out: EngineOutput) -> None:
+        assert self.g is not None
+        for h in hits:
+            if not getattr(self.p, KIND_SWITCH[h.kind]):
+                continue
+            self.g.count[h.kind] = self.g.count.get(h.kind, 0) + 1
+            side = self.p.st_dir if h.kind == "st" else h.side
+            role = "buy" if side > 0 else "sell" if side < 0 else "neutral"
+            meta = {"gti": h.kind} | {
+                k: v.isoformat() if hasattr(v, "isoformat") else v for k, v in h.extra.items()
+            }
+            el = OverlayElement(
+                id=f"flow:gti:{h.t0.isoformat()}:{h.kind}", kind="label", t0=h.t0, p0=h.p,
+                text=_text(h, self.p), style={"role": role}, meta=meta,
+            )  # fmt: skip
+            if h.kind == "lock":
+                box = {"kind": "zone", "t1": h.extra["t1"], "p1": h.extra["bot"],
+                       "style": {"role": "neutral", "dashed": True}}  # fmt: skip
+                el = el.model_copy(update=box)
+            out.overlay_ops.append(el)
 
     # ---- Engine protocol ----------------------------------------------------------------------
     def on_bar(self, bar: Bar) -> EngineOutput:
@@ -163,9 +363,12 @@ class FlowCandles:
         return EngineOutput(plots=tmp._step(bar).plots)
 
     def snapshot(self) -> dict[str, Any]:
-        return {"zd": self.zd.state(), "zv": self.zv.state(), "td": self.td.state(),
+        snap = {"zd": self.zd.state(), "zv": self.zv.state(), "td": self.td.state(),
                 "tv": self.tv.state(), "n": self.n_flow, "counts": dict(self.counts),
                 "last": {k: pk.enc([v])[0] for k, v in self.last.items()}}  # fmt: skip
+        if self.g is not None:
+            snap["gti"] = self.g.state()
+        return snap
 
     def restore(self, snap: dict[str, Any]) -> None:
         self.zd.load(snap["zd"])
@@ -174,6 +377,8 @@ class FlowCandles:
         self.tv.load(snap["tv"])
         self.n_flow, self.counts = snap["n"], dict(snap["counts"])
         self.last = {k: pk.dec([v])[0] for k, v in snap["last"].items()}
+        if self.g is not None and "gti" in snap:
+            self.g.load(snap["gti"])
 
     def panel(self) -> dict[str, Any] | None:
         lt = self.last
@@ -193,6 +398,15 @@ class FlowCandles:
              f"{c['buy']} / {c['sell']} / {c['operator']} / {c['exhaustion']}", "info"),
             ("Rules", "PROVISIONAL (vendor rules unknown)", "warn"),
         ]  # fmt: skip
+        g = self.g
+        if g is not None:
+            if g.zones is None:
+                n = f"warming up ({g.datr.n}/{self.p.d_atr_len} sessions)"
+                rows.append(("GTI daily zones", n, "warn"))
+            marks = " · ".join(f"{k} {n}" for k, n in sorted(g.count.items())) or "none"
+            rows.append(("GTI marks (today)", marks, "info"))
+            if self.p.show_bubble_check:
+                rows.append(("Bubble net (today)", f"{g.bub.net:+d}, bias {g.bub.bias:+d}", "info"))
         return {"rows": [{"label": a, "value": b, "role": r} for a, b, r in rows]}
 
 

@@ -1,6 +1,7 @@
 """GTI institutional-candle detectors (I-02..I-12) used by `pine.flow_candles`."""
 
 import math
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -275,7 +276,8 @@ def test_every_detector_restores_mid_stream() -> None:
         if isinstance(d, Cluster):
             return d.step(b, int(b.col == BLUE), int(b.col == BLACK), 20)
         b = b._replace(col=BLACK if b.c < b.o else 0)  # runs of blacks
-        return d.step(b, 1 if b.c > b.o else -1, 20)
+        hits: list[Any] = d.step(b, 1 if b.c > b.o else -1, 20)
+        return hits
 
     bars = []
     for i in range(160):
@@ -283,7 +285,7 @@ def test_every_detector_restores_mid_stream() -> None:
         o, c = p, p + math.cos(i / 3) * 2
         bars.append(fb(i, o, max(o, c) + 1, min(o, c) - 1, c, (i * 7) % 4, math.sin(i) * 3,
                        math.cos(i / 2) * 3))  # fmt: skip
-    makers = [lambda: YellowLock(20), lambda: Trap(3, 0.05), lambda: Fuel(3),
+    makers: list[Callable[[], Any]] = [lambda: YellowLock(20), lambda: Trap(3, 0.05), lambda: Fuel(3),
               lambda: Retest(0.5, 0.15, -0.5, 1.0), lambda: EndOfLeg(3, 5, 1.0, 0.4, 2.0),
               lambda: BubbleCheck(2), lambda: Cluster(5, 0.5), lambda: TwoBlack(20, 0.05)]  # fmt: skip
     for make in makers:

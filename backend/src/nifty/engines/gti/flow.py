@@ -348,7 +348,7 @@ class BubbleCheck:
 
 
 class Cluster:
-    """I-11: two or more bars with a bull signal within the last `bars` flow bars, their prices
+    """I-11: two or more bars with a bull signal within the last `bars` flow bars, their closes
     spanning at most `span_atr`·ATR, are a bull cluster (+1); bear mirrors (-1); bull and bear
     together are mixed (0, sideways). One mark per kind per window."""
 
@@ -357,18 +357,18 @@ class Cluster:
         self.reset()
 
     def reset(self) -> None:
-        self.win: deque[tuple[bool, bool, float, float]] = deque(maxlen=self.bars)
+        self.win: deque[tuple[bool, bool, float]] = deque(maxlen=self.bars)
         self.i = 0
         self.last: dict[str, int] = {}  # side -> bar index of its last mark
 
     def step(self, b: Fb, bull_n: int, bear_n: int, atr: float) -> list[Hit]:
         self.i += 1
-        self.win.append((bull_n > 0, bear_n > 0, b.h, b.lo))
+        self.win.append((bull_n > 0, bear_n > 0, b.c))
         if not (bull_n or bear_n) or atr != atr:
             return []
         sig = [w for w in self.win if w[0] or w[1]]
         nb, nr = sum(w[0] for w in sig), sum(w[1] for w in sig)
-        if max(w[2] for w in sig) - min(w[3] for w in sig) > self.span_atr * atr:
+        if max(w[2] for w in sig) - min(w[2] for w in sig) > self.span_atr * atr:
             return []
         side = 0 if nb and nr else 1 if nb >= 2 else -1 if nr >= 2 else None
         if side is None or self.i - self.last.get(str(side), -self.bars) < self.bars:
@@ -380,7 +380,7 @@ class Cluster:
         return {"win": [list(w) for w in self.win], "i": self.i, "last": dict(self.last)}
 
     def load(self, st: dict[str, Any]) -> None:
-        self.win = deque((tuple(w) for w in st["win"]), maxlen=self.bars)  # type: ignore[misc]
+        self.win = deque((tuple(w) for w in st["win"]), maxlen=self.bars)
         self.i, self.last = st["i"], dict(st["last"])
 
 
