@@ -3,6 +3,7 @@ the 1m-bar delta source, no lookahead, restart."""
 
 import json
 import math
+import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -292,6 +293,37 @@ def test_m_at_supply_is_drawn_when_the_neckline_goes() -> None:
 
 def _view(r: RunResult) -> dict[str, Any]:
     return {"plots": r.plots, "events": r.events, "overlays": r.overlays, "panel": r.panel}
+
+
+GOLDEN = Path(__file__).parent / "legacy_v1.json"
+LEGACY: dict[str, Any] = {}  # the settings that switch every GTI rule off (version 1 behaviour)
+
+
+def _golden_view(r: RunResult) -> dict[str, Any]:
+    return json.loads(json.dumps({
+        "plots": [[t.isoformat(), p] for t, p in r.plots],
+        "overlays": [o.model_dump(mode="json") for o in r.overlays],
+        "panel": r.panel,
+    }, default=str))  # fmt: skip
+
+
+def test_legacy_settings_reproduce_v1() -> None:
+    story, ff = _day(_story())
+    m_day = _day(_m_day())[0]
+    cases = {
+        "story": (story, ff, PARAMS),
+        "m_day": (m_day, None, {"swing_len": 2, "pat_atr_len": 2}),
+        "story_no_flow": (story, None, PARAMS),
+    }
+    got = {
+        name: _golden_view(run_batch("pine.zone_reader", {**p, **LEGACY}, _warm() + day, "1m",
+                                     instrument=INDEX, calendar=CAL, fut_flow_1m=flow))
+        for name, (day, flow, p) in cases.items()
+    }  # fmt: skip
+    if os.environ.get("ZR_WRITE_GOLDEN") == "1":
+        GOLDEN.write_text(json.dumps(got, indent=1, sort_keys=True))
+        pytest.skip("golden written")
+    assert got == json.loads(GOLDEN.read_text())
 
 
 def test_no_lookahead_and_restart_matches_batch() -> None:

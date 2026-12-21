@@ -1,6 +1,6 @@
 # STATE (≤150 lines; prune every session)
 
-next_chunk: FROZEN (2026-12-07: `main2` frozen at c382519; only data-capture fixes allowed. New work lives in `nifty-lab`; plan: `../master-report-2026-12-07.md`)
+next_chunk: GTI (main2 unfrozen 2026-12-21 at the user's request; GTI enhancements per docs/superpowers/specs/2026-12-21-gti-enhancements-design.md)
 last_update: 2026-12-13 (FLOWS, READER; main and main2 merged to the same commit on 12 Dec; full history in `docs/STATE-archive.md`)
 env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redis 8.0) · golden_tv=none · kite_creds=user-has (live verified 2026-11-23: login, profile, master, 1m candles)
 
