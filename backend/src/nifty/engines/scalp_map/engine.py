@@ -139,6 +139,13 @@ class ScalpMapParams(EngineParams):
     )
     first_until: str = Field("11:15", pattern=HHMM, title="[S] First-candle stop order valid until")
     trigger_pad_pts: float = Field(0.05, ge=0, le=10, title="First-candle trigger beyond it, pts")
+    exit_unstructured: bool = Field(
+        False, title="[S] Exit: unstructured candle while in profit (C-06), at the next open"
+    )
+    exit_stall: bool = Field(
+        False, title="[I] Exit: inside bar / equal bodies / diamond while in profit (T-08)"
+    )
+    equal_body: float = Field(0.1, ge=0, le=1, title="[G] Stall: equal bodies within range share")
     ui: ScalpMapUi = Field(default_factory=ScalpMapUi)
 
 

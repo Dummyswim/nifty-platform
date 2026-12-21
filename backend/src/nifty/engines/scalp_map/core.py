@@ -23,8 +23,8 @@ import statistics
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from nifty.engines.gti.candles import proxy_color
-from nifty.engines.gti.patterns import DoubleTrap
+from nifty.engines.gti.candles import ShapeParams, gti_shape, proxy_color
+from nifty.engines.gti.patterns import DoubleTrap, stall_kind
 from nifty.engines.gti.score import confirmations
 from nifty.engines.gti.zones import BUYZ, SELLZ, ZoneTrack, compression, golden_side, magnet
 from nifty.engines.zone_reader.rules import base_color
@@ -44,6 +44,8 @@ EXIT_TEXT = {
     "TIME": "time limit reached",
     "EOD": "end of day",
     "SESSION_END": "session ended",
+    "UNSTRUCTURED": "unstructured candle while in profit (C-06)",
+    "STALL": "stall (inside bar, equal bodies or diamond) while in profit (T-08)",
 }
 # box label -> role: accumulation / distribution take the strong buying / selling candle colours
 BOX_ROLE = {"compression": "warn", "accumulation": "strong_buy", "distribution": "strong_sell"}
@@ -128,12 +130,16 @@ class Params:
     setup_first: bool = False
     first_until: int = 675
     trigger_pad_pts: float = 0.05
+    exit_unstructured: bool = False
+    exit_stall: bool = False
+    equal_body: float = 0.1
 
     @property
     def gti_on(self) -> bool:
         return (self.golden_mode != "off" or self.k_mag > 0 or self.use_score
                 or self.color_rule != "agree" or self.proxy_colors or self.setup_c09
-                or self.setup_trap2 or self.setup_first)  # fmt: skip
+                or self.setup_trap2 or self.setup_first or self.exit_unstructured
+                or self.exit_stall)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -255,6 +261,7 @@ class ScalpMap:
             "pending": None,
             "view": {},
             "codes": [],  # colour codes of the last 3 bars (GTI institutional item)
+            "exit_next": None,  # a GTI exit decided at the last close, done at this open
             **self._session_state(),
         }
 
@@ -322,6 +329,8 @@ class ScalpMap:
         )
         cands = self._detect(b, atr)
         self._setup(out, b, atr, nt, zd, rng30, exited, cands)
+        if s["trade"] is not None:
+            self._gti_exit(b, atr, zv)
         tr, tl = s["trade"], s["tl"]
         sup, res = self._line_plot(tl["sup"]), self._line_plot(tl["res"])
         chan = p.show_channels
@@ -505,7 +514,7 @@ class ScalpMap:
                                      "session ended."})
             )  # fmt: skip
         s.update(self._session_state())
-        s["day"], s["pending"] = b.day, None
+        s["day"], s["pending"], s["exit_next"] = b.day, None, None
         if b.prior is not None:
             for name, px in zip(("PDH", "PDL", "PDC"), b.prior, strict=True):
                 self._add_level(out, name, px, b.t, b.o > px)
@@ -1210,6 +1219,10 @@ class ScalpMap:
         stop applies from the next 1m bar. True when a trade was closed on this bar."""
         s, p = self.s, self.p
         subs = b.subs or (Sub(b.end, b.end_min, b.o, b.h, b.lo, b.c),)
+        why, s["exit_next"] = s["exit_next"], None
+        if why is not None and s["trade"] is not None:
+            self._close(out, b.t, b.start_min, subs[0].o, why)
+            return True
         pend, s["pending"] = s["pending"], None
         start, fresh = 0, False
         if pend is not None and "trigger" in pend:
@@ -1260,6 +1273,25 @@ class ScalpMap:
                 self._close(out, sb.end, sb.end_min, sb.c, "TIME")
                 return True
         return False
+
+    def _gti_exit(self, b: BarIn, atr: float | None, zv: float | None) -> None:
+        """C-06 / T-08 (R-09): in profit at this close and the bar is unstructured or a stall:
+        exit at the next bar's open."""
+        p, s, tr = self.p, self.s, self.s["trade"]
+        if tr["side"] * (b.c - tr["entry"]) <= 0:
+            return
+        if p.exit_stall and stall_kind([tuple(r[1:5]) for r in s["hist"][-5:]], p.equal_body):
+            s["exit_next"] = "STALL"
+            return
+        if not p.exit_unstructured or b.h <= b.lo:
+            return
+        before = s["hist"][-21:-1]
+        med = statistics.median(r[2] - r[3] for r in before) if before else b.h - b.lo
+        dirs = [(r[4] > r[1]) - (r[4] < r[1]) for r in s["hist"][-4:-1]]
+        shape = gti_shape(b.o, b.h, b.lo, b.c, med, math.nan if atr is None else atr,
+                          math.nan if zv is None else zv, dirs, ShapeParams())  # fmt: skip
+        if shape is None and abs(b.c - b.o) < p.money_bf * (b.h - b.lo):
+            s["exit_next"] = "UNSTRUCTURED"
 
     def _stop_fill(
         self, out: Out, b: BarIn, subs: tuple[Sub, ...], pend: dict[str, Any]

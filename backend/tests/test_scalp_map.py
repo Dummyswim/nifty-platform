@@ -675,3 +675,76 @@ def test_first_candle_breakout_needs_compression_the_golden_side_and_colour() ->
     assert not events(first_bar(p, week=apart), "signal")  # no compression
     assert not events(first_bar(p, golden=25100.0), "signal")  # below the golden line
     assert not events(first_bar(replace(p, proxy_colors=False)), "signal")  # no colour
+
+
+# ---- GTI exits (step 2): unstructured candle (C-06) and stall (T-08) while in profit ----------
+def test_unstructured_candle_books_a_winner_at_the_next_open() -> None:
+    loose = (25011.0, 25026.0, 25009.0, 25018.0)  # body 7 of 17, no dominant wick: +7 at close
+    nxt = (25019.0, 25022.0, 25015.0, 25020.0)
+    outs = feed(ScalpMap(gti(exit_unstructured=True)), [*LEAD, PIN, loose, nxt], prior=PRIOR)
+    (trade,) = outs[6].trades
+    assert (trade["exit"], trade["reason"]) == (25019, "UNSTRUCTURED")
+    assert events(outs, "exit")[0]["exit_t"] == "2026-11-03#6"
+    losing = (25011.0, 25014.0, 24997.0, 25004.0)  # also unstructured, but below the entry
+    assert not feed(ScalpMap(gti(exit_unstructured=True)), [*LEAD, PIN, losing, nxt],
+                    prior=PRIOR)[6].trades  # fmt: skip
+    assert not feed(ScalpMap(SETUP), [*LEAD, PIN, loose, nxt], prior=PRIOR)[6].trades
+
+
+def test_stall_exit_on_an_inside_bar_in_profit() -> None:
+    entry = (25011.0, 25030.0, 25005.0, 25028.0)  # a money candle: structured
+    inside = (25027.0, 25029.0, 25015.0, 25020.0)
+    nxt = (25021.0, 25024.0, 25016.0, 25022.0)
+    outs = feed(ScalpMap(gti(exit_stall=True)), [*LEAD, PIN, entry, inside, nxt], prior=PRIOR)
+    (trade,) = outs[7].trades
+    assert (trade["exit"], trade["reason"]) == (25021, "STALL")
+    assert not feed(ScalpMap(SETUP), [*LEAD, PIN, entry, inside, nxt], prior=PRIOR)[7].trades
+
+
+# ---- every GTI switch on, through the runner ---------------------------------------------------
+ALL_ON: dict[str, Any] = {
+    "golden_mode": "score", "use_score": True, "min_conf": 2, "k_mag": 1.5, "color_rule": "actor",
+    "proxy_colors": True, "setup_c09": True, "setup_trap2": True, "setup_first": True,
+    "exit_unstructured": True, "exit_stall": True,
+    "c09_sl_opt": 12.5,  # the walk's bars are wide: 7 premium points (14 index) almost never fits
+}  # fmt: skip
+EXITS = {"SL", "TARGET", "TIME", "EOD", "UNSTRUCTURED", "STALL"}
+
+
+def test_all_switches_batch_equals_incremental_and_restart() -> None:
+    bars, flow = walk(DAYS30)
+    batch = run_batch(EID, ALL_ON, bars, "3m", fut_flow_1m=flow, **KW)
+    assert no_error(batch) and batch.trades
+    setups = {e.payload.get("setup") for e in batch.events if e.event_type == "signal"}
+    assert {"C-09", "T-09"} <= setups, setups
+    assert view(run_incremental(EID, ALL_ON, bars, "3m", fut_flow_1m=flow, **KW)) == view(batch)
+    for cut in (3, 126, 2000, 5000, 9001):
+        rs = run_with_restart(EID, ALL_ON, bars, "3m", cut=cut, fut_flow_1m=flow, **KW)
+        assert view(rs) == view(batch), cut
+
+
+def test_all_switches_no_lookahead_and_without_flow() -> None:
+    bars, flow = walk(DAYS30)
+    full = run_batch(EID, ALL_ON, bars, "3m", fut_flow_1m=flow, **KW)
+    part = run_batch(EID, ALL_ON, bars[:6000], "3m", fut_flow_1m=flow, **KW)
+    assert part.plots == full.plots[:2000] and part.overlays == full.overlays[: len(part.overlays)]
+    bare = run_batch(EID, ALL_ON, bars, "3m", **KW)
+    assert no_error(bare) and bare.trades
+
+
+def test_all_switches_trades_are_whole() -> None:
+    bars, flow = walk(DAYS30)
+    r = run_batch(EID, ALL_ON, bars, "3m", fut_flow_1m=flow, **KW)
+    sig = {e.bar_start_utc: e.payload for e in r.events if e.event_type == "signal"}
+    for t in r.trades:
+        assert t.signal_bar_start in sig and t.exit_reason in EXITS
+        assert t.entry_time > t.signal_bar_start and t.exit_time >= t.entry_time
+        assert t.net_pts == pytest.approx(t.gross_pts - t.cost_pts)
+        assert t.exit_time.date() == t.entry_time.date()  # intraday only
+
+
+def test_unknown_switch_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        ScalpMapParams.model_validate({"setup_x": True})
+    with pytest.raises(ValueError):
+        ScalpMapParams.model_validate({"golden_mode": "maybe"})
