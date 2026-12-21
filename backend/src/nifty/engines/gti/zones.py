@@ -133,12 +133,14 @@ class ZoneTrack:
         return (int(k) + 0.5) * self.bin
 
     def state(self) -> dict[str, Any]:
+        def zs(z: Zones | None) -> dict[str, list[float]] | None:
+            return None if z is None else {k: list(v) for k, v in z.items()}
+
         return {
             "datr": self.datr.state(), "watr": self.watr.state(), "day": self.day, "wk": self.wk,
             "whole": self.whole, "d": pk.enc(self.d), "w": pk.enc(self.w), "pv": self.pv,
-            "vv": self.vv, "bins": dict(self.bins),
-            "dz": None if self.day_zones is None else {k: list(v) for k, v in self.day_zones.items()},
-            "wz": None if self.week_zones is None else {k: list(v) for k, v in self.week_zones.items()},
+            "vv": self.vv, "bins": dict(self.bins), "dz": zs(self.day_zones),
+            "wz": zs(self.week_zones),
         }  # fmt: skip
 
     def load(self, st: dict[str, Any]) -> None:
