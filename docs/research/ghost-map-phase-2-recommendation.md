@@ -1,0 +1,64 @@
+# Ghost Map Phase 2: what we recommended and why
+
+*Written 2026-12-22, when Phase 2 was started. Results are added at the end when the build is done.*
+
+## The short version
+
+- **What we did:** we built all of Phase 2 now, but every new rule is switched **off** by default. Ghost Map
+  behaves exactly as it did after Phase 1 unless you turn a Phase 2 rule on.
+- **What we can test today:** only the Bollinger Band rules, because they need price alone. Everything else needs
+  futures volume, and we have it for only 16 trading days.
+- **When the rest can be judged:** at about 60 days of tick data, around **March 2027**.
+- **What Phase 1 told us:** at GTI's own rules there were too few trades to judge (15 in three years), and when
+  the rules were loosened to get more trades, the results turned into losses. **Phase 2 cannot change that verdict
+  today.**
+
+## What Phase 2 is
+
+Phase 2 is the part of GTI's method that reads **who is trading**, not just where price went:
+
+| Rule | In plain words |
+|---|---|
+| I-01..I-12 | "Institutional candles": big buying or selling volume, traps, fuel, bubbles, buying end, clusters |
+| X-04 | A trade when several buying signs gather at a buy zone and a W pattern breaks |
+| S-06, S-09 | The volume profile: where most volume traded in a session, and its shape (P or b) |
+| S-08 | Bollinger Bands: is the market squeezed (about to move) or flat (ranging)? |
+| IR-01, IR-02 | His ranking of indicators, and his "volume profile + Bollinger + RSI" entry |
+
+Some of these were already built in Phase 1 (step 1b), switched off: X-07, X-08, the trap rules and the yellow
+lock.
+
+## Why we built everything now instead of waiting
+
+| Option | Good | Bad |
+|---|---|---|
+| **Build all now, switched off (chosen)** | In March the test runs the same day the data is ready; no rushed build then | Code that cannot be judged yet |
+| Build only Bollinger now | Less code today | In March we would first have to build, then test |
+| Stop Ghost Map after Phase 1 | No more effort spent | Half of his method would never be tested |
+
+Building it now costs little and removes a delay later. Keeping it switched off means nothing you already use
+changes.
+
+## Why everything is switched off by default
+
+1. **Nothing can be proven yet.** A rule that has never been judged should not change the trades you see.
+2. **Phase 1's numbers stay comparable.** A test pins Ghost Map's defaults to the Phase 1 output exactly.
+3. **No fake data.** Without futures volume these rules simply do not fire. We do not invent volume from price.
+
+## Why the Bollinger confirmation is off too
+
+GTI's confirmation score includes "price at the Bollinger band on the opposite side". Adding it to the default
+score would change every Phase 1 number. You decided to keep it off and see it as a **comparison row** instead.
+That way we can ask one clean question: *does the Bollinger confirmation turn the losing loose runs into something
+better, or not?*
+
+## What to watch for
+
+- **Small samples lie.** 15 trades with an 80 % win rate looked great in Phase 1 and fell apart when the sample
+  grew. Treat any Phase 2 row with fewer than a few hundred trades the same way.
+- **One pass among many rows can be luck.** The more variants we try, the more likely one looks good by chance.
+- **The real test is March 2027,** with about 60 days of ticks.
+
+## Results
+
+*(Added when the Phase 2 build and its test are finished.)*

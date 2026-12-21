@@ -1,0 +1,17 @@
+{
+ "3m": {
+  "overlays": 2034,
+  "sha256": "9b99e9ebce63f3520ee5e28b4cbb5b3d69b22b3af4735fd778e369a83924fc5a",
+  "trades": 0
+ },
+ "3m min_conf 1": {
+  "overlays": 2073,
+  "sha256": "2763888cd0d04f259cfa13e9eb17af83ac71de762be42e934f27a51e9245e987",
+  "trades": 11
+ },
+ "5m min_conf 1, loose": {
+  "overlays": 1278,
+  "sha256": "a7c3d82380aad4a2d00d4dfe64fe4cfe3161128d7598e69f1cd242b21291d1fd",
+  "trades": 2
+ }
+}
