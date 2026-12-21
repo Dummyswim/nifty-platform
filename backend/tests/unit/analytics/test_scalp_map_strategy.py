@@ -8,7 +8,12 @@ from typing import Any, Literal
 
 import pytest
 
-from nifty.analytics.strategy_test import parse_set, render_scalp_map_markdown, scalp_map_trades
+from nifty.analytics.strategy_test import (
+    keep_days,
+    parse_set,
+    render_scalp_map_markdown,
+    scalp_map_trades,
+)
 from nifty.contracts import TradeRecord
 
 T0 = datetime(2026, 12, 1, 4, 0, tzinfo=UTC)
@@ -19,6 +24,10 @@ def test_parse_set() -> None:
     assert parse_set("use_score=true,min_conf=2,k_mag=1.5") == (
         "use_score=true,min_conf=2,k_mag=1.5", {"use_score": True, "min_conf": 2, "k_mag": 1.5},
     )  # fmt: skip
+    assert parse_set("first:setup_first=true,first_until=11:15") == (
+        "first", {"setup_first": True, "first_until": "11:15"},
+    )  # fmt: skip
+    assert parse_set("first_until=11:15") == ("first_until=11:15", {"first_until": "11:15"})
     with pytest.raises(ValueError):
         parse_set("setup_c09")
     with pytest.raises(ValueError):
@@ -74,3 +83,12 @@ def test_report_shows_price_only_and_flow_rows_separately() -> None:
     assert "**FAIL**" in md and "**EDGE NOT ESTABLISHED**" in md
     assert "only the 16 sessions with stored futures ticks" in md
     assert "reaction 10, T-09 2" in md
+
+
+def test_keep_days_restricts_bars_sessions_and_trades_to_the_flow_days() -> None:
+    d1, d2 = T0, T0 + timedelta(days=1)
+    bars = [SimpleNamespace(bar_start_utc=d1), SimpleNamespace(bar_start_utc=d2)]
+    sess = [d1.date(), d2.date()]
+    trades = [trade(d1, "long", 1000.0, 5.0), trade(d2, "long", 1000.0, 6.0)]
+    kb, ks, kt = keep_days(bars, sess, trades, {d2.date()}, lambda t: t.date())
+    assert (kb, ks, [t.gross_pts for t in kt]) == ([bars[1]], [d2.date()], [6.0])

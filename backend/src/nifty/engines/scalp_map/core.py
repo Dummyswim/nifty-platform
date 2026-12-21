@@ -888,10 +888,10 @@ class ScalpMap:
 
     def _gti_gates(
         self, out: Out, b: BarIn, side: int, atr: float, exited: bool, zone: bool, pattern: int,
-        setup: str | None = None,
-    ) -> list[str] | None:  # fmt: skip
+        setup: str | None = None, against: str | None = None,
+    ) -> tuple[list[str], int] | None:  # fmt: skip
         """B-01 golden veto, B-02 magnet, B-08 score. None = rejected (NO TRADE emitted), else the
-        agreeing confirmation items."""
+        agreeing confirmation items and the score (one less when `against` names a reason)."""
         p = self.p
         g = self.zt.golden(p.golden_src)
         gs = golden_side(b.c, g, p.golden_eps_atr * atr)
@@ -910,13 +910,15 @@ class ScalpMap:
             golden=gs if p.golden_mode == "score" and g == g else None,
             structure=self.s["st"]["trend"], colors=self.s["codes"], pattern=pattern,
         )  # fmt: skip
-        if p.use_score and len(items) < p.min_conf:
+        score = len(items) - (against is not None)
+        if p.use_score and score < p.min_conf:
             have = ", ".join(items) or "none"
+            minus = f"; minus one: {against}" if against else ""
             self._no_trade(out, b, side, "score",
-                           f"Only {len(items)} of {p.min_conf} confirmations ({have}).", exited,
+                           f"Only {score} of {p.min_conf} confirmations ({have}{minus}).", exited,
                            setup)  # fmt: skip
             return None
-        return items
+        return items, score
 
     def _option_stop(self, out: Out, b: BarIn, side: int, risk: float, exited: bool,
                      setup: str | None = None) -> bool:  # fmt: skip
@@ -1010,9 +1012,13 @@ class ScalpMap:
             self._no_trade(out, b, side, "flow against",
                            f"Futures flow is against it (delta z {zd:+.1f}).", exited)  # fmt: skip
             return
-        items = self._gti_gates(out, b, side, atr, exited, True, side if trap else 0)
-        if items is None:
+        against = (f"flow against (delta z {zd:+.1f})"
+                   if zd is not None and side * zd <= -p.flow_veto_z else None)  # fmt: skip
+        gated = self._gti_gates(out, b, side, atr, exited, True, side if trap else 0,
+                                against=against)  # fmt: skip
+        if gated is None:
             return
+        items, score = gated
         wick = b.lo if long else b.h
         stop = (min(wick - p.stop_buf_pts, b.c - p.min_risk_pts) if long
                 else max(wick + p.stop_buf_pts, b.c + p.min_risk_pts))  # fmt: skip
@@ -1022,8 +1028,8 @@ class ScalpMap:
                            f"Candle too big: the stop would be {risk:.0f} points "
                            f"away (limit {p.max_risk_pts:.0f}).", exited)  # fmt: skip
             return
-        if not self._option_stop(out, b, side, risk, exited):
-            return
+        if p.gti_on and not self._option_stop(out, b, side, risk, exited):
+            return  # R-01 premium cap: a GTI rule, so version 1 settings keep version 1 output
         ahead = self._obstacle(b, side)
         room = None if ahead is None else side * (ahead[1] - b.c)
         if ahead is not None and room is not None and room < p.min_room_pts:
@@ -1042,7 +1048,7 @@ class ScalpMap:
                "room_to": ahead[0] if ahead else None, "where": list(where), "trap": trap,
                "why": why, "text": text}  # fmt: skip
         if p.use_score:
-            sig.update(score=len(items), items=items)
+            sig.update(score=score, items=items)
         out.events.append(("signal", sig))
         self._mark(out, f"sg:{b.t}", b.t, wick, "buy" if long else "sell", f"⚡ Buy {opt}",
                    {"stop": stop, "risk_pts": risk, "why": why})  # fmt: skip
@@ -1172,9 +1178,10 @@ class ScalpMap:
         risk = side * (trig - stop)
         if risk <= 0:
             return
-        items = self._gti_gates(out, b, side, atr, exited, cd["zone"], side, setup)
-        if items is None:
+        gated = self._gti_gates(out, b, side, atr, exited, cd["zone"], side, setup)
+        if gated is None:
             return
+        items, score = gated
         cap = p.c09_sl_opt / p.delta
         if setup == "C-09" and risk > cap:
             self._no_trade(out, b, side, "C-09 stop too wide",
@@ -1200,7 +1207,7 @@ class ScalpMap:
                "room_to": None, "where": [], "trap": False, "why": cd["why"], "text": text,
                "setup": setup, "trigger": trig}  # fmt: skip
         if p.use_score:
-            sig.update(score=len(items), items=items)
+            sig.update(score=score, items=items)
         out.events.append(("signal", sig))
         self._mark(out, f"sg:{b.t}", b.t, trig, "buy" if long else "sell",
                    f"⚡ {setup}: buy {opt} at {_pts(trig)}",

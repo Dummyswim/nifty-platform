@@ -20,6 +20,7 @@ from nifty.analytics.strategy_test import (
     candle_twin,
     filter_row,
     judge,
+    keep_days,
     label_candidates,
     ladder_scalp_trades,
     ladder_trades,
@@ -649,18 +650,19 @@ def run_scalp_map(
     ok, _ = validate_bars(read_bars(conn, ins.instrument_id, "1m", None, None), cal)
     flow = fut_flow_for(conn, ins, ok, cal, "volume") or {}
     flow_days = {cal.session_date(m) for m in flow}
-    ok_flow = [b for b in ok if cal.session_date(b.bar_start_utc) in flow_days]
     eid, iid = "research.scalp_map", ins.instrument_id
     rows: list[dict[str, Any]] = []
     for name, params in runs:
-        for mode, bars_in, ff in (("price only", ok, None), ("futures flow", ok_flow, flow)):
-            if not bars_in:
+        for mode, ff in (("price only", None), ("futures flow", flow)):
+            if ff is not None and not flow_days:
                 continue
-            res = run_batch(eid, params, bars_in, tf, instrument=ins, calendar=cal, fut_flow_1m=ff)
-            bars = res.bars
-            sess = sessions_index(bars, cal.session_date)
-            atr = atr_series(bars)
+            # every session runs (real previous days, warmed zones); flow rows judge flow days only
+            res = run_batch(eid, params, ok, tf, instrument=ins, calendar=cal, fut_flow_1m=ff)
+            bars, sess = res.bars, sessions_index(res.bars, cal.session_date)
             trades = scalp_map_trades(res.trades, res.events, cost)
+            if ff is not None:
+                bars, sess, trades = keep_days(bars, sess, trades, flow_days, cal.session_date)
+            atr = atr_series(bars)
             rand = random_expectancies(trades, bars, sess, cal.session_date,
                                        partial(_hold_twin, bars, sess, atr, cost, iid), seed)  # fmt: skip
             j = judge(f"{name} ({mode})", trades, bars, sess, cal.session_date,

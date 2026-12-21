@@ -1356,7 +1356,8 @@ def vwap_pullback_signals(
 def parse_set(text: str) -> tuple[str, dict[str, Any]]:
     """A switch set from the command line: `name:k=v,k=v` or `k=v,k=v` (named by its text).
     Values are JSON where they parse (true, 2, 1.5), else plain text (veto)."""
-    name, _, body = text.rpartition(":") if ":" in text else (text, "", text)
+    head, sep, rest = text.partition(":")
+    name, body = (head, rest) if sep and "=" not in head else (text, text)
     params: dict[str, Any] = {}
     for part in filter(None, (x.strip() for x in body.split(","))):
         k, eq, v = part.partition("=")
@@ -1390,6 +1391,20 @@ def scalp_map_trades(
     return out
 
 
+def keep_days(
+    bars: Sequence[Any], sess: list[date], trades: Sequence[TradeRecord], days: set[date],
+    session_of: Callable[[datetime], date],
+) -> tuple[list[Any], list[date], list[TradeRecord]]:  # fmt: skip
+    """Bars, session labels and trades of the given days only (a run over every session, judged
+    on the days that have futures flow)."""
+    keep = [i for i, d in enumerate(sess) if d in days]
+    return (
+        [bars[i] for i in keep],
+        [sess[i] for i in keep],
+        [t for t in trades if session_of(t.entry_time) in days],
+    )
+
+
 def render_scalp_map_markdown(r: dict[str, Any]) -> str:
     """Report of `db.strategy_test.run_scalp_map`: one row per switch set and data kind."""
     lines = [
@@ -1402,8 +1417,9 @@ def render_scalp_map_markdown(r: dict[str, Any]) -> str:
         "",
         "**Price only** runs every session with no futures flow (candle colours from price when "
         "`proxy_colors` is on, else none). **Futures flow** runs only the "
-        f"{r['flow_sessions']} sessions with stored futures ticks, so it cannot reach the "
-        "60-session rule yet.",
+        f"{r['flow_sessions']} sessions with stored futures ticks (the engine runs over every "
+        "session, so zones and the previous day are real; only trades on flow days count), so "
+        "it cannot reach the 60-session rule yet.",
         "",
         "Descriptive research, not advice: every setting is PROVISIONAL and nothing here has a "
         "proven edge. With this many rows, one can pass by chance.",

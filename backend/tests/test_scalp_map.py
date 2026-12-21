@@ -510,18 +510,23 @@ FLOWS_AGAINST = {0: (500.0, 500.0), 1: (520.0, 480.0), 2: (480.0, 520.0), 3: (51
 def test_score_mode_turns_the_vetoes_into_items() -> None:
     base = {"z_min": 3, "use_score": True}
     outs = feed(ScalpMap(gti(**base)), [*LEAD, PIN], prior=PRIOR, flows=FLOWS_AGAINST)
-    assert tags(outs) == ["score"]  # zone + pattern (the sweep) = 2 of 3
-    assert events(outs, "no_trade")[0]["reason"].startswith("Only 2 of 3 confirmations")
+    assert tags(outs) == ["score"]  # zone + pattern (the sweep) - flow against = 1 of 3
+    assert events(outs, "no_trade")[0]["reason"].startswith("Only 1 of 3 confirmations")
     outs = feed(ScalpMap(gti(min_conf=2, **base)), [*LEAD, PIN], prior=PRIOR, flows=FLOWS_AGAINST)
-    (sig,) = events(outs, "signal")  # the flow veto no longer applies
-    assert sig["score"] == 2 and sig["items"] == ["zone", "pattern"]
+    assert tags(outs) == ["score"]  # flow strongly against costs one confirmation
+    assert "flow against (delta z -2.0)" in events(outs, "no_trade")[0]["reason"]
+    outs = feed(ScalpMap(gti(min_conf=1, **base)), [*LEAD, PIN], prior=PRIOR, flows=FLOWS_AGAINST)
+    (sig,) = events(outs, "signal")  # no longer a hard veto
+    assert sig["score"] == 1 and sig["items"] == ["zone", "pattern"]
     plain = feed(ScalpMap(SETUP), [*LEAD, PIN], prior=PRIOR)
     assert "score" not in events(plain, "signal")[0]  # default payload unchanged
 
 
-def test_option_stop_cap() -> None:
-    outs = feed(ScalpMap(gti(delta=1.0, sl_max_opt=20.0)), [*LEAD, PIN], prior=PRIOR)
+def test_option_stop_cap_applies_only_with_gti_rules_on() -> None:
+    outs = feed(ScalpMap(gti(delta=1.0, golden_mode="score")), [*LEAD, PIN], prior=PRIOR)
     assert tags(outs) == ["option stop"]
+    v1 = feed(ScalpMap(gti(delta=1.0)), [*LEAD, PIN], prior=PRIOR)  # a version 1 setting set
+    assert events(v1, "signal") and not tags(v1)
     assert events(outs, "no_trade")[0]["reason"] == (
         "Option stop too wide: 22 index points is about 22 premium points at delta 1.00 (limit 20)."
     )
