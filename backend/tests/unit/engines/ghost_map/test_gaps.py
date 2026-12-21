@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from nifty.engines.ghost_map.gaps import Gaps, GapHit
+from nifty.engines.ghost_map.gaps import GapHit, Gaps
 
 T0 = datetime(2026, 11, 2, 3, 45, tzinfo=UTC)
 
@@ -35,7 +35,12 @@ def test_two_up_gaps_draw_a_line_through_the_gap_bars_lows() -> None:
     hits = f.bar(108, 110, 106, 109)  # low 106 > 105, high 110 > leg high 105
     assert kinds(hits) == [("gap", 2), ("line", None)]
     line = hits[1]
-    assert (line.extra["n1"], line.extra["p1"], line.extra["n2"], line.extra["p2"]) == (0, 101, 2, 106)
+    assert (line.extra["n1"], line.extra["p1"], line.extra["n2"], line.extra["p2"]) == (
+        0,
+        101,
+        2,
+        106,
+    )
     assert line.d == 1
 
 
@@ -99,4 +104,6 @@ def test_state_round_trip_mid_line() -> None:
     b.n, b.prev, b.hi, b.lo = a.n, a.prev, a.hi, a.lo
     for x in (a, b):
         x.bar(115, 120, 114, 118)
-    assert kinds(a.bar(113, 116, 111.5, 114)) == kinds(b.bar(113, 116, 111.5, 114)) == [("touch", 1)]
+    assert (
+        kinds(a.bar(113, 116, 111.5, 114)) == kinds(b.bar(113, 116, 111.5, 114)) == [("touch", 1)]
+    )

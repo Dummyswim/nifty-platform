@@ -58,3 +58,38 @@ def day_type(first_phase: str, c: float, day_open: float, atr_d: float, k: float
     if atr_d == atr_d and abs(c - day_open) >= k * atr_d:
         return "directional"
     return "range"
+
+
+def in_overlap(bot: float, top: float, c: float, atr: float, k: float) -> bool:
+    """S-03: price within the cross-timeframe overlap, give or take k ATR (unknown ATR: no)."""
+    if atr != atr:
+        return False
+    return bot - k * atr <= c <= top + k * atr
+
+
+def sweep_levels(
+    sets: dict[str, dict[str, tuple[float, float]]], pd_hl: tuple[float, float]
+) -> tuple[list[float], list[float]]:
+    """P-03 manipulation levels "a zone or day level": the outer edge of each zone (demand bottoms
+    below, supply tops above, every timeframe) and the previous day's low / high. (lows, highs);
+    unknown day levels are left out."""
+    lows = [z[k][0] for z in sets.values() for k in ("demand", "demand_target")]
+    highs = [z[k][1] for z in sets.values() for k in ("supply", "supply_target")]
+    if pd_hl[1] == pd_hl[1]:
+        lows.append(pd_hl[1])
+    if pd_hl[0] == pd_hl[0]:
+        highs.append(pd_hl[0])
+    return lows, highs
+
+
+def distinct_sets(
+    sets: dict[str, dict[str, tuple[float, float]]],
+) -> dict[str, dict[str, tuple[float, float]]]:
+    """The zone sets without repeats: a timeframe whose boxes equal an earlier one's is the same
+    zones (the first 4H bucket opens with the day, on the daily ATR, so it repeats the daily
+    ladder), and counting it twice would stack zones that are one."""
+    out: dict[str, dict[str, tuple[float, float]]] = {}
+    for tf, z in sets.items():
+        if all(z != o for o in out.values()):
+            out[tf] = z
+    return out

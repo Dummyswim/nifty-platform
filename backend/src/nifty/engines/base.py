@@ -104,6 +104,7 @@ BUILTIN_ENGINE_MODULES: list[str] = [
     "nifty.engines.flow",
     "nifty.engines.scalp_map",
     "nifty.engines.zone_reader",
+    "nifty.engines.ghost_map",
 ]
 
 

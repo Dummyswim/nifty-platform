@@ -63,3 +63,28 @@ def test_cross_timeframe_compression_when_daily_demand_sits_on_weekly_supply() -
     normal = zone_ladder(25000.0, 200.0, 0.69)  # same open as the week: zones nest, no overlap
     assert compression({"D": normal, "W": w}) is None
     assert accumulation_gap({"D": normal, "W": w}, 200.0) > 0
+
+
+def test_sweep_levels_are_the_outer_zone_edges_and_day_levels() -> None:
+    from nifty.engines.ghost_map.state import sweep_levels
+
+    d = zone_ladder(25000.0, 200.0, 0.69)
+    lows, highs = sweep_levels({"D": d}, (25300.0, 24700.0))
+    assert sorted(lows) == sorted([d["demand"][0], d["demand_target"][0], 24700.0])
+    assert sorted(highs) == sorted([d["supply"][1], d["supply_target"][1], 25300.0])
+    assert sweep_levels({}, (math.nan, math.nan)) == ([], [])
+
+
+def test_identical_timeframe_zones_count_once() -> None:
+    from nifty.engines.ghost_map.state import distinct_sets
+    from nifty.engines.gti.zones import compression_type
+
+    w = zone_ladder(25000.0, 600.0, 0.68)
+    d_open = sum(w["supply"]) / 2 + 200 * 0.69 / (2 * math.sqrt(2))
+    d = zone_ladder(d_open, 200.0, 0.69)
+    sets = {"D": d, "W": w, "4H": dict(d)}  # the first 4H bucket repeats the day's zones
+    assert list(distinct_sets(sets)) == ["D", "W"]
+    ov = compression(distinct_sets(sets))
+    assert ov is not None
+    assert compression_type(ov, distinct_sets(sets)) != "area"
+    assert compression_type(ov, sets) == "area"  # the duplicate stacks a third zone
