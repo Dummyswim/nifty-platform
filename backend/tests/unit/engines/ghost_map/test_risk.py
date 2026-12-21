@@ -263,3 +263,13 @@ def test_indicator_opinion_follows_the_ranking() -> None:
     assert indicator_dir(106.0, vp, (90.0, 110.0, 130.0)) == 1  # VP first: above the value area
     assert indicator_dir(100.0, vp, (90.0, 98.0, 106.0)) == 1  # inside: Bollinger mid decides
     assert indicator_dir(100.0, None, None) == 0
+
+
+def test_col_strict_without_volume_judges_the_three_it_can_see() -> None:
+    """Minor fix: on proxy bars zv is n/a, so h4 cannot be judged; h_min caps at the other three."""
+    from nifty.engines.ghost_map.risk import col_strict
+
+    kw: dict[str, Any] = {"in_zone": True, "bf": 0.6, "lw": 0.5, "uw": 0.0, "r": 1.0,
+                          "zv": float("nan"), "h_bf": 0.5, "h_wick": 0.4, "h_zv": 1.0}  # fmt: skip
+    assert col_strict(1, h_min=4, **kw) == 1
+    assert col_strict(1, h_min=4, **(kw | {"in_zone": False})) == 0

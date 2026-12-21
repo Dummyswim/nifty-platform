@@ -108,6 +108,7 @@ class BarIn:
     vol: float | None  # futures volume (golden VWAP / POC); None = unknown
     subs: tuple[Sub, ...] = ()  # the 1m bars inside (none: the bar is its own)
     midnight: datetime | None = None  # 00:00 IST of the session day, in UTC
+    tf_min: int = 3  # chart timeframe, minutes
 
 
 @dataclass
@@ -131,6 +132,19 @@ class Out:
     draws: list[Draw] = field(default_factory=list)
     events: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     trades: list[dict[str, Any]] = field(default_factory=list)
+
+
+def bucket15(day: str, t: datetime, tf_min: int, midnight: datetime) -> str | None:
+    """S-08 15m bucket of a chart bar: buckets start at 09:15 IST and carry the session, so none
+    spans two sessions. None (n/a) when the chart timeframe is above 15 minutes."""
+    if tf_min > 15:
+        return None
+    return f"{day}:{math.floor(((t - midnight).total_seconds() / 60 - 555) / 15)}"
+
+
+def half_of(t: datetime, t_end: datetime, midnight: datetime) -> int:
+    """S-09 half-session of a chart bar: the half holding its midpoint (0 morning, 1 afternoon)."""
+    return int(t + (t_end - t) / 2 >= midnight + timedelta(minutes=HALF))
 
 
 def _num(x: float) -> float | None:
@@ -312,8 +326,8 @@ class GhostCore:
                              h_zv=p.h_zv)  # fmt: skip
         bb = self.bands.update(c)
         rsi = self.rsi.update(c)
-        mins = (b.t - midnight).total_seconds() / 60
-        bb15 = self.bb15.update(f"{b.day}:{math.floor((mins - 555) / 15)}", h, lo, c, atr)
+        key15 = bucket15(b.day, b.t, b.tf_min, midnight)
+        bb15 = None if key15 is None else self.bb15.update(key15, h, lo, c, atr)
         cls = self._c07(read, updown, shape, at_buy, at_sell)
         leg_prev = (self.leg_hi, self.leg_lo)  # the leg before this bar (G-01)
         self._swings(b)
@@ -404,7 +418,8 @@ class GhostCore:
             "phase": ph, "dtype": self.dtype, "structure": st, "golden": gl, "side": side,
             "magnet": mag, "proxy": proxy, "col": col, "read": read, "cls": cls,
             "acc_gap": gap, "sets": sorted(sets), "unstructured": unstructured,
-            "atr_d": atr_d, "atr_n": self.zt.datr.n, "bb15": bb15,
+            "atr_d": atr_d, "atr_n": self.zt.datr.n,
+            "bb15": bb15 if key15 is not None else "n/a (chart above 15m)",
             "vp": None if self.vp_prev is None else {**self.vp_prev, "tight": self.vp_tight},
             "bub": [self.bub.net, self.bub.bias],
         })  # fmt: skip
@@ -660,7 +675,7 @@ class GhostCore:
                  out: Out) -> dict[str, Any] | None:  # fmt: skip
         """Feed the volume profile; returns a half-session finished on this bar (S-09). Volume:
         the futures volume, else the tick buy + sell; none: no profile (n/a)."""
-        half = int(b.t >= midnight + timedelta(minutes=HALF))
+        half = half_of(b.t, b.t_end, midnight)
         vol = b.vol if b.vol is not None else None if b.flow is None else b.flow[0] + b.flow[1]
         po = self.prof.add(b.day, half, b.h, b.lo, b.c, vol, atr_d)
         if new_day:
@@ -702,15 +717,17 @@ class GhostCore:
         tier = bubble_tier(zv, p.bubble_z) if delta != 0 else 0
         buying = delta > 0
         bubs = self.bub.step(fb, tier, buying)
+        valid = [x for x in bubs if x.extra["valid"]]  # I-07: valid bubbles only
+        late = [x.side for x in valid if x.t0 != b.t]  # decided now for the previous bar
+        now = [x.side for x in valid if x.t0 == b.t]
         ks = [(x.kind, x.side) for x in hits]
         trap = g["trap"][-1]
-        bull = (col == BLUE) + (tier > 0 and buying) + ks.count(("lvt", 1)) + (trap == 1)
-        bear = (col == BLACK) + (tier > 0 and not buying) + ks.count(("be", -1)) + (trap == -1)
+        bull = (col == BLUE) + (1 in late + now) + ks.count(("lvt", 1)) + (trap == 1)
+        bear = (col == BLACK) + (-1 in late + now) + ks.count(("be", -1)) + (trap == -1)
         hits += self.cl.step(fb, bull, bear, atr)
         if col in (BLUE, BLACK):
             self.retest.add_level(b.h)
             self.retest.add_level(b.lo)
-        valid = [x.side for x in bubs if x.extra["valid"]]
         for x in hits:
             if x.kind == "be":
                 g["be"] = x.p
@@ -719,8 +736,11 @@ class GhostCore:
             elif x.kind == "cluster" and x.side == 0:
                 g["clmix"] = p.cluster_bars
         if p.mixed_full:
-            g["mx"] = [conflict or 1 in valid or ("lvt", 1) in ks,
-                       conflict or -1 in valid or ("be", -1) in ks]  # fmt: skip
+            g["mx"] = [conflict or 1 in now or ("lvt", 1) in ks,
+                       conflict or -1 in now or ("be", -1) in ks]  # fmt: skip
+            if g["mix"]:  # a late bubble marks its own (the previous) bar in the B-07 window
+                g["mix"][-1][2] = g["mix"][-1][2] or 1 in late
+                g["mix"][-1][3] = g["mix"][-1][3] or -1 in late
         return hits
 
     def _extras(self, d: int, x: Ctx, items: list[str]) -> list[str]:

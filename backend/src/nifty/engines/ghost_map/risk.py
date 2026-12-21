@@ -40,12 +40,13 @@ def col_strict(
     h_min: int, h_bf: float, h_wick: float, h_zv: float,
 ) -> int:  # fmt: skip
     """Phase 2 h1-h4: a BLUE / BLACK bar keeps its colour only when at least `h_min` of the hidden
-    conditions hold (zone, body, the wick on its side, volume). Other colours pass through."""
+    conditions hold (zone, body, the wick on its side, volume). Other colours pass through. Without
+    volume (zv n/a, proxy bars) h4 cannot be judged, so at most the other three are asked for."""
     if h_min <= 0 or col not in (BLUE, BLACK):
         return col
     wick = lw if col == BLUE else uw
     n = in_zone + (bf >= h_bf) + (r > 0 and wick >= h_wick * r) + (zv == zv and zv >= h_zv)
-    return col if n >= h_min else 0
+    return col if n >= (h_min if zv == zv else min(h_min, 3)) else 0
 
 
 def indicator_dir(

@@ -11,7 +11,15 @@ from datetime import UTC, datetime, time
 from typing import Any
 
 import nifty.engines.pinekit as pk
-from nifty.contracts import Bar, EngineOutput, Ev, OverlayElement, PlotSpec, TradeRecord
+from nifty.contracts import (
+    TF_MINUTES,
+    Bar,
+    EngineOutput,
+    Ev,
+    OverlayElement,
+    PlotSpec,
+    TradeRecord,
+)
 from nifty.engines.base import register_engine
 from nifty.engines.context import EngineContext
 from nifty.engines.ghost_map.core import PLOTS, BarIn, Draw, GhostCore
@@ -85,6 +93,7 @@ class GhostMap:
             bucket4h=bucket_start("4h", bar.bar_start_utc, cal).isoformat(),
             o=bar.open, h=bar.high, lo=bar.low, c=bar.close, flow=self._flow(bar),
             vol=self.ctx.proxy_volume(bar), subs=self._subs(bar), midnight=midnight,
+            tf_min=1440 if self.ctx.timeframe == "1d" else TF_MINUTES[self.ctx.timeframe],
         )  # fmt: skip
 
     @staticmethod

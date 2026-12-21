@@ -91,3 +91,72 @@ def test_fuel_inst_never_counts_proxy_bars() -> None:
                   t + timedelta(hours=6), "x", 100.0, 101.0, 98.0, 98.5, None, None)  # fmt: skip
         core._tick(b, 2, float("nan"), float("nan"), -1, 5.0, True, False)
     assert core.g["fuel"] == [0, 0]
+
+
+def _core(**kw: Any) -> Any:
+    from nifty.engines.ghost_map.core import GhostCore
+
+    return GhostCore(GhostParams.model_validate(kw))
+
+
+def _bar(i: int, c: float = 100.0) -> Any:
+    from datetime import UTC, datetime, timedelta
+
+    from nifty.engines.ghost_map.core import BarIn
+
+    t = datetime(2026, 12, 1, 4, 0, tzinfo=UTC) + timedelta(minutes=3 * i)
+    return BarIn(t, t + timedelta(minutes=3), "2026-12-01", t + timedelta(hours=6), "x", c,
+                 c + 1, c - 1, c, (100.0, 10.0), None)  # fmt: skip
+
+
+def test_cluster_counts_valid_bubbles_only() -> None:
+    """Minor fix (I-07): buying bubbles that never get a blue bar are not cluster signals."""
+    core = _core(use_i11=True)
+    hits = [h for i in range(4) for h in core._flow2(_bar(i), 0, 0.0, 10.0, 0, 5.0, False, None)]
+    assert not [h for h in hits if h.kind == "cluster"]
+
+
+def test_late_valid_bubble_marks_its_own_bar() -> None:
+    """Minor fix: a bubble confirmed by the next bar's blue marks the bubble's bar in B-07."""
+    core = _core(mixed_full=True)
+    core._flow2(_bar(0), 0, 0.0, 10.0, 0, 5.0, False, None)  # buying bubble, not yet valid
+    core.g["mix"] = [[101.0, 99.0, False, False, 0]]  # bar 0 as _gate_state left it
+    core._flow2(_bar(1), 1, 0.0, 0.0, 0, 5.0, False, None)  # blue: bar 0's bubble is valid
+    assert core.g["mix"][-1][2] is True and core.g["mx"][0] is False
+
+
+def test_bucket_and_half_keys() -> None:
+    """Minor fix: 15m buckets start at 09:15 and carry the session; a bar belongs to the half
+    holding its midpoint; charts above 15m have no 15m buckets (n/a)."""
+    from datetime import UTC, datetime, timedelta
+
+    from nifty.engines.ghost_map.core import bucket15, half_of
+
+    m = datetime(2026, 11, 30, 18, 30, tzinfo=UTC)  # 00:00 IST, 1 Dec
+
+    def at(mins: float) -> datetime:
+        return m + timedelta(minutes=mins)
+
+    k = [bucket15("d1", at(x), 3, m) for x in (555, 567, 570)]
+    assert k[0] == k[1] != k[2]
+    assert bucket15("d1", at(555), 3, m) != bucket15("d2", at(555), 3, m)
+    assert bucket15("d1", at(555), 30, m) is None
+    assert half_of(at(741), at(744), m) == 1 and half_of(at(738), at(741), m) == 0
+    assert half_of(at(720), at(780), m) == 1  # midpoint 12:30
+
+
+def test_everything_on_without_ticks_restarts_like_batch(mkt: tuple[list[Bar], Flow]) -> None:
+    bars, _ = mkt
+    full = run(bars, None, **P2_ALL)
+    for cut in (len(bars) // 2, len(bars) - 300):
+        rs = run_with_restart(EID, P2_ALL, bars, "3m", cut=cut, instrument=INDEX, calendar=CAL,
+                              fut_flow_1m=None)  # fmt: skip
+        assert rs.trades == full.trades and rs.plots == full.plots and rs.panel == full.panel
+
+
+def test_bollinger_15m_is_na_above_15m(mkt: tuple[list[Bar], Flow]) -> None:
+    bars, ff = mkt
+    r = run(bars, ff, tf="30m", bb_phase=True)
+    assert r.panel is not None
+    row = next(x for x in r.panel["rows"] if x["label"] == "Bollinger (15m)")
+    assert row["value"] == "n/a (chart above 15m)"

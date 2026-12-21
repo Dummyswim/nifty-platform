@@ -105,7 +105,10 @@ Defaults give exactly the step 1b output (pinned by `tests/unit/engines/ghost_ma
 - **Data:** the flow detectors (`gti.flow` Retest, EndOfLeg, BubbleCheck, Cluster) run only on bars with
   futures ticks. The volume profile uses futures volume, else tick buy + sell; without either, or with
   volume on fewer than `vp_cover` (90 %) of its bars, it is n/a and S-09 / IR-02 / `vp_comp` never fire.
-  Bollinger and RSI use index closes and work on every session.
+  Bollinger and RSI use index closes and work on every session. The 15m Bollinger (S-08) needs a chart of
+  15 minutes or less (above: n/a); a bar belongs to the half-session holding its midpoint. Without volume,
+  `h_min` asks for at most the three conditions it can see (zone, body, wick). Clusters count valid bubbles
+  only, and a bubble confirmed a bar late marks its own bar in the mixed-signals window.
 - **Outputs:** `gm:vp:<day>` zone (yesterday's value area, `show_profile`); panel rows "Bollinger (15m)",
   "Value area (yesterday)", "Bubbles (session net)" when their switches are on; no-trade reasons "I-10 buying
   end", "I-10 selling end", "I-11 mixed cluster"; score items "bb", "bubbles".
