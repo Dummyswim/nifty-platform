@@ -1,9 +1,9 @@
-# Ghost Map (`research.ghost_map`), step 1a: the map
+# Ghost Map (`research.ghost_map`): the map (step 1a) and the trades (step 1b)
 
 The GTI rules (GHOST_MAP_BUILD_BRIEF.md, Part B) drawn as one map on the NIFTY index chart (default 3m). **Nothing
-in it has a tested edge; every [G]/[I] threshold is a PROVISIONAL setting.** Step 1a reads and draws only: no
-signals and no trades. Those come in step 1b: setups, the confirmation score, no-trade reasons, GTI day rules by
-default, trades and the strategy test. Design: `docs/superpowers/specs/2026-12-21-ghost-map-design.md`.
+in it has a tested edge; every [G]/[I] threshold is a PROVISIONAL setting.** Step 1a reads and draws the map.
+Step 1b adds named setups, the confirmation score, no-trade reasons, GTI's day rules by default, trades filled on
+1m bars and `strategy-test --ghost-map`. Design: `docs/superpowers/specs/2026-12-21-ghost-map-design.md`.
 
 ## Data
 - **Index bars** (1m, resampled).
@@ -30,18 +30,65 @@ default, trades and the strategy test. Design: `docs/superpowers/specs/2026-12-2
 ## Outputs
 - **Plots:** `gm_color` (colour codes 1–4). Its switch `show_colors` is **off** by default so it doesn't fight
   flow_candles / zone_reader. Also hidden `phase` (code: none 0, compression 1, manipulation 2, accumulation 3,
-  distribution 4, correction 5), `score` (step 1b), `bias` (golden side) and `golden`.
+  distribution 4, correction 5), `score` (the bar's first candidate, after the C-07 adjustment), `bias` (golden
+  side) and `golden`.
 - **Overlays** (`gm:` ids, every element has `meta.rule`), with display switches:
   - `show_states`: battlefield box (projected), compression box, golden line per day.
   - `show_patterns`: M / W legs, neck and tag (FAKE marked), flags, double trap, stall.
   - `show_candles` (off by default): candle labels.
   - `show_gaps`: gap labels, gap lines and dashed extensions to each touch, touch / broken / invalid marks.
-- **Events:** `state` {phase, compression, day_type, proxy} on each change.
+  - `show_trades`: signal markers `gm:sig:` (at the trigger) and trade lines `gm:tr:` with an exit label.
+- **Events:** `state` {phase, compression, day_type, proxy} on each change; `signal` {setup, rule, side, entry,
+  trigger, stop, target, score, need, items, proxy, kind}; `no_trade` {setup, side, score, reasons}.
+- **Trades:** `TradeRecord`s with flags `setup=`, `proxy=0|1`, `score=`, `risk_pts=`.
 - **Panel:**
   - phase, day type, today's compression, accumulation gap, zone timeframes
   - golden line, side and magnet; structure
   - the last bar's read and class, colour source, last pattern, last gap
+  - today's trades, side and lock; the position or waiting order; the last signal and no-trade reason
   - the PROVISIONAL warning; the engine error, if any.
+
+## Trades (step 1b)
+Order of work on each bar (brief section 13): the book fills the orders placed at the last close on this bar's 1m
+bars and walks the open position; then, at the close, exits decided there (X-03 close stop, R-09) are queued for the
+next open, the setups propose candidates, each is scored and checked, and the first clean one (or OCO pair) is
+placed. One position at a time (R-05).
+
+| Setups (switch `use_*`) | Entry / stop / target |
+|---|---|
+| X-01 / X-02 first 3m bar in compression (golden side, blue / black) | stop beyond the bar ±0.05, alive to the window's end; X-01 stop max(overlap bottom − 2, entry − 25), X-02 entry + 25; next zone |
+| X-03 zone to zone (close through a zone edge, golden side, blue / black on this or the last bar) | next open; a close back through the zone's far edge exits (intrabar stop 2 beyond it); next zone, on touch |
+| X-05 double trap (T-09) | stop at the trap bar's far end; 2 beyond its other end; next zone |
+| X-06 strong, weak, failed break (C-09), near a zone edge, PDH/PDL, swing or CPR | stop at the weak bar's other end; 2 beyond the extreme, at most 7 option points; ≥ 25 option points and ≥ 2 R |
+| X-09 hammer on the CPR at a buy zone | stop at its high; 2 under its low; next zone |
+| X-11 a stop-out, then a W (M) and a close beyond the stop-out bar within 10 bars | stop there; 2 beyond the extreme since; next zone |
+| C-05 strong doji | OCO stops at its high and low; the other end; next zone |
+| C-08 money candle | limit at 50 % of the body; 2 beyond its far end; next zone. No chase near its end for 5 bars |
+| C-10 red bullish pin at a buy zone (mirror) · C-11 third +1 read in one buy-zone visit (mirror) · C-12 4th / 5th counter bar in a leg | stop at the bar (visit) extreme; 2 beyond the other end; next zone |
+| T-01 3-flag · T-02 4-flag | stop at the reversal bar's far end; its other end (T-02: +2); the flag's origin |
+| T-03 M (needs one more confirmation, T-04) · T-05 W (whale: two zones, T-06) | stop at the neck; half way back to the top / low; next zone. FAKE (equal) tops / bottoms never trade |
+| T-13 hammer, flag, sweep of the flag low | stop at the sweep bar's high; 2 under its low; next zone |
+| G-04 touch 4 (BREAK) · G-06 W 250–350 under the top after gap-down 2 · G-07 4th gap, read against it at a zone | stop at the bar's far end / the neck; next zone / the pre-gap close |
+| Tick rules, off by default: X-07 yellow box OCO (long needs one more), X-08 fuel close (next open), I-03 / I-04 trap then the next blue / black bar | as the brief |
+
+Every candidate gets the **A7 score** (zone, golden only when `golden_mode` = score, structure, institutional colour
+in the last 3 bars or a trapped actor, a GTI pattern its way in the last `pattern_bars` bars or the setup itself),
+minus 1 when the bar is not at its zone (C-07). It needs `min_conf` (3), plus 1 for a BREAK outside compression
+(P-05), plus the setup's own extra (T-04, I-02). **No-trade reasons**, all listed in `no_trade`: N-01 accumulation,
+N-02 yellow lock (switch), N-03 score, N-04 mixed colours box, N-05 two blacks swept (switch), N-06 against
+structure, N-07 compression AREA, N-08 no pattern (switch, off), N-09 other side today (B-03), N-10 outside
+09:15–11:15 (B-04; `pm_window` off), N-11 stop > 25 index or > 20 option points (R-01, delta 0.5), N-13 golden
+side (B-01 veto), B-02 stretched ≥ 1.5 daily ATR from golden, B-06 two trades done or locked (25 option points or 2
+R realised), C-06 / T-08 no BREAK after an unstructured bar or inside a stall box, C-08 no chase, G-04 touch 3,
+C-05 master doji, R-05 position or order live, R-03 no target beyond the trigger.
+
+**Fills (B-09):** stop orders live `stop_ttl` (3) bars and never past the window's end; a buy stop fills at
+max(open, trigger) on the first 1m bar reaching it, a limit at min(open, trigger), "next" at the next open. On each
+1m bar the stop is checked before the target; a bar opening through either fills at its open; the fill bar checks
+only the stop. **Exits:** stop, target (TP1 = 25 option points / delta when nearer, R-02; the whole unit, no
+partials), X-03 close stop, R-09 (in profit and an unstructured bar or a stall; a master doji against) at the next
+open, 15:15 (B-05). **Cost** in the engine is scalp_map's (3.1 + 0.1 per minute); the strategy test re-prices at
+its flat cost.
 
 ## Live safety
 The first exception switches the engine off (plots NaN) and shows the error on the panel. `warmup_sessions` is 60.
@@ -76,6 +123,8 @@ Run 2026-12-21, 750 sessions, 3m, `scripts/research/ghost_map_run.py`. Descripti
   90-minute window on most days. Step 1b's setups, not the phase, have to carry the selectivity.
 
 ## Limits
+- Step 1b trades one unit with no partial booking (R-02's 50 %, C-02's 80 % are not modelled).
+- C-08 places only E2; C-12 and the I-03 confirm are stop orders where the brief reads as close rules.
 - Compression uses cross-timeframe overlap only. The volume-profile version (S-06) is Phase 2.
 - At 09:15 the 4H zones repeat the daily ones, so the decision is in practice daily against weekly.
 - The gap line uses the gap bars' wicks; his "two top points" variant is not built.
