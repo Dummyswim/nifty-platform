@@ -121,17 +121,23 @@ class Sub:
     h: float
     lo: float
     c: float
+    start: datetime | None = None  # None: a 1m bar (end - 1 minute)
 
 
 _M = timedelta(minutes=1)
 
 
+def _t0(sb: Sub) -> datetime:
+    return sb.start if sb.start is not None else sb.end - _M
+
+
 class Book:
     def __init__(
         self, delta: float, cost_fixed: float, cost_per_min: float, tp1_opt: float | None,
-        big_win_opt: float, big_win_r: float,
+        big_win_opt: float, big_win_r: float, max_risk: float = float("inf"),
     ) -> None:  # fmt: skip
         self.delta, self.cost_fixed, self.cost_per_min = delta, cost_fixed, cost_per_min
+        self.max_risk = max_risk  # R-01 in index points, checked again at the fill price
         self.tp1_opt, self.big_opt, self.big_r = tp1_opt, big_win_opt, big_win_r
         self.pending: list[dict[str, Any]] = []
         self.pos: dict[str, Any] | None = None
@@ -168,7 +174,7 @@ class Book:
         out: list[dict[str, Any]] = []
         why, self.why_next = self.why_next, None
         if why is not None and self.pos is not None:
-            out.append(self._close(subs[0].end - _M, subs[0].o, why))
+            out.append(self._close(_t0(subs[0]), subs[0].o, why))
         start, fresh = 0, False
         if self.pending:
             k = self._fill(subs)
@@ -182,14 +188,14 @@ class Book:
         for j, sb in enumerate(subs[start:]):
             first = fresh and j == 0
             if not first and d * (sb.o - stop) <= 0:
-                return [*out, self._close(sb.end - _M, sb.o, "SL")]
+                return [*out, self._close(_t0(sb), sb.o, "SL")]
             if d * ((sb.lo if d > 0 else sb.h) - stop) <= 0:
                 return [*out, self._close(sb.end, stop, "SL")]
             p["last"] = [sb.end, sb.c]
             p["mfe"] = max(p["mfe"], d * ((sb.h if d > 0 else sb.lo) - p["entry"]))
             p["mae"] = max(p["mae"], -d * ((sb.lo if d > 0 else sb.h) - p["entry"]))
             if not first and d * (sb.o - tgt) >= 0:
-                return [*out, self._close(sb.end - _M, sb.o, "TARGET")]
+                return [*out, self._close(_t0(sb), sb.o, "TARGET")]
             if not first and d * ((sb.h if d > 0 else sb.lo) - tgt) >= 0:
                 return [*out, self._close(sb.end, tgt, "TARGET")]
             if sb.end >= eod:
@@ -220,13 +226,14 @@ class Book:
                 if px is None:
                     continue
                 self.pending = []
-                if d * (px - o["stop"]) <= 0:  # opened beyond its stop: no entry
-                    return None
+                risk = d * (px - o["stop"])
+                if risk <= 0 or risk > self.max_risk or d * (o["target"] - px) <= 0:
+                    return None  # the fill price breaks R-01 / R-03 (a gap through the levels)
                 tgt = o["target"]
                 if self.tp1_opt is not None:
                     tp1 = px + d * self.tp1_opt / self.delta
                     tgt = tp1 if d * (tp1 - tgt) < 0 else tgt
-                self.pos = {"setup": o["setup"], "sig": o["sig"], "d": d, "t": sb.end - _M,
+                self.pos = {"setup": o["setup"], "sig": o["sig"], "d": d, "t": _t0(sb),
                             "entry": px, "stop": o["stop"], "target": tgt,
                             "close_stop": o["close_stop"], "score": o["score"],
                             "proxy": o["proxy"], "mfe": 0.0, "mae": 0.0, "bars": 0}  # fmt: skip

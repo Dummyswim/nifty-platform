@@ -64,7 +64,10 @@ class Ctx:
     prev_c: float
     sl_price: float  # last confirmed swing low / high
     sh_price: float
-    supports: list[float]  # PDL, swing low, CPR bottom (C-09 near support)
+    supports: list[float]  # PDL, last swing low, CPR (C-09 near support)
+    resists: list[float]  # PDH, last swing high, CPR (C-09 near resistance)
+    dem: list[Zone]  # demand zones of every timeframe
+    sup: list[Zone]  # supply zones of every timeframe
     win_end: datetime | None  # end of today's entry window
     stopped: dict[str, Any] | None  # a trade stopped out on this bar {d, h, l}
     tick: list[Hit] = field(default_factory=list)  # gti.flow hits (tick rules)
@@ -221,7 +224,8 @@ class Setups:
                 if broke:
                     self.c09 = None
                     ext = s["lo"] if d < 0 else s["hi"]
-                    lv = [*x.supports, *(e for z in x.zones for e in z)]
+                    lv = ([*x.supports, *(e for z in x.dem for e in z)] if d < 0
+                          else [*x.resists, *(e for z in x.sup for e in z)])  # fmt: skip
                     if any(abs(ext - v) <= p.c09_near_atr * x.atr for v in lv):
                         trig = s["w"][0] if d < 0 else s["w"][1]
                         stop = ext - p.sl_buf if d < 0 else ext + p.sl_buf
@@ -420,9 +424,10 @@ class Setups:
 
     # ---- snapshot -----------------------------------------------------------------------------
     def state(self) -> dict[str, Any]:
-        return {"hist": [list(b) for b in self.hist], "c09": self.c09, "c08": self.c08,
-                "visit": self.visit, "c12": self.c12, "t13": self.t13, "g06": self.g06,
-                "g07": self.g07, "x11": self.x11, "i03": self.i03}  # fmt: skip
+        return deepcopy({"hist": [list(b) for b in self.hist], "c09": self.c09,
+                         "c08": self.c08, "visit": self.visit, "c12": self.c12, "t13": self.t13,
+                         "g06": self.g06, "g07": self.g07, "x11": self.x11,
+                         "i03": self.i03})  # fmt: skip
 
     def load(self, st: dict[str, Any]) -> None:
         self.hist = deque((list(b) for b in st["hist"]), maxlen=30)

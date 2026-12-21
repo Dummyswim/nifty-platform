@@ -686,6 +686,12 @@ def run_scalp_map(
     }  # fmt: skip
 
 
+# Ghost Map's "each setup" run: the day rules that let one setup's trade block another's are off
+# (one side, the two-trade cap, the big-win lock); one position at a time stays.
+EACH_SETUP: dict[str, Any] = {"one_side": False, "max_trades": 99, "big_win_opt": 1e9,
+                              "big_win_r": 1e9}  # fmt: skip
+
+
 def run_ghost_map(
     conn: Connection, symbol: str, cost: float, sets: Sequence[tuple[str, dict[str, Any]]],
     tf: str = "3m", seed: int = 7,
@@ -699,7 +705,7 @@ def run_ghost_map(
     from nifty.engines.ghost_map.params import GhostParams
 
     load_builtin_engines()
-    runs = [("defaults", {}), ("each setup", {"one_side": False, "max_trades": 99}), *sets]
+    runs = [("defaults", {}), ("each setup", EACH_SETUP), *sets]
     for _, params in runs:
         GhostParams.model_validate(params)  # an unknown setting fails before any run
     cal = Calendar.load()

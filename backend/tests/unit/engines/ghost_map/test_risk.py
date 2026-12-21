@@ -16,7 +16,7 @@ def subs(start: int, rows: list[tuple[float, float, float, float]]) -> list[Sub]
 
 def book(**kw: Any) -> Book:
     a: dict[str, Any] = {"delta": 0.5, "cost_fixed": 3.1, "cost_per_min": 0.1, "tp1_opt": None,
-                         "big_win_opt": 25.0, "big_win_r": 2.0}  # fmt: skip
+                         "big_win_opt": 25.0, "big_win_r": 2.0, "max_risk": 25.0}  # fmt: skip
     return Book(**(a | kw))
 
 
@@ -216,3 +216,30 @@ def test_close_now_uses_the_last_bar_seen_not_the_next_session() -> None:
     t = b.close_now("EOD")
     assert (t["exit"], t["minutes"], t["exit_t"]) == (102.0, 2, T0 + timedelta(minutes=2))
     assert b.pos is None
+
+
+def test_a_chart_bar_without_1m_bars_keeps_its_own_start_time() -> None:
+    b = book()
+    b.place([order()])
+    bar = Sub(T0 + timedelta(minutes=3), 99, 101, 99, 100, start=T0)
+    b.step([bar], EOD)
+    assert b.pos is not None and b.pos["t"] == T0
+
+
+def test_fill_rechecks_stop_width_and_target_at_the_fill_price() -> None:
+    b = book()
+    b.place([order(entry="next", trigger=float("nan"), stop=95.0, target=140.0)])
+    b.step(subs(0, [(121, 122, 120, 121)]), EOD)  # 26 points of risk at this open
+    assert b.pos is None and b.trades == 0
+    b = book()
+    b.place([order(entry="next", trigger=float("nan"), target=110.0)])
+    b.step(subs(0, [(111, 112, 110, 111)]), EOD)  # opened past its target
+    assert b.pos is None
+
+
+def test_both_oco_legs_in_one_bar_is_a_loss_not_a_skip() -> None:
+    b = book()
+    b.place([order(trigger=103.0, stop=97.0, target=115.0, oco="a"),
+             order(d=-1, trigger=97.0, stop=103.0, target=85.0, oco="a")])  # fmt: skip
+    out = b.step(subs(0, [(100, 104, 96, 100)]), EOD)
+    assert len(out) == 1 and out[0]["reason"] == "SL" and out[0]["gross"] == -6.0

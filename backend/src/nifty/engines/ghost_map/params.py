@@ -4,7 +4,7 @@ edge)."""
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from nifty.contracts import EngineParams, UiParams
 
@@ -243,3 +243,9 @@ class GhostParams(EngineParams):
     g06_hi: float = Field(350.0, ge=0, title="G-06 box to (points below the top) [S]")
     g07_bars: int = Field(20, ge=1, le=200, title="G-07 bars to wait for confirmation [G]")
     ui: GhostUi = Field(default_factory=GhostUi)
+
+    @model_validator(mode="after")
+    def _windows_end_before_the_day_exit(self) -> "GhostParams":
+        if self.win_to > self.eod_exit or (self.pm_window and 900 > self.eod_exit):
+            raise ValueError("entry windows must end by eod_exit (B-05)")
+        return self

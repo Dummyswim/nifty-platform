@@ -158,7 +158,8 @@ class GhostCore:
         self.last: dict[str, Any] = {}  # panel facts
         # step 1b
         self.book = Book(p.delta, p.cost_fixed_pts, p.cost_per_min_pts,
-                         p.tp1_opt if p.tp1_on else None, p.big_win_opt, p.big_win_r)  # fmt: skip
+                         p.tp1_opt if p.tp1_on else None, p.big_win_opt, p.big_win_r,
+                         min(p.sl_max_idx, p.sl_max_opt / p.delta))  # fmt: skip
         self.setups = Setups(p)
         self.ylock, self.ttrap = YellowLock(p.yellow_min), Trap(p.i03_bars, p.eps_atr)
         self.fuel, self.tb = Fuel(p.fuel_n), TwoBlack(p.two_black_bars, p.eps_atr)
@@ -309,9 +310,13 @@ class GhostCore:
             leg_hi_prev=leg_prev[0], prev_c=self.last_c,
             sl_price=self.swing_hl[1][-1] if self.swing_hl[1] else NaN,
             sh_price=self.swing_hl[0][-1] if self.swing_hl[0] else NaN,
-            supports=[v for v in (*self.pd_hl, *(self._cpr() or ()), *self.swing_hl[0][-1:],
-                                  *self.swing_hl[1][-1:]) if v == v],
-            win_end=self._win_end(b.t, midnight), stopped=self._stopped(b, closed),
+            supports=[v for v in (self.pd_hl[1], *(self._cpr() or ()), *self.swing_hl[1][-1:])
+                      if v == v],
+            resists=[v for v in (self.pd_hl[0], *(self._cpr() or ()), *self.swing_hl[0][-1:])
+                     if v == v],
+            dem=[z[k] for z in sets.values() for k in gz.BUYZ],
+            sup=[z[k] for z in sets.values() for k in gz.SELLZ],
+            win_end=self._win_end(b.t, b.t_end, midnight), stopped=self._stopped(b, closed),
             tick=self._tick(b, col, zd, zv, read, atr, at_buy, at_sell),
         )  # fmt: skip
         sc = self._trades(b, x, midnight, ph, st, cls, gl, mag, unstructured, stall, comp, proxy,
@@ -509,7 +514,7 @@ class GhostCore:
                 early.append(bk.close_now("EOD"))
             bk.new_day()
             self.setups.new_day()
-        subs = list(b.subs) or [Sub(b.t_end, b.o, b.h, b.lo, b.c)]
+        subs = list(b.subs) or [Sub(b.t_end, b.o, b.h, b.lo, b.c, start=b.t)]
         closed = [*early, *bk.step(subs, midnight + timedelta(minutes=self.p.eod_exit))]
         for t in closed:
             out.trades.append(t)
@@ -544,9 +549,10 @@ class GhostCore:
             w.append((m + timedelta(minutes=780), m + timedelta(minutes=900)))
         return w
 
-    def _win_end(self, t: datetime, midnight: datetime) -> datetime | None:
-        """B-04: the end of the entry window the bar starts in, else None."""
-        return next((b for a, b in self._windows(midnight) if a <= t < b), None)
+    def _win_end(self, t: datetime, t_end: datetime, midnight: datetime) -> datetime | None:
+        """B-04: the end of the entry window the bar starts in, else None (also when the bar
+        closes at the window's end: its order could never fill)."""
+        return next((b for a, b in self._windows(midnight) if a <= t and t_end < b), None)
 
     def _stopped(self, b: BarIn, closed: list[dict[str, Any]]) -> dict[str, Any] | None:
         sl = [t for t in closed if t["reason"] == "SL"]
@@ -729,7 +735,7 @@ class GhostCore:
             "seg": self.seg,
             "book": self.book.state(), "setups": self.setups.state(),
             "tick": [self.ylock.state(), self.ttrap.state(), self.fuel.state(), self.tb.state()],
-            "f2": pk.enc([self.last_c, self.pd_c]), "g": self.g,
+            "f2": pk.enc([self.last_c, self.pd_c]), "g": deepcopy(self.g),
             "last": {k: pk.enc([v])[0] if isinstance(v, float) else v
                      for k, v in self.last.items()},
         }  # fmt: skip

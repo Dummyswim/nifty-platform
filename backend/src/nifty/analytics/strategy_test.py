@@ -1529,6 +1529,11 @@ def render_ghost_map_markdown(r: dict[str, Any]) -> str:
         f"stored futures ticks and judges only the {r['flow_sessions']} sessions that have them "
         "(real colours), so it cannot reach the 60-session rule yet.",
         "",
+        "The big-win lock (B-06) is decided with the engine's own cost (3.1 + 0.1 a minute), not "
+        "this flat cost, so at the flat cost a slightly different set of trades could have been "
+        "taken. The each setup run lifts one side a day, the two-trade cap and the big-win lock; "
+        "one position at a time still lets setups block each other.",
+        "",
         "Descriptive research, not advice: every setting is PROVISIONAL and nothing here has a "
         "proven edge. With this many rows, one can pass by chance.",
         "",

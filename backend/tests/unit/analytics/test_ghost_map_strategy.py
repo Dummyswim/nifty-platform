@@ -55,3 +55,13 @@ def test_report_has_overall_and_per_setup_rows_by_data_kind() -> None:
     assert "| X-03 | each setup | price only | 750 | 12 |" in md
     assert "**FAIL**" in md and "**EDGE NOT ESTABLISHED**" in md
     assert "proxy" in md and "X-03 10, T-05 2" in md
+    assert "big-win lock" in md and "engine's own cost" in md
+
+
+def test_each_setup_run_lifts_every_day_rule_that_lets_setups_block_each_other() -> None:
+    from nifty.db.strategy_test import EACH_SETUP
+    from nifty.engines.ghost_map.params import GhostParams
+
+    p = GhostParams.model_validate(EACH_SETUP)
+    assert not p.one_side and p.max_trades == 99
+    assert p.big_win_opt >= 1e6 and p.big_win_r >= 1e6

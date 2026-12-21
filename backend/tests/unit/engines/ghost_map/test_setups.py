@@ -18,7 +18,8 @@ BASE = Ctx(
     n=0, t=T0, first=False, o=100.0, h=101.0, lo=99.0, c=100.0, atr=10.0, eps=0.5, col=0,
     read=0, shape=None, pin=0, at_buy=False, at_sell=False, side=0, comp=None, zones=ZONES,
     buy_zones=[(80.0, 85.0)], cpr=None, marks=[], found=[], gaps=[], leg_hi_prev=NAN,
-    prev_c=100.0, sl_price=NAN, sh_price=NAN, supports=[], win_end=T0 + timedelta(hours=2),
+    prev_c=100.0, sl_price=NAN, sh_price=NAN, supports=[], resists=[],
+    dem=[(80.0, 85.0)], sup=[(115.0, 120.0), (140.0, 145.0)], win_end=T0 + timedelta(hours=2),
     stopped=None, tick=[],
 )  # fmt: skip
 
@@ -225,3 +226,24 @@ def test_new_session_forgets_intraday_sequences() -> None:
 def test_x03_ignores_the_session_open_gap() -> None:
     rows = [cx(col=1), cx(1, first=True, prev_c=114.0, c=121.0, h=122.0, lo=113.0, side=1)]
     assert [c for c in run(rows) if c.setup == "X-03"] == []
+
+
+def test_x06_long_needs_support_not_resistance() -> None:
+    rows = [cx(0, o=110.0, h=110.5, lo=97.5, c=98.0), cx(1, o=98.0, h=99.0, lo=96.0, c=97.0),
+            cx(2, o=97.0, h=97.5, lo=95.0, c=96.0, resists=[94.8])]  # fmt: skip
+    assert [x for x in run(rows) if x.setup == "X-06"] == []
+    near_sell = [replace(r, sup=[(90.0, 95.5)], zones=[*ZONES, (90.0, 95.5)]) for r in rows]
+    assert [x for x in run(near_sell) if x.setup == "X-06"] == []
+    near_buy = [replace(r, dem=[(90.0, 95.5)], zones=[*ZONES, (90.0, 95.5)]) for r in rows]
+    assert [x.setup for x in run(near_buy)].count("X-06") == 1
+
+
+def test_state_is_a_copy_not_the_live_objects() -> None:
+    from copy import deepcopy
+
+    s = Setups(GhostParams.model_validate({}))
+    s.step(cx(0, read=1, at_buy=True))
+    st = s.state()
+    before = deepcopy(st)
+    s.step(cx(1, read=1, at_buy=True, h=130.0))
+    assert st == before

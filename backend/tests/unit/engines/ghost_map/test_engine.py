@@ -179,3 +179,50 @@ def test_leg_high_keeps_the_bars_between_a_pivot_and_its_confirmation() -> None:
                         t0.isoformat(), (h + lo) / 2, h, lo, (h + lo) / 2, None, None))  # fmt: skip
     # bar 4 gapped up beyond the leg; bar 7 (high 95) is not beyond the rally to 100
     assert core.gaps.cnt == 1
+
+
+def test_window_end_is_none_when_the_bar_closes_at_it() -> None:
+    from nifty.engines.ghost_map.core import GhostCore
+    from nifty.engines.ghost_map.params import GhostParams
+
+    core = GhostCore(GhostParams.model_validate({}))
+    mid = CAL.session_bounds(date(2026, 11, 2))[0] - timedelta(minutes=555)  # 00:00 IST
+    t = mid + timedelta(minutes=672)  # 11:12 IST
+    assert core._win_end(t, t + timedelta(minutes=3), mid) is None
+    t = mid + timedelta(minutes=669)
+    assert core._win_end(t, t + timedelta(minutes=3), mid) == mid + timedelta(minutes=675)
+
+
+def test_window_may_not_run_past_the_day_exit() -> None:
+    from pydantic import ValidationError
+
+    from nifty.engines.ghost_map.params import GhostParams
+
+    with pytest.raises(ValidationError):
+        GhostParams.model_validate({"win_to": 920})
+    with pytest.raises(ValidationError):
+        GhostParams.model_validate({"pm_window": True, "eod_exit": 890})
+
+
+def test_core_snapshot_is_a_copy() -> None:
+    from copy import deepcopy
+
+    bars, _ = market(2)
+    from nifty.engines.ghost_map.core import BarIn, GhostCore
+    from nifty.engines.ghost_map.params import GhostParams
+
+    core = GhostCore(GhostParams.model_validate({}))
+    t0 = CAL.session_bounds(date(2026, 11, 2))[0]
+    for i in range(10):
+        t = t0 + timedelta(minutes=3 * i)
+        b = bars[i]
+        core.step(BarIn(t, t + timedelta(minutes=3), "2026-11-02", t0 + timedelta(hours=6),
+                        t0.isoformat(), b.open, b.high, b.low, b.close, None, None))  # fmt: skip
+    st = core.state()
+    before = deepcopy(st)
+    for i in range(10, 20):
+        t = t0 + timedelta(minutes=3 * i)
+        b = bars[i]
+        core.step(BarIn(t, t + timedelta(minutes=3), "2026-11-02", t0 + timedelta(hours=6),
+                        t0.isoformat(), b.open, b.high, b.low, b.close, None, None))  # fmt: skip
+    assert st == before
