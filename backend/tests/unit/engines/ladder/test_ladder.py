@@ -477,7 +477,7 @@ def test_battlefield_box_per_drawn_timeframe(daily_bars: list[Bar]) -> None:
         o for o in boxes.values() if o.t0 == e.bar_start_utc and o.meta["tf"] == e.payload["tf"]
     )
     assert (box.p0, box.p1) == (e.payload["zones"]["supply"][0], e.payload["zones"]["demand"][1])
-    assert box.style["role"] == "neutral" and box.text.endswith("Battlefield")
+    assert box.style["role"] == "neutral" and (box.text or "").endswith("Battlefield")
     plain = run_batch("pine.ladder_zones", {"ladder_weekly": True}, daily_bars, "1m", **KW3)
     assert not [o for o in plain.overlays if o.id.endswith(":battlefield")]
 
