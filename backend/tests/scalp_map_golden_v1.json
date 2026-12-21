@@ -2,13 +2,13 @@
  "flow": {
   "events": 510,
   "overlays": 3438,
-  "sha256": "3cd4e4f67801b764f2d84bc452c2fbf7f4c163f86cf7bc8903990eaa789aa958",
+  "sha256": "bf78eb261209bc07cbddf0c4a874a16a0ff1c722326be63233b54f06a334cca3",
   "trades": 52
  },
  "no flow": {
   "events": 509,
   "overlays": 3437,
-  "sha256": "99b7c753e58af9b5ca45131ff9936ea3a72929b86f8d2426c02172b49ac98498",
+  "sha256": "606773c5a3cbb4226a512951cda63d90a71291f732d26a35fa3176f69c95fea7",
   "trades": 52
  }
 }

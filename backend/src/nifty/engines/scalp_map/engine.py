@@ -88,6 +88,41 @@ class ScalpMapParams(EngineParams):
     max_stopouts: int = Field(2, ge=1, le=50, title="Stop for the day after this many stop-outs")
     cost_fixed_pts: float = Field(3.1, ge=0, le=50, title="Round-trip cost, fixed part, pts")
     cost_per_min_pts: float = Field(0.1, ge=0, le=5, title="Cost per minute held (decay), pts")
+    # GTI rules (docs/engines/scalp-map.md); every switch off by default. [S] stated by GTI,
+    # [I] our reading of him, [G] our guess.
+    d_atr_len: int = Field(20, ge=1, le=200, title="[S] Daily zones: ATR length (as ladder)")
+    d_slope: float = Field(0.69, gt=0, le=5, title="[S] Daily zones: ATR slope (as ladder)")
+    w_atr_len: int = Field(5, ge=1, le=100, title="[S] Weekly zones: ATR length (as ladder)")
+    w_slope: float = Field(0.68, gt=0, le=5, title="[S] Weekly zones: ATR slope (as ladder)")
+    atr_method: Literal["rma", "sma"] = Field("rma", title="Zones: ATR method (as ladder)")
+    vp_bin_pts: float = Field(5.0, gt=0, le=100, title="[G] Weekly volume profile bin, pts")
+    golden_mode: Literal["off", "veto", "score"] = Field(
+        "off", title="[I] Golden line: off / veto the wrong side (B-01) / count it in the score"
+    )
+    golden_src: Literal["week_open", "fut_vwap_week", "vp_poc_week"] = Field(
+        "week_open", title="[I] Golden line: week open / futures-volume VWAP / volume POC (proxy)"
+    )
+    golden_eps_atr: float = Field(
+        0.05, ge=0, le=5, title="[G] Golden line: 'at the line' band, ATR"
+    )
+    k_mag: float = Field(
+        0.0, ge=0, le=20, title="[G] Magnet: skip trades away from the line beyond k daily ATRs "
+        "(0 = off; GTI 1.5) [PROVISIONAL]"
+    )  # fmt: skip
+    color_rule: Literal["agree", "actor"] = Field(
+        "agree", title="[I] Candle colour: close must agree with flow / flow alone (zone_reader)"
+    )
+    proxy_colors: bool = Field(False, title="[G] Colour from price alone when there is no flow")
+    proxy_size: float = Field(1.5, gt=0, le=10, title="[G] Price colour: range vs median range")
+    proxy_yellow: float = Field(2.0, gt=0, le=10, title="[G] Price yellow: range vs median range")
+    proxy_yellow_bf: float = Field(0.3, ge=0, le=1, title="[G] Price yellow: largest body share")
+    money_bf: float = Field(0.6, ge=0, le=1, title="[S] Money candle: smallest body share")
+    use_score: bool = Field(False, title="[S] Trade only with enough confirmations (B-08)")
+    min_conf: int = Field(3, ge=1, le=5, title="[S] Confirmations needed")
+    sl_max_opt: float = Field(
+        20.0, gt=0, le=200, title="[S] Largest stop, option premium pts (R-01)"
+    )
+    delta: float = Field(0.5, gt=0, le=1, title="[G] Option delta for the premium stop (ATM 0.5)")
     ui: ScalpMapUi = Field(default_factory=ScalpMapUi)
 
 
@@ -122,11 +157,12 @@ PLOTS = [
 
 class ScalpMapEngine:
     id = "research.scalp_map"
-    version = "1"
+    version = "2"  # 2: GTI switches (all off by default: version 1 output unchanged)
     default_timeframe = "3m"
     Params = ScalpMapParams
     plots = PLOTS
     warmup_bars = 50
+    warmup_sessions = 60  # the daily zone ATR (GTI switches), as pine.ladder_zones
     uses_fut_flow = True  # runners load ticks-derived flow only for engines that ask
 
     def __init__(self, params: ScalpMapParams, ctx: "EngineContext") -> None:

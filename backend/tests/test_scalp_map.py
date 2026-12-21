@@ -3,8 +3,10 @@ the runner (batch == incremental == restart, no lookahead)."""
 
 import hashlib
 import json
+import math
 import os
 import random
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -422,13 +424,19 @@ DAYS30 = [d for k in range(45) if CAL.is_session_day(d := date(2026, 10, 5) + ti
 ]
 
 
+ID_FIELDS = {"engine_version", "config_hash", "event_id"}  # identity: changes with the version
+
+
 def canon(r: RunResult) -> str:
+    def strip(d: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in d.items() if k not in ID_FIELDS}
+
     return json.dumps(
         {
             "plots": [[t.isoformat(), p] for t, p in r.plots],
-            "events": [e.model_dump(mode="json") for e in r.events],
-            "overlays": [o.model_dump(mode="json") for o in r.overlays],
-            "trades": [t.model_dump(mode="json") for t in r.trades],
+            "events": [strip(e.model_dump(mode="json")) for e in r.events],
+            "overlays": [strip(o.model_dump(mode="json")) for o in r.overlays],
+            "trades": [strip(t.model_dump(mode="json")) for t in r.trades],
             "panel": r.panel,
         },
         sort_keys=True,
@@ -456,3 +464,76 @@ def test_defaults_reproduce_v1() -> None:
         GOLDEN.write_text(json.dumps(got, indent=1, sort_keys=True) + "\n")
         pytest.skip("golden written")
     assert got == json.loads(GOLDEN.read_text())
+
+
+# ---- GTI gates (step 2): golden line, magnet, score, colour rule, option-stop cap -------------
+def gti(**kw: Any) -> Params:
+    return replace(SETUP, **kw)
+
+
+def seed_week(core: ScalpMap, golden: float, atr_d: float = math.nan) -> None:
+    """Pretend a whole week (that of 2026-11-03) is under way with this open and daily ATR."""
+    zt = core.zt
+    zt.wk, zt.whole, zt.w = [2026, 45], True, [golden] * 4
+    zt.datr.value = atr_d
+
+
+def tags(outs: list[Out]) -> list[str]:
+    return [e["tag"] for e in events(outs, "no_trade")]
+
+
+def test_golden_veto_blocks_a_long_below_the_line() -> None:
+    core = ScalpMap(gti(golden_mode="veto"))
+    seed_week(core, 25100.0)
+    outs = feed(core, [*LEAD, PIN], prior=PRIOR)
+    assert tags(outs) == ["golden"] and not events(outs, "signal")
+    assert "golden line" in events(outs, "no_trade")[0]["reason"]
+    off = ScalpMap(SETUP)
+    seed_week(off, 25100.0)
+    assert events(feed(off, [*LEAD, PIN], prior=PRIOR), "signal")
+
+
+def test_magnet_vetoes_trades_away_from_the_line() -> None:
+    core = ScalpMap(gti(k_mag=1.5))
+    seed_week(core, 24900.0, atr_d=50.0)  # close 25010 is 2.2 daily ATRs above the line
+    assert tags(feed(core, [*LEAD, PIN], prior=PRIOR)) == ["magnet"]
+    near = ScalpMap(gti(k_mag=1.5))
+    seed_week(near, 24990.0, atr_d=50.0)
+    assert events(feed(near, [*LEAD, PIN], prior=PRIOR), "signal")
+
+
+FLOWS_AGAINST = {0: (500.0, 500.0), 1: (520.0, 480.0), 2: (480.0, 520.0), 3: (510.0, 490.0),
+                 4: (100.0, 900.0)}  # fmt: skip
+
+
+def test_score_mode_turns_the_vetoes_into_items() -> None:
+    base = {"z_min": 3, "use_score": True}
+    outs = feed(ScalpMap(gti(**base)), [*LEAD, PIN], prior=PRIOR, flows=FLOWS_AGAINST)
+    assert tags(outs) == ["score"]  # zone + pattern (the sweep) = 2 of 3
+    assert events(outs, "no_trade")[0]["reason"].startswith("Only 2 of 3 confirmations")
+    outs = feed(ScalpMap(gti(min_conf=2, **base)), [*LEAD, PIN], prior=PRIOR, flows=FLOWS_AGAINST)
+    (sig,) = events(outs, "signal")  # the flow veto no longer applies
+    assert sig["score"] == 2 and sig["items"] == ["zone", "pattern"]
+    plain = feed(ScalpMap(SETUP), [*LEAD, PIN], prior=PRIOR)
+    assert "score" not in events(plain, "signal")[0]  # default payload unchanged
+
+
+def test_option_stop_cap() -> None:
+    outs = feed(ScalpMap(gti(delta=1.0, sl_max_opt=20.0)), [*LEAD, PIN], prior=PRIOR)
+    assert tags(outs) == ["option stop"]
+    assert events(outs, "no_trade")[0]["reason"] == (
+        "Option stop too wide: 22 index points is about 22 premium points at delta 1.00 (limit 20)."
+    )
+
+
+def test_actor_colour_rule_and_price_only_colours() -> None:
+    down = (25008.0, 25012.0, 25001.0, 25003.0)  # a down bar with heavy buying
+    flows = {0: (500.0, 500.0), 1: (520.0, 480.0), 2: (480.0, 520.0), 3: (510.0, 490.0),
+             4: (1900.0, 100.0)}  # fmt: skip
+    p = gti(z_min=3, z_k=1.5)
+    agree = feed(ScalpMap(p), [*LEAD, down], flows=flows)
+    actor = feed(ScalpMap(replace(p, color_rule="actor")), [*LEAD, down], flows=flows)
+    assert (agree[4].plots["flow_color"], actor[4].plots["flow_color"]) == (TRAP, BUY)
+    big = (25000.0, 25060.0, 24998.0, 25058.0)  # body 58 of a 62 range vs ~25-point ranges
+    assert feed(ScalpMap(SETUP), [*LEAD, big])[4].plots["flow_color"] is None
+    assert feed(ScalpMap(gti(proxy_colors=True)), [*LEAD, big])[4].plots["flow_color"] == BUY

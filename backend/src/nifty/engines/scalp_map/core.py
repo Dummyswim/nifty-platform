@@ -19,10 +19,16 @@ State is a JSON-safe dict (no NaN, no tuples), so snapshot / restore is a plain 
 
 import json
 import math
+import statistics
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
-SNAPSHOT_VERSION = 1
+from nifty.engines.gti.candles import proxy_color
+from nifty.engines.gti.score import confirmations
+from nifty.engines.gti.zones import BUYZ, SELLZ, ZoneTrack, golden_side, magnet
+from nifty.engines.zone_reader.rules import base_color
+
+SNAPSHOT_VERSION = 2
 BUY, SELL, TRAP = 1, 2, 3  # candle colour codes shared with pine.flow_candles
 HIST = 80  # bars kept for swings, order blocks, boxes and channel offsets
 SWINGS = 12  # swings kept per side
@@ -86,6 +92,32 @@ class Params:
     max_stopouts: int = 2
     cost_fixed_pts: float = 3.1
     cost_per_min_pts: float = 0.1
+    # GTI (docs/engines/scalp-map.md): every switch off by default
+    d_atr_len: int = 20
+    d_slope: float = 0.69
+    w_atr_len: int = 5
+    w_slope: float = 0.68
+    atr_method: Literal["rma", "sma"] = "rma"
+    vp_bin_pts: float = 5.0
+    golden_mode: Literal["off", "veto", "score"] = "off"
+    golden_src: Literal["week_open", "fut_vwap_week", "vp_poc_week"] = "week_open"
+    golden_eps_atr: float = 0.05
+    k_mag: float = 0.0
+    color_rule: Literal["agree", "actor"] = "agree"
+    proxy_colors: bool = False
+    proxy_size: float = 1.5
+    proxy_yellow: float = 2.0
+    proxy_yellow_bf: float = 0.3
+    money_bf: float = 0.6
+    use_score: bool = False
+    min_conf: int = 3
+    sl_max_opt: float = 20.0
+    delta: float = 0.5
+
+    @property
+    def gti_on(self) -> bool:
+        return (self.golden_mode != "off" or self.k_mag > 0 or self.use_score
+                or self.color_rule != "agree" or self.proxy_colors)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -191,6 +223,8 @@ def _line_at(ln: dict[str, Any], i: int) -> float:
 class ScalpMap:
     def __init__(self, params: Params) -> None:
         self.p = params
+        self.zt = ZoneTrack(params.d_atr_len, params.d_slope, params.w_atr_len, params.w_slope,
+                            params.atr_method, params.vp_bin_pts)  # fmt: skip
         self.s: dict[str, Any] = {
             "v": SNAPSHOT_VERSION,
             "n": 0,  # bars seen; the current bar's index
@@ -204,6 +238,7 @@ class ScalpMap:
             "trade": None,
             "pending": None,
             "view": {},
+            "codes": [],  # colour codes of the last 3 bars (GTI institutional item)
             **self._session_state(),
         }
 
@@ -223,13 +258,17 @@ class ScalpMap:
 
     # ---- contract ---------------------------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
-        snap: dict[str, Any] = json.loads(json.dumps(self.s, allow_nan=False))
+        snap: dict[str, Any] = json.loads(
+            json.dumps({**self.s, "zt": self.zt.state()}, allow_nan=False)
+        )
         return snap
 
     def restore(self, snap: dict[str, Any]) -> None:
         if snap.get("v") != SNAPSHOT_VERSION:
             raise ValueError(f"unsupported scalp map snapshot version {snap.get('v')!r}")
-        self.s = json.loads(json.dumps(snap, allow_nan=False))
+        s = json.loads(json.dumps(snap, allow_nan=False))
+        self.zt.load(s.pop("zt"))
+        self.s = s
 
     def step(self, b: BarIn) -> Out:
         s, p, out = self.s, self.p, Out()
@@ -240,6 +279,7 @@ class ScalpMap:
         s["n"] += 1
         self._session(out, b)
         f = b.flow
+        self.zt.step(b.day, b.o, b.h, b.lo, b.c, f[0] + f[1] if f else None)
         s["hist"].append([b.t, b.o, b.h, b.lo, b.c, f[0] if f else None, f[1] if f else None])
         del s["hist"][:-HIST]
         code, zd, zv = self._flow(b)
@@ -254,6 +294,7 @@ class ScalpMap:
             self._box(out, b, atr)
         if not code and p.color_traps and (nt.trap_lo or nt.trap_hi):
             code = TRAP
+        s["codes"] = [*s["codes"], code][-3:]
         rng30 = self._range30()
         view = s["view"]
         view.update(
@@ -321,6 +362,14 @@ class ScalpMap:
             ("Today", f"trades {cnt['trades']}/{p.max_trades}, "
                       f"stop-outs {cnt['stops']}/{p.max_stopouts}", "neutral")
         )  # fmt: skip
+        if p.gti_on:
+            g = self.zt.golden(p.golden_src)
+            last = s["hist"][-1][4]
+            where = "above" if last > g else "below" if last < g else "on"
+            rows.append(
+                ("GTI golden line", "unknown (no whole week yet)" if g != g
+                 else f"{g:,.0f} ({p.golden_src}), price {where} it", "neutral")
+            )  # fmt: skip
         rows.append(("Status", "UNTESTED: no proven edge", "warn"))
         return rows
 
@@ -465,12 +514,20 @@ class ScalpMap:
             self._add_level(out, "ORL", ss["or_lo"], b.end, True)
 
     def _flow(self, b: BarIn) -> tuple[int, float | None, float | None]:
-        if b.flow is None:
-            return 0, None, None
         p, s = self.p, self.s
+        if b.flow is None:
+            if not p.proxy_colors or len(s["hist"]) < 2:
+                return 0, None, None
+            med = statistics.median(r[2] - r[3] for r in s["hist"][-21:-1])
+            code = proxy_color(b.o, b.h, b.lo, b.c, med, p.proxy_size, p.money_bf,
+                               p.proxy_yellow, p.proxy_yellow_bf)  # fmt: skip
+            return code, None, None
         buy, sell = b.flow
         zd = zscore(s["zd"], buy - sell, p.z_len, p.z_min)
         zv = zscore(s["zv"], buy + sell, p.z_len, p.z_min)
+        if p.color_rule == "actor":
+            nan = math.nan
+            return base_color(nan if zd is None else zd, nan if zv is None else zv, p.z_k), zd, zv
         return candle_color(zd, zv, buy - sell, b.o, b.h, b.lo, b.c, p.z_k, p.body_frac), zd, zv
 
     def _range30(self) -> float:
@@ -769,17 +826,74 @@ class ScalpMap:
         ahead = [(n, px) for n, px in cands if side * (px - b.c) > 0]
         return min(ahead, key=lambda x: side * (x[1] - b.c)) if ahead else None
 
-    def _no_trade(self, out: Out, b: BarIn, side: int, tag: str, reason: str, exited: bool) -> None:
+    def _no_trade(
+        self, out: Out, b: BarIn, side: int, tag: str, reason: str, exited: bool,
+        setup: str | None = None,
+    ) -> None:  # fmt: skip
         if not exited:  # an exit on this bar stays on the action card
             self.s["view"].update(act=["NO TRADE", reason, "neutral"], code=0)
         if not self.p.show_no_trade:
             return
-        out.events.append(
-            ("alert", {"kind": "no_trade", "name": "NO TRADE", "tag": tag, "reason": reason,
-                       "side": {1: "BUY", -1: "SELL"}.get(side)})
-        )  # fmt: skip
+        ev = {"kind": "no_trade", "name": "NO TRADE", "tag": tag, "reason": reason,
+              "side": {1: "BUY", -1: "SELL"}.get(side)}  # fmt: skip
+        if setup is not None:
+            ev["setup"] = setup
+        out.events.append(("alert", ev))
         px = b.lo if side > 0 else b.h if side < 0 else b.c
-        self._mark(out, f"nt:{b.t}", b.t, px, "neutral", f"✕ {tag}", {"reason": reason})
+        mid = f"nt:{b.t}" if setup is None else f"nt:{setup}:{b.t}"
+        self._mark(out, mid, b.t, px, "neutral", f"✕ {tag}", {"reason": reason})
+
+    # ---- GTI gates --------------------------------------------------------------------------
+    def _ladder_touch(self, b: BarIn, side: int) -> bool:
+        names = BUYZ if side > 0 else SELLZ
+        return any(
+            b.lo <= z[k][1] and b.h >= z[k][0]
+            for z in (self.zt.day_zones, self.zt.week_zones) if z is not None for k in names
+        )  # fmt: skip
+
+    def _gti_gates(
+        self, out: Out, b: BarIn, side: int, atr: float, exited: bool, zone: bool, pattern: int,
+        setup: str | None = None,
+    ) -> list[str] | None:  # fmt: skip
+        """B-01 golden veto, B-02 magnet, B-08 score. None = rejected (NO TRADE emitted), else the
+        agreeing confirmation items."""
+        p = self.p
+        g = self.zt.golden(p.golden_src)
+        gs = golden_side(b.c, g, p.golden_eps_atr * atr)
+        if p.golden_mode == "veto" and g == g and gs == -side:
+            why = f"On the wrong side of the golden line ({g:,.0f})."
+            self._no_trade(out, b, side, "golden", why, exited, setup)
+            return None
+        dg = magnet(b.c, g, self.zt.atr_d)
+        if p.k_mag > 0 and dg == dg and abs(dg) >= p.k_mag and side * dg > 0:
+            self._no_trade(out, b, side, "magnet",
+                           f"Already {abs(dg):.1f} daily ATRs from the golden line ({g:,.0f}); "
+                           "trades away from it are skipped.", exited, setup)  # fmt: skip
+            return None
+        items = confirmations(
+            side, zone=zone or self._ladder_touch(b, side),
+            golden=gs if p.golden_mode == "score" and g == g else None,
+            structure=self.s["st"]["trend"], colors=self.s["codes"], pattern=pattern,
+        )  # fmt: skip
+        if p.use_score and len(items) < p.min_conf:
+            have = ", ".join(items) or "none"
+            self._no_trade(out, b, side, "score",
+                           f"Only {len(items)} of {p.min_conf} confirmations ({have}).", exited,
+                           setup)  # fmt: skip
+            return None
+        return items
+
+    def _option_stop(self, out: Out, b: BarIn, side: int, risk: float, exited: bool,
+                     setup: str | None = None) -> bool:  # fmt: skip
+        """R-01: the index stop converted to premium points by delta must stay within the cap."""
+        p = self.p
+        if risk * p.delta <= p.sl_max_opt:
+            return True
+        self._no_trade(out, b, side, "option stop",
+                       f"Option stop too wide: {risk:.0f} index points is about "
+                       f"{risk * p.delta:.0f} premium points at delta {p.delta:.2f} "
+                       f"(limit {p.sl_max_opt:.0f}).", exited, setup)  # fmt: skip
+        return False
 
     def _setup(
         self, out: Out, b: BarIn, atr: float | None, nt: _Notes, zd: float | None,
@@ -824,13 +938,17 @@ class ScalpMap:
         side = 1 if long else -1
         where = nt.demand if long else nt.supply
         trap = nt.trap_lo if long else nt.trap_hi
-        if s["st"]["trend"] == -side and not trap:
+        if not p.use_score and s["st"]["trend"] == -side and not trap:
             self._no_trade(out, b, side, "against trend",
                            "Against the last structure break, and no sweep.", exited)  # fmt: skip
             return
-        if zd is not None and side * zd <= -p.flow_veto_z:
+        if not p.use_score and zd is not None and side * zd <= -p.flow_veto_z:
             self._no_trade(out, b, side, "flow against",
                            f"Futures flow is against it (delta z {zd:+.1f}).", exited)  # fmt: skip
+            return
+        assert atr is not None  # idle above while warming up
+        items = self._gti_gates(out, b, side, atr, exited, True, side if trap else 0)
+        if items is None:
             return
         wick = b.lo if long else b.h
         stop = (min(wick - p.stop_buf_pts, b.c - p.min_risk_pts) if long
@@ -840,6 +958,8 @@ class ScalpMap:
             self._no_trade(out, b, side, "candle too big",
                            f"Candle too big: the stop would be {risk:.0f} points "
                            f"away (limit {p.max_risk_pts:.0f}).", exited)  # fmt: skip
+            return
+        if not self._option_stop(out, b, side, risk, exited):
             return
         ahead = self._obstacle(b, side)
         room = None if ahead is None else side * (ahead[1] - b.c)
@@ -854,12 +974,13 @@ class ScalpMap:
         text = (f"Buy {opt} at the next candle's open: stop {_pts(stop)} ({risk:.0f} points), "
                 f"lock at +{p.floor_pts:.0f}, then trail {p.trail_pts:.0f}; out after "
                 f"{p.max_hold_min} minutes.")  # fmt: skip
-        out.events.append(
-            ("signal", {"side": "BUY" if long else "SELL", "option": opt, "close": b.c,
-                        "stop": stop, "target": b.c + side * p.floor_pts, "risk_pts": risk,
-                        "room_pts": room, "room_to": ahead[0] if ahead else None,
-                        "where": list(where), "trap": trap, "why": why, "text": text})
-        )  # fmt: skip
+        sig = {"side": "BUY" if long else "SELL", "option": opt, "close": b.c, "stop": stop,
+               "target": b.c + side * p.floor_pts, "risk_pts": risk, "room_pts": room,
+               "room_to": ahead[0] if ahead else None, "where": list(where), "trap": trap,
+               "why": why, "text": text}  # fmt: skip
+        if p.use_score:
+            sig.update(score=len(items), items=items)
+        out.events.append(("signal", sig))
         self._mark(out, f"sg:{b.t}", b.t, wick, "buy" if long else "sell", f"⚡ Buy {opt}",
                    {"stop": stop, "risk_pts": risk, "why": why})  # fmt: skip
         view.update(act=[f"BUY {opt}", f"at the next candle's open, stop {_pts(stop)}",
