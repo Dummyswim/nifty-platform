@@ -61,4 +61,41 @@ better, or not?*
 
 ## Results
 
-*(Added when the Phase 2 build and its test are finished.)*
+*Added 2026-12-21 (engine version 3). Strategy test: 750 sessions of NIFTY 50 1m bars (2023-12-04 to 2026-12-21),
+3-minute chart, flat cost 3 points a trade. Command:*
+`strategy-test --symbol "NIFTY 50" --ghost-map --set "bb score:bb_score=true" --set "bb phase:bb_phase=true"
+--set "flow rules:…" --set "profile:use_s09=true,use_ir02=true,vp_comp=true"`.
+
+**Short version: Phase 2 changed nothing that matters. No row has enough trades to judge, and the defaults are
+exactly as before.**
+
+| Row (price only, 750 sessions) | Trades | Win % | Avg net (points) | Verdict |
+|---|---|---|---|---|
+| Defaults (same as Phase 1) | 15 | 80 | +9.77 | EDGE NOT ESTABLISHED (too few trades) |
+| Bollinger as a confirmation (`bb_score`) | 19 | 79 | +7.80 | EDGE NOT ESTABLISHED |
+| Bollinger feeding the phase (`bb_phase`) | 15 | 80 | +9.77 | identical to defaults |
+| Volume-profile rules (`use_s09`, `use_ir02`, `vp_comp`) | 15 | 80 | +9.77 | identical: no volume on these days |
+| Flow rules (all tick rules on) | 1 | 100 | +2.00 | EDGE NOT ESTABLISHED |
+
+Every "futures flow" row (the 16 sessions with ticks, 2026-11-29 to 2026-12-21) has **0 trades**, defaults
+included.
+
+What this means:
+
+- **Bollinger as a confirmation** lets 4 more trades through (19 instead of 15). Each trade earns a bit less on
+  average. Four extra trades in three years tells us nothing. It stays off, as you decided.
+- **Bollinger feeding the phase** made no difference to any trade. A squeeze or a flat band changes the phase
+  label on some bars, but none of the 15 trades sat on such a bar.
+- **The volume-profile rules** need futures volume. We only have that for the last 16 sessions, so on the other
+  734 days they simply do not run. That is by design: no volume means no profile, never a guessed one.
+- **The flow rules** cut 15 trades to 1 even on days with no ticks. That is because one part of the bundle, the
+  "full mixed-signals" switch (`mixed_full`), also uses the Bollinger middle line: when a candle reads up but price
+  sits on the other side of the middle line (or the other way round), it counts as a conflict and blocks the
+  trade. That happens on most bars, so the switch blocks almost everything (about 14,000 candidate trades marked
+  "mixed signals"). Treat it as very strict, not as a finding.
+- **On the 16 tick sessions** the new setups do show up: about 130 Phase 2 trade ideas (I-10 113, IR-02 8, S-09 8,
+  I-09 1; X-04 none). All were blocked, mostly because the confirmation score was too low, then mixed signals.
+  That is a description of what the rules see, not a test: 16 days is far too few.
+
+**Recommendation stays the same:** keep Phase 2 switched off, keep collecting ticks, and rerun this test in about
+March 2027 when there are around 60 tick sessions. Until then nothing here is a reason to trade any of these rules.

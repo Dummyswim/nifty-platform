@@ -90,6 +90,25 @@ partials), X-03 close stop, R-09 (in profit and an unstructured bar or a stall; 
 open, 15:15 (B-05). **Cost** in the engine is scalp_map's (3.1 + 0.1 per minute); the strategy test re-prices at
 its flat cost.
 
+## Phase 2 (version 3, every switch off by default)
+Defaults give exactly the step 1b output (pinned by `tests/unit/engines/ghost_map/test_golden.py`). Design:
+`docs/superpowers/specs/2026-12-22-ghost-map-phase-2-design.md`; why: `docs/research/ghost-map-phase-2-recommendation.md`.
+
+- **Setups:** X-04 (LVT and a bull cluster armed, then a W; mirror needs `st_dir` -1), I-09 (an LVT / ST arms
+  W / M breakouts for `arm_bars`), I-10 (a buying / selling end places a fade stop for `be_bars`), S-09 (two
+  finished half-sessions shaped b and P place OCO stops at their joint range), IR-02 (a touch of yesterday's
+  VAL / POC with the low at the lower Bollinger band and RSI under `rsi_lo` and rising; mirror).
+- **Gate:** I-01 strict colour (`h_min` of zone, body, wick, volume), I-05 fuel as `inst` (`fuel_inst`), I-08
+  session bubble bias as a score item (`bubble_score`), I-10 veto (`be_veto`), I-11 mixed cluster veto
+  (`use_i11`), B-07 full set with the P-02 indicator conflict (`mixed_full`), A7 `c_bb` (`bb_score`), S-06 tight
+  value area and S-08 squeeze / flat feeding the phase (`vp_comp`, `bb_phase`).
+- **Data:** the flow detectors (`gti.flow` Retest, EndOfLeg, BubbleCheck, Cluster) run only on bars with
+  futures ticks. The volume profile uses futures volume, else tick buy + sell; without either it is n/a and S-09
+  / IR-02 / `vp_comp` never fire. Bollinger and RSI use index closes and work on every session.
+- **Outputs:** `gm:vp:<day>` zone (yesterday's value area, `show_profile`); panel rows "Bollinger (15m)",
+  "Value area (yesterday)", "Bubbles (session net)" when their switches are on; no-trade reasons "I-10 buying
+  end", "I-10 selling end", "I-11 mixed cluster"; score items "bb", "bubbles".
+
 ## Live safety
 The first exception switches the engine off (plots NaN) and shows the error on the panel. `warmup_sessions` is 60.
 
@@ -125,7 +144,8 @@ Run 2026-12-21, 750 sessions, 3m, `scripts/research/ghost_map_run.py`. Descripti
 ## Limits
 - Step 1b trades one unit with no partial booking (R-02's 50 %, C-02's 80 % are not modelled).
 - C-08 places only E2; C-12 and the I-03 confirm are stop orders where the brief reads as close rules.
-- Compression uses cross-timeframe overlap only. The volume-profile version (S-06) is Phase 2.
+- Compression uses cross-timeframe overlap by default; the volume-profile version (S-06) is the Phase 2
+  `vp_comp` switch and needs futures volume.
 - At 09:15 the 4H zones repeat the daily ones, so the decision is in practice daily against weekly.
 - The gap line uses the gap bars' wicks; his "two top points" variant is not built.
 - Distribution needs futures flow, so it never fires in backtests without ticks.
