@@ -1,8 +1,12 @@
 """research.scalp_map: detectors, the reaction setup and its trade (pure core), and D14 through
 the runner (batch == incremental == restart, no lookahead)."""
 
+import hashlib
+import json
+import os
 import random
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -409,3 +413,46 @@ def test_registered_ready_with_its_own_timeframe_and_colours() -> None:
     )  # fmt: skip
     with pytest.raises(ValueError):
         ScalpMapParams.model_validate({"entry_from": "9.30"})
+
+
+# ---- defaults unchanged (GTI step 2): today's output pinned before any GTI change -------------
+GOLDEN = Path(__file__).parent / "scalp_map_golden_v1.json"
+DAYS30 = [d for k in range(45) if CAL.is_session_day(d := date(2026, 10, 5) + timedelta(days=k))][
+    :30
+]
+
+
+def canon(r: RunResult) -> str:
+    return json.dumps(
+        {
+            "plots": [[t.isoformat(), p] for t, p in r.plots],
+            "events": [e.model_dump(mode="json") for e in r.events],
+            "overlays": [o.model_dump(mode="json") for o in r.overlays],
+            "trades": [t.model_dump(mode="json") for t in r.trades],
+            "panel": r.panel,
+        },
+        sort_keys=True,
+        default=str,
+    )
+
+
+def fingerprint(params: dict[str, Any]) -> dict[str, Any]:
+    bars, flow = walk(DAYS30)
+    out = {}
+    for name, ff in (("flow", flow), ("no flow", None)):
+        r = run_batch(EID, params, bars, "3m", fut_flow_1m=ff, **KW)
+        out[name] = {
+            "sha256": hashlib.sha256(canon(r).encode()).hexdigest(),
+            "trades": len(r.trades),
+            "events": len(r.events),
+            "overlays": len(r.overlays),
+        }
+    return out
+
+
+def test_defaults_reproduce_v1() -> None:
+    got = fingerprint({})
+    if os.environ.get("SM_WRITE_GOLDEN") == "1":
+        GOLDEN.write_text(json.dumps(got, indent=1, sort_keys=True) + "\n")
+        pytest.skip("golden written")
+    assert got == json.loads(GOLDEN.read_text())
