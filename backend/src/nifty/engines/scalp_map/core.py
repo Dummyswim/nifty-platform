@@ -24,8 +24,9 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from nifty.engines.gti.candles import proxy_color
+from nifty.engines.gti.patterns import DoubleTrap
 from nifty.engines.gti.score import confirmations
-from nifty.engines.gti.zones import BUYZ, SELLZ, ZoneTrack, golden_side, magnet
+from nifty.engines.gti.zones import BUYZ, SELLZ, ZoneTrack, compression, golden_side, magnet
 from nifty.engines.zone_reader.rules import base_color
 
 SNAPSHOT_VERSION = 2
@@ -113,11 +114,26 @@ class Params:
     min_conf: int = 3
     sl_max_opt: float = 20.0
     delta: float = 0.5
+    stop_ttl: int = 3
+    setup_c09: bool = False
+    c09_strong_bf: float = 0.6
+    c09_strong_atr: float = 1.2
+    c09_weak_ratio: float = 0.5
+    c09_bars: int = 3
+    c09_sl_opt: float = 7.0
+    near_atr: float = 0.5
+    setup_trap2: bool = False
+    trap_bars: int = 20
+    eps_atr: float = 0.05
+    setup_first: bool = False
+    first_until: int = 675
+    trigger_pad_pts: float = 0.05
 
     @property
     def gti_on(self) -> bool:
         return (self.golden_mode != "off" or self.k_mag > 0 or self.use_score
-                or self.color_rule != "agree" or self.proxy_colors)  # fmt: skip
+                or self.color_rule != "agree" or self.proxy_colors or self.setup_c09
+                or self.setup_trap2 or self.setup_first)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -254,6 +270,8 @@ class ScalpMap:
             "st": {"trend": 0, "sh": None, "sl": None, "last": ""},
             "tl": {"sup": None, "res": None},
             "cnt": {"trades": 0, "stops": 0},
+            "c09": None,  # C-09 candidate: strong bar, then its weak bar
+            "dtrap": {"n": 0, "trap": None},  # T-09 detector state
         }
 
     # ---- contract ---------------------------------------------------------------------------
@@ -302,7 +320,8 @@ class ScalpMap:
             rng30=rng30,
             flow=[f[0], f[1], zd, zv] if f else None,
         )
-        self._setup(out, b, atr, nt, zd, rng30, exited)
+        cands = self._detect(b, atr)
+        self._setup(out, b, atr, nt, zd, rng30, exited, cands)
         tr, tl = s["trade"], s["tl"]
         sup, res = self._line_plot(tl["sup"]), self._line_plot(tl["res"])
         chan = p.show_channels
@@ -478,6 +497,13 @@ class ScalpMap:
                 self._draw_zone(out, z, "expired", end)
             if s["box"] is not None:
                 self._draw_box(out, s["box"], end)
+        pend = s["pending"]
+        if pend is not None and "trigger" in pend:
+            out.events.append(
+                ("alert", {"kind": "skip", "name": "NO ENTRY", "signal_bar": pend["t"],
+                           "reason": f"The stop order at {pend['trigger']:,.0f} lapsed: the "
+                                     "session ended."})
+            )  # fmt: skip
         s.update(self._session_state())
         s["day"], s["pending"] = b.day, None
         if b.prior is not None:
@@ -897,7 +923,7 @@ class ScalpMap:
 
     def _setup(
         self, out: Out, b: BarIn, atr: float | None, nt: _Notes, zd: float | None,
-        rng30: float, exited: bool,
+        rng30: float, exited: bool, cands: list[dict[str, Any]],
     ) -> None:  # fmt: skip
         s, p, view = self.s, self.p, self.s["view"]
         tr = s["trade"]
@@ -907,8 +933,25 @@ class ScalpMap:
             view.update(act=[f"HOLD {opt}", f"stop {_pts(tr['stop'])}, {left} min left",
                              "bull" if tr["side"] > 0 else "bear"], code=2)  # fmt: skip
             return
+        pend = s["pending"]
+        if pend is not None:  # only a stop order outlives the bar it was placed on
+            opt = "CE" if pend["side"] > 0 else "PE"
+            view.update(act=["WAIT", f"{pend['setup']}: buy {opt} if price reaches "
+                             f"{pend['trigger']:,.2f}", "bull" if pend["side"] > 0 else "bear"],
+                        code=4)  # fmt: skip
+            return
         if not exited:
             view.update(act=["NO TRADE", "no reversal candle at a marked zone", "neutral"], code=0)
+        if (
+            p.setup_first
+            and s["sess"]["n"] == 1
+            and atr is not None
+            and s["cnt"]["trades"] < p.max_trades
+            and s["cnt"]["stops"] < p.max_stopouts
+        ):
+            self._first(out, b, atr, exited)  # its own start time: before the entry hours
+            if s["pending"] is not None:
+                return
         idle = ""
         if atr is None:
             idle = "warming up"
@@ -925,6 +968,18 @@ class ScalpMap:
             if not exited:
                 view["act"][1] = idle
             return
+        assert atr is not None  # idle above while warming up
+        self._reaction(out, b, atr, nt, zd, exited)
+        for cd in cands:
+            if s["pending"] is not None:
+                break
+            self._arm(out, b, atr, exited, cd)
+
+    def _reaction(
+        self, out: Out, b: BarIn, atr: float, nt: _Notes, zd: float | None, exited: bool
+    ) -> None:
+        """Today's setup: a reversal candle at a marked zone, entered at the next bar's open."""
+        s, p, view = self.s, self.p, self.s["view"]
         prev = s["hist"][-2] if s["sess"]["n"] > 1 else s["hist"][-1]
         bull, bear = reversal(b.o, b.h, b.lo, b.c, prev[1], prev[4])
         long, short = bull and bool(nt.demand), bear and bool(nt.supply)
@@ -946,7 +1001,6 @@ class ScalpMap:
             self._no_trade(out, b, side, "flow against",
                            f"Futures flow is against it (delta z {zd:+.1f}).", exited)  # fmt: skip
             return
-        assert atr is not None  # idle above while warming up
         items = self._gti_gates(out, b, side, atr, exited, True, side if trap else 0)
         if items is None:
             return
@@ -986,6 +1040,166 @@ class ScalpMap:
         view.update(act=[f"BUY {opt}", f"at the next candle's open, stop {_pts(stop)}",
                          "bull" if long else "bear"], code=side)  # fmt: skip
 
+    # ---- GTI setups: stop orders ------------------------------------------------------------
+    def _near(self, px: float, side: int, atr: float) -> bool:
+        """C-09 'near support' (side +1) / resistance: a ladder zone edge of that side, the
+        previous day's low / high or the last swing low / high within near_atr x ATR."""
+        s, tol = self.s, self.p.near_atr * atr
+        lv = [x for z in (self.zt.day_zones, self.zt.week_zones) if z is not None
+              for k in (BUYZ if side > 0 else SELLZ) for x in z[k]]  # fmt: skip
+        lv += [x["px"] for x in s["levels"] if x["name"] == ("PDL" if side > 0 else "PDH")]
+        sw = s["st"]["sl" if side > 0 else "sh"]
+        if sw is not None:
+            lv.append(sw["px"])
+        return any(abs(px - x) <= tol for x in lv)
+
+    def _detect(self, b: BarIn, atr: float | None) -> list[dict[str, Any]]:
+        """Step the C-09 and T-09 detectors (every bar, trade or not); the setups they found."""
+        p, s = self.p, self.s
+        found: list[dict[str, Any]] = []
+        buf = p.stop_buf_pts
+        if p.setup_c09 and atr is not None:
+            hit = self._c09_step(b, atr)
+            if hit is not None:
+                found.append(hit)
+        if p.setup_trap2:
+            dz = self.zt.day_zones
+            lows = [dz[k][0] for k in BUYZ] if dz else []
+            highs = [dz[k][1] for k in SELLZ] if dz else []
+            if b.prior is not None:
+                highs.append(b.prior[0])
+                lows.append(b.prior[1])
+            dt = DoubleTrap(p.trap_bars)
+            dt.load(s["dtrap"])
+            m = dt.step(b.t, b.h, b.lo, b.c, lows, highs, p.eps_atr * atr if atr else 0.0)
+            s["dtrap"] = dt.state()
+            if m is not None and m.d != 0:
+                d = m.d
+                found.append({
+                    "setup": "T-09", "side": d, "trigger": b.h if d > 0 else b.lo,
+                    "stop": b.lo - buf if d > 0 else b.h + buf, "zone": False, "left": p.stop_ttl,
+                    "until": None,
+                    "why": "Double trap (T-09): a sweep on each side; "
+                           f"{'sellers' if d > 0 else 'buyers'} trapped last.",
+                })  # fmt: skip
+        return found
+
+    def _c09_step(self, b: BarIn, atr: float) -> dict[str, Any] | None:
+        """C-09: a strong bar, a weak bar (range <= c09_weak_ratio of the strong one), then
+        within c09_bars bars a break of the weak bar in the strong bar's direction: arm a stop
+        order the other way at the weak bar's far end (its stop is taken)."""
+        p, s = self.p, self.s
+        c, r = s["c09"], b.h - b.lo
+        if c is not None:
+            ds = c["ds"]
+            c["ext"] = min(c["ext"], b.lo) if ds < 0 else max(c["ext"], b.h)
+            if c["w"] is None:
+                if r <= p.c09_weak_ratio * c["rs"]:
+                    c["w"], c["k"] = [b.h, b.lo], 0
+                    return None
+                s["c09"] = None
+            else:
+                c["k"] += 1
+                wh, wl = c["w"]
+                if (ds < 0 and b.lo < wl) or (ds > 0 and b.h > wh):
+                    s["c09"] = None
+                    side, ext = -ds, c["ext"]
+                    if not self._near(ext, side, atr):
+                        return None
+                    return {
+                        "setup": "C-09", "side": side, "trigger": wh if side > 0 else wl,
+                        "stop": ext - p.stop_buf_pts if side > 0 else ext + p.stop_buf_pts,
+                        "zone": True, "left": p.stop_ttl, "until": None,
+                        "why": "Strong, then weak, then the weak candle's break failed (C-09) "
+                               f"near {'support' if side > 0 else 'resistance'}.",
+                    }  # fmt: skip
+                if c["k"] >= p.c09_bars:
+                    s["c09"] = None
+        if (
+            r > 0
+            and b.c != b.o
+            and abs(b.c - b.o) >= p.c09_strong_bf * r
+            and (r >= p.c09_strong_atr * atr)
+        ):
+            ds = 1 if b.c > b.o else -1
+            s["c09"] = {"ds": ds, "rs": r, "ext": b.h if ds > 0 else b.lo, "w": None, "k": 0}
+        return None
+
+    def _first(self, out: Out, b: BarIn, atr: float, exited: bool) -> None:
+        """X-01 / X-02: the session's first bar in cross-timeframe compression, on the golden
+        line's side and coloured that way: a stop order beyond it, valid until first_until."""
+        p, s, zt = self.p, self.s, self.zt
+        if zt.day_zones is None or zt.week_zones is None:
+            return
+        sets = {"1d": zt.day_zones, "1w": zt.week_zones}
+        ov = compression(sets)
+        tol = p.near_atr * atr
+        if ov is None or not ov.bot - tol <= b.c <= ov.top + tol:
+            return
+        gs = golden_side(b.c, zt.golden(p.golden_src), p.golden_eps_atr * atr)
+        code = s["codes"][-1] if s["codes"] else 0
+        side = 1 if gs == 1 and code == BUY else -1 if gs == -1 and code == SELL else 0
+        if side == 0:
+            return
+        buf = p.stop_buf_pts
+        if side > 0:
+            trig = round(b.h + p.trigger_pad_pts, 2)
+            stop = max(sets[ov.sell_tf][ov.sell_zone][0] - buf, trig - p.max_risk_pts)
+        else:
+            trig = round(b.lo - p.trigger_pad_pts, 2)
+            stop = min(sets[ov.buy_tf][ov.buy_zone][1] + buf, trig + p.max_risk_pts)
+        why = (f"First candle {'blue' if side > 0 else 'magenta'} in compression ({ov.buy_tf} "
+               f"{ov.buy_zone} / {ov.sell_tf} {ov.sell_zone}), {'above' if side > 0 else 'below'} "
+               "the golden line.")  # fmt: skip
+        self._arm(out, b, atr, exited, {
+            "setup": "X-01" if side > 0 else "X-02", "side": side, "trigger": trig, "stop": stop,
+            "zone": True, "left": None, "until": p.first_until, "why": why,
+        })  # fmt: skip
+
+    def _arm(self, out: Out, b: BarIn, atr: float, exited: bool, cd: dict[str, Any]) -> None:
+        """Gate a stop-order setup (golden, magnet, score, stop caps) and place it."""
+        p, s = self.p, self.s
+        side, setup, trig, stop = cd["side"], cd["setup"], cd["trigger"], cd["stop"]
+        risk = side * (trig - stop)
+        if risk <= 0:
+            return
+        items = self._gti_gates(out, b, side, atr, exited, cd["zone"], side, setup)
+        if items is None:
+            return
+        cap = p.c09_sl_opt / p.delta
+        if setup == "C-09" and risk > cap:
+            self._no_trade(out, b, side, "C-09 stop too wide",
+                           f"C-09 stop too wide: {risk:.0f} points (limit {cap:.0f}: "
+                           f"{p.c09_sl_opt:.0f} premium points at delta {p.delta:.2f}).", exited,
+                           setup)  # fmt: skip
+            return
+        if risk > p.max_risk_pts:
+            self._no_trade(out, b, side, "stop too wide",
+                           f"Stop too wide: {risk:.0f} points (limit {p.max_risk_pts:.0f}).",
+                           exited, setup)  # fmt: skip
+            return
+        if not self._option_stop(out, b, side, risk, exited, setup):
+            return
+        s["pending"] = {"side": side, "t": b.t, "stop": stop, "trigger": trig, "left": cd["left"],
+                        "until": cd["until"], "setup": setup}  # fmt: skip
+        long, opt = side > 0, "CE" if side > 0 else "PE"
+        text = (f"Buy {opt} if price {'rises' if long else 'falls'} to {trig:,.2f}: stop "
+                f"{_pts(stop)} ({risk:.0f} points), lock at +{p.floor_pts:.0f}, then trail "
+                f"{p.trail_pts:.0f}; out after {p.max_hold_min} minutes.")  # fmt: skip
+        sig = {"side": "BUY" if long else "SELL", "option": opt, "close": b.c, "stop": stop,
+               "target": trig + side * p.floor_pts, "risk_pts": risk, "room_pts": None,
+               "room_to": None, "where": [], "trap": False, "why": cd["why"], "text": text,
+               "setup": setup, "trigger": trig}  # fmt: skip
+        if p.use_score:
+            sig.update(score=len(items), items=items)
+        out.events.append(("signal", sig))
+        self._mark(out, f"sg:{b.t}", b.t, trig, "buy" if long else "sell",
+                   f"⚡ {setup}: buy {opt} at {_pts(trig)}",
+                   {"stop": stop, "risk_pts": risk, "why": cd["why"]})  # fmt: skip
+        s["view"].update(act=[f"STOP ORDER {opt}", f"{setup}: buy {opt} if price reaches "
+                              f"{_pts(trig)}, stop {_pts(stop)}", "bull" if long else "bear"],
+                         code=side)  # fmt: skip
+
     # ---- the open trade ---------------------------------------------------------------------
     def _floor(self, tr: dict[str, Any]) -> float:
         return float(tr["entry"] + tr["side"] * self.p.floor_pts)
@@ -997,7 +1211,13 @@ class ScalpMap:
         s, p = self.s, self.p
         subs = b.subs or (Sub(b.end, b.end_min, b.o, b.h, b.lo, b.c),)
         pend, s["pending"] = s["pending"], None
-        if pend is not None:
+        start, fresh = 0, False
+        if pend is not None and "trigger" in pend:
+            k = self._stop_fill(out, b, subs, pend)
+            if k is None:
+                return False
+            start, fresh = k, True
+        elif pend is not None:
             side, entry = pend["side"], subs[0].o
             if side * (entry - pend["stop"]) <= 0:
                 out.events.append(
@@ -1019,9 +1239,9 @@ class ScalpMap:
             return False
         tr["bars"] += 1
         side, entry = tr["side"], tr["entry"]
-        for sb in subs:
+        for j, sb in enumerate(subs[start:]):
             stop = tr["stop"]
-            if side * (sb.o - stop) <= 0:
+            if not (fresh and j == 0) and side * (sb.o - stop) <= 0:
                 self._close(out, sb.end, sb.end_min, sb.o, "TARGET" if tr["locked"] else "SL")
                 return True
             if side * ((sb.lo if side > 0 else sb.h) - stop) <= 0:
@@ -1040,6 +1260,43 @@ class ScalpMap:
                 self._close(out, sb.end, sb.end_min, sb.c, "TIME")
                 return True
         return False
+
+    def _stop_fill(
+        self, out: Out, b: BarIn, subs: tuple[Sub, ...], pend: dict[str, Any]
+    ) -> int | None:
+        """A waiting stop order: the index of the 1m bar that reached its trigger (filled at
+        max(open, trigger) for a buy, min for a sell), else None (kept, or lapsed with NO ENTRY)."""
+        s = self.s
+        side, trig, until = pend["side"], pend["trigger"], pend["until"]
+        for k, sb in enumerate(subs):
+            if until is not None and sb.end_min > until:
+                break
+            if (sb.h >= trig) if side > 0 else (sb.lo <= trig):
+                entry = max(sb.o, trig) if side > 0 else min(sb.o, trig)
+                s["trade"] = {"side": side, "sig": pend["t"], "t": b.t, "min": sb.end_min - 1,
+                              "entry": entry, "stop": pend["stop"], "stop0": pend["stop"],
+                              "mfe": 0.0, "mae": 0.0, "bars": 0, "locked": False}  # fmt: skip
+                s["cnt"]["trades"] += 1
+                out.events.append(
+                    ("alert", {"kind": "entry", "name": "ENTRY", "side": "BUY" if side > 0
+                               else "SELL", "entry": entry, "stop": pend["stop"],
+                               "signal_bar": pend["t"], "setup": pend["setup"]})
+                )  # fmt: skip
+                return k
+        if pend["left"] is not None:
+            pend["left"] -= 1
+        if pend["left"] is not None and pend["left"] <= 0:
+            why = f"was not triggered within {self.p.stop_ttl} bars"
+        elif until is not None and b.end_min >= until:
+            why = f"was not triggered by {until // 60:02d}:{until % 60:02d}"
+        else:
+            s["pending"] = pend
+            return None
+        out.events.append(
+            ("alert", {"kind": "skip", "name": "NO ENTRY", "signal_bar": pend["t"],
+                       "reason": f"The stop order at {trig:,.0f} {why}."})
+        )  # fmt: skip
+        return None
 
     def _close(self, out: Out, end: str, end_min: int, px: float, reason: str) -> None:
         s, p = self.s, self.p

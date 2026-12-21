@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 SNAPSHOT_VERSION = 1
 HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
-TIME_FIELDS = ("entry_from", "entry_to", "eod_exit")
+TIME_FIELDS = ("entry_from", "entry_to", "eod_exit", "first_until")
 
 
 class ScalpMapUi(UiParams):
@@ -123,6 +123,22 @@ class ScalpMapParams(EngineParams):
         20.0, gt=0, le=200, title="[S] Largest stop, option premium pts (R-01)"
     )
     delta: float = Field(0.5, gt=0, le=1, title="[G] Option delta for the premium stop (ATM 0.5)")
+    stop_ttl: int = Field(3, ge=1, le=50, title="[G] Stop orders: cancel after this many bars")
+    setup_c09: bool = Field(False, title="[S] Setup: strong, weak, failed break (C-09)")
+    c09_strong_bf: float = Field(0.6, ge=0, le=1, title="[I] C-09 strong: smallest body share")
+    c09_strong_atr: float = Field(1.2, gt=0, le=10, title="[I] C-09 strong: smallest range, ATR")
+    c09_weak_ratio: float = Field(0.5, gt=0, le=1, title="[I] C-09 weak: largest range vs strong")
+    c09_bars: int = Field(3, ge=1, le=20, title="[I] C-09: bars for the weak candle's break")
+    c09_sl_opt: float = Field(7.0, gt=0, le=100, title="[S] C-09: largest stop, premium pts")
+    near_atr: float = Field(0.5, ge=0, le=5, title="[I] Near a level / in the overlap: ATR band")
+    setup_trap2: bool = Field(False, title="[S] Setup: double trap (T-09)")
+    trap_bars: int = Field(20, ge=1, le=200, title="[G] Double trap: most bars between sweeps")
+    eps_atr: float = Field(0.05, ge=0, le=5, title="[G] Sweep: wick beyond the level, ATR")
+    setup_first: bool = Field(
+        False, title="[S] Setup: first-candle breakout in compression (X-01 / X-02)"
+    )
+    first_until: str = Field("11:15", pattern=HHMM, title="[S] First-candle stop order valid until")
+    trigger_pad_pts: float = Field(0.05, ge=0, le=10, title="First-candle trigger beyond it, pts")
     ui: ScalpMapUi = Field(default_factory=ScalpMapUi)
 
 

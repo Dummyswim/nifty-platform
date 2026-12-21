@@ -46,10 +46,11 @@ def feed(
     prior: tuple[float, float, float] | None = None,
     flows: dict[int, tuple[float, float]] | None = None,
     day: str = "2026-11-03",
+    k0: int = 0,
 ) -> list[Out]:
     """3m bars from 09:15; bar k is named <day>#k (the core treats times as opaque labels)."""
     outs = []
-    for k, (o, h, lo, c) in enumerate(rows):
+    for k, (o, h, lo, c) in enumerate(rows, start=k0):
         m = OPEN + 3 * k
         outs.append(
             core.step(
@@ -537,3 +538,140 @@ def test_actor_colour_rule_and_price_only_colours() -> None:
     big = (25000.0, 25060.0, 24998.0, 25058.0)  # body 58 of a 62 range vs ~25-point ranges
     assert feed(ScalpMap(SETUP), [*LEAD, big])[4].plots["flow_color"] is None
     assert feed(ScalpMap(gti(proxy_colors=True)), [*LEAD, big])[4].plots["flow_color"] == BUY
+
+
+# ---- GTI setups (step 2): stop orders, C-09, T-09, X-01 / X-02 --------------------------------
+def stop_order(trigger: float, stop: float, left: int | None = 3) -> dict[str, Any]:
+    return {"side": 1, "t": "2026-11-03#3", "stop": stop, "trigger": trigger, "left": left,
+            "until": None, "setup": "C-09"}  # fmt: skip
+
+
+def test_stop_order_fills_on_its_trigger_or_expires() -> None:
+    core = ScalpMap(SETUP)
+    feed(core, LEAD)
+    core.s["pending"] = stop_order(25100.0, 25000.0)
+    below = [(25008.0, 25012.0, 25004.0, 25010.0)] * 3
+    outs = feed(core, below, k0=4)
+    assert [o.plots["action"] for o in outs] == [4, 4, 0]
+    (skip,) = events(outs, "skip")
+    assert skip["reason"] == "The stop order at 25,100 was not triggered within 3 bars."
+    assert core.s["pending"] is None and not events(outs, "entry")
+
+    for row, fill in (((25020.0, 25040.0, 25015.0, 25035.0), 25030.0),
+                      ((25035.0, 25040.0, 25033.0, 25036.0), 25035.0)):  # fmt: skip
+        core = ScalpMap(SETUP)
+        feed(core, LEAD)
+        core.s["pending"] = stop_order(25030.0, 25000.0)
+        outs = feed(core, [row], k0=4)
+        (entry,) = events(outs, "entry")
+        assert (entry["entry"], entry["setup"]) == (fill, "C-09")
+        assert core.s["trade"]["entry"] == fill and core.s["trade"]["stop0"] == 25000
+
+
+def test_pending_stop_order_is_dropped_when_the_session_ends() -> None:
+    core = ScalpMap(SETUP)
+    feed(core, LEAD)
+    core.s["pending"] = stop_order(25100.0, 25000.0, left=None)
+    outs = feed(core, [(25008.0, 25012.0, 25004.0, 25010.0)], day="2026-11-04")
+    (skip,) = events(outs, "skip")
+    assert skip["reason"] == "The stop order at 25,100 lapsed: the session ended."
+    assert core.s["pending"] is None
+
+
+C09: list[Row] = [
+    *LEAD,
+    (25008, 25010, 24960, 24965),  # strong down: body 43 of 50
+    (24965, 24970, 24962, 24968),  # weak: range 8
+    (24967, 24970, 24961, 24962),  # breaks the weak low: arm a buy stop at its high 24970
+    (24963, 24975, 24962, 24974),  # takes 24970
+]
+
+
+def test_c09_strong_weak_failed_break_arms_a_buy_stop() -> None:
+    core = ScalpMap(gti(setup_c09=True))
+    outs = feed(core, C09, prior=(25300.0, 24965.0, 25100.0))  # PDL 24965: support
+    (sig,) = events(outs, "signal")
+    assert (sig["setup"], sig["side"], sig["trigger"], sig["stop"]) == ("C-09", "BUY", 24970, 24958)
+    assert sig["risk_pts"] == 12 and outs[6].plots["action"] == 1
+    (entry,) = events(outs, "entry")
+    assert entry["entry"] == 24970 and core.s["trade"]["side"] == 1
+    off = feed(ScalpMap(SETUP), C09, prior=(25300.0, 24965.0, 25100.0))
+    assert not events(off, "signal")
+
+
+def test_c09_needs_support_a_weak_bar_and_a_tight_stop() -> None:
+    far = feed(ScalpMap(gti(setup_c09=True)), C09, prior=PRIOR)  # PDL 25000: 40 points away
+    assert not events(far, "signal")
+    big_weak = [*C09[:5], (24965.0, 24990.0, 24962.0, 24968.0), *C09[6:]]
+    assert not events(feed(ScalpMap(gti(setup_c09=True)), big_weak,
+                           prior=(25300.0, 24965.0, 25100.0)), "signal")  # fmt: skip
+    tight = feed(ScalpMap(gti(setup_c09=True, c09_sl_opt=5.0)), C09,
+                 prior=(25300.0, 24965.0, 25100.0))  # fmt: skip
+    assert tags(tight) == ["C-09 stop too wide"] and not events(tight, "signal")
+
+
+TRAP2: list[Row] = [
+    (25010, 25020, 25002, 25012),
+    (25010, 25015, 24995, 25005),  # sweeps PDL 25000 (before the entry window)
+    (25005, 25015, 25003, 25012),
+    (25012, 25020, 25008, 25015),
+    (25015, 25022, 25010, 25018),
+    (25022, 25036, 25018, 25029),  # sweeps PDH 25030: sell below its low
+]
+
+
+def test_double_trap_arms_a_stop_against_the_second_sweep() -> None:
+    p = gti(setup_trap2=True, min_range30=0.0)
+    outs = feed(ScalpMap(p), TRAP2, prior=(25030.0, 25000.0, 25010.0))
+    (sig,) = events(outs, "signal")
+    assert (sig["setup"], sig["side"], sig["trigger"], sig["stop"]) == (
+        "T-09",
+        "SELL",
+        25018,
+        25038,
+    )
+    assert not events(feed(ScalpMap(replace(p, setup_trap2=False)), TRAP2,
+                           prior=(25030.0, 25000.0, 25010.0)), "signal")  # fmt: skip
+
+
+class StubZones:
+    """Ladder zones and a golden line set by hand (the real tracker needs weeks of bars)."""
+
+    def __init__(self, day: Any, week: Any, golden: float) -> None:
+        self.day_zones, self.week_zones, self.g, self.atr_d = day, week, golden, 100.0
+
+    def step(self, *a: Any) -> None:
+        pass
+
+    def golden(self, src: str) -> float:
+        return self.g
+
+    def state(self) -> dict[str, Any]:
+        return {}
+
+
+DAY_Z = {"demand_target": (24900.0, 24910.0), "demand": (24995.0, 25045.0),
+         "supply": (25100.0, 25110.0), "supply_target": (25200.0, 25210.0)}  # fmt: skip
+WEEK_Z = {"demand_target": (24700.0, 24710.0), "demand": (24800.0, 24810.0),
+          "supply": (25030.0, 25060.0), "supply_target": (25300.0, 25310.0)}  # fmt: skip
+YESTERDAY: list[Row] = [(25000, 25005, 24995, 25002), (25002, 25008, 24998, 25004),
+                        (25004, 25009, 24999, 25001)]  # fmt: skip
+FIRST: Row = (25000, 25040, 24998, 25038)  # a big up first bar (price-only colour: blue)
+
+
+def first_bar(p: Params, week: Any = WEEK_Z, golden: float = 24900.0) -> list[Out]:
+    core = ScalpMap(p)
+    core.zt = StubZones(DAY_Z, week, golden)  # type: ignore[assignment]
+    feed(core, YESTERDAY, day="2026-11-02")
+    return feed(core, [FIRST], day="2026-11-03")
+
+
+def test_first_candle_breakout_needs_compression_the_golden_side_and_colour() -> None:
+    p = gti(setup_first=True, proxy_colors=True)
+    (sig,) = events(first_bar(p), "signal")
+    assert (sig["setup"], sig["side"], sig["trigger"]) == ("X-01", "BUY", 25040.05)
+    assert sig["stop"] == 25028  # max(weekly supply bottom 25030 - 2, trigger - 25)
+    apart = {**WEEK_Z, "supply": (25500.0, 25510.0)}
+    assert not events(first_bar(p, week=apart), "signal")  # no compression
+    assert not events(first_bar(p, golden=25100.0), "signal")  # below the golden line
+    assert not events(first_bar(replace(p, proxy_colors=False)), "signal")  # no colour
