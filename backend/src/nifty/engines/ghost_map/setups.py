@@ -99,6 +99,13 @@ class Setups:
         self.x11: dict[str, Any] | None = None
         self.i03: list[Any] | None = None  # [d, stop, bars left]
 
+    def new_day(self) -> None:
+        """Intraday sequences end with the session (B-05). Swing (C-12) and gap (G-06) state spans
+        sessions, as the 1a swings and gap counts do."""
+        self.hist.clear()
+        self.c09 = self.c08 = self.t13 = self.g07 = self.x11 = self.i03 = None
+        self.visit = {}
+
     # ---- per bar ------------------------------------------------------------------------------
     def step(self, x: Ctx) -> list[Cand]:
         p = self.p
@@ -124,7 +131,7 @@ class Setups:
             if p.use_x02 and x.side == -1 and x.col == BLACK:
                 trig = x.lo - p.x01_tick
                 add("X-02", -1, "BREAK", trig, trig + 25, dn(trig), until_window=True)
-        if p.use_x03:
+        if p.use_x03 and not x.first:  # a session-open gap is not "a close through" a zone
             self._x03(x, add, up, dn)
         for m in x.marks:
             if m.rule == "T-09" and p.use_x05:

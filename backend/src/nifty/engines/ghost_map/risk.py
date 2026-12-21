@@ -185,6 +185,7 @@ class Book:
                 return [*out, self._close(sb.end - _M, sb.o, "SL")]
             if d * ((sb.lo if d > 0 else sb.h) - stop) <= 0:
                 return [*out, self._close(sb.end, stop, "SL")]
+            p["last"] = [sb.end, sb.c]
             p["mfe"] = max(p["mfe"], d * ((sb.h if d > 0 else sb.lo) - p["entry"]))
             p["mae"] = max(p["mae"], -d * ((sb.lo if d > 0 else sb.h) - p["entry"]))
             if not first and d * (sb.o - tgt) >= 0:
@@ -194,6 +195,13 @@ class Book:
             if sb.end >= eod:
                 return [*out, self._close(sb.end, sb.c, "EOD")]
         return out
+
+    def close_now(self, why: str) -> dict[str, Any]:
+        """Close at the last 1m bar seen (a session ended without its 15:15 bar), so the overnight
+        gap adds neither price nor minutes."""
+        assert self.pos is not None
+        end, px = self.pos.get("last") or [self.pos["t"], self.pos["entry"]]
+        return self._close(end, px, why)
 
     def _fill(self, subs: list[Sub]) -> int | None:
         for k, sb in enumerate(subs):
@@ -255,6 +263,8 @@ class Book:
     # ---- snapshot -------------------------------------------------------------------------------
     def state(self) -> dict[str, Any]:
         def enc(o: dict[str, Any]) -> dict[str, Any]:  # JSON-safe: datetimes as ISO, NaN as None
+            if o.get("last") is not None:
+                o = o | {"last": [o["last"][0].isoformat(), o["last"][1]]}
             return {k: v.isoformat() if isinstance(v, datetime)
                     else None if isinstance(v, float) and v != v else v
                     for k, v in o.items()}  # fmt: skip
@@ -269,6 +279,8 @@ class Book:
             for k in ("until", "t"):
                 if isinstance(o.get(k), str):
                     o[k] = datetime.fromisoformat(o[k])
+            if o.get("last") is not None:
+                o["last"] = [datetime.fromisoformat(o["last"][0]), o["last"][1]]
             if "trigger" in o and o["trigger"] is None:
                 o["trigger"] = NaN
             return o

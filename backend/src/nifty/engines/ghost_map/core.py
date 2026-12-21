@@ -502,13 +502,15 @@ class GhostCore:
         position. A new session drops yesterday's orders, closes a position left open (missing
         data: no 15:15 bar) at the first open, and resets the day's count, side and lock."""
         bk = self.book
+        early: list[dict[str, Any]] = []
         if new_day:
-            bk.pending = []
-            bk.exit_next("EOD")
-        subs = list(b.subs) or [Sub(b.t_end, b.o, b.h, b.lo, b.c)]
-        closed = bk.step(subs, midnight + timedelta(minutes=self.p.eod_exit))
-        if new_day:
+            bk.pending, bk.why_next = [], None
+            if bk.pos is not None:
+                early.append(bk.close_now("EOD"))
             bk.new_day()
+            self.setups.new_day()
+        subs = list(b.subs) or [Sub(b.t_end, b.o, b.h, b.lo, b.c)]
+        closed = [*early, *bk.step(subs, midnight + timedelta(minutes=self.p.eod_exit))]
         for t in closed:
             out.trades.append(t)
             if self.p.show_trades:

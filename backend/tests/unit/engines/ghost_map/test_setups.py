@@ -211,3 +211,17 @@ def test_state_round_trip() -> None:
     b = Setups(GhostParams.model_validate({}))
     b.load(a.state())
     assert b.step(rows[2]) == a.step(rows[2])
+
+
+def test_new_session_forgets_intraday_sequences() -> None:
+    s = Setups(GhostParams.model_validate({}))
+    s.step(cx(0, o=110.0, h=110.5, lo=97.5, c=98.0))
+    s.step(cx(1, o=98.0, h=99.0, lo=96.0, c=97.0))
+    s.new_day()
+    got = s.step(cx(2, first=True, o=97.0, h=97.5, lo=95.0, c=96.0, supports=[94.8]))
+    assert [c for c in got if c.setup == "X-06"] == []
+
+
+def test_x03_ignores_the_session_open_gap() -> None:
+    rows = [cx(col=1), cx(1, first=True, prev_c=114.0, c=121.0, h=122.0, lo=113.0, side=1)]
+    assert [c for c in run(rows) if c.setup == "X-03"] == []

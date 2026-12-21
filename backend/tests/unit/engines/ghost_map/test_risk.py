@@ -207,3 +207,12 @@ def test_state_round_trip_mid_trade() -> None:
     c.load(b.state())
     rows = subs(1, [(100, 112, 100, 111)])
     assert c.step(rows, EOD) == b.step(rows, EOD)
+
+
+def test_close_now_uses_the_last_bar_seen_not_the_next_session() -> None:
+    b = book()
+    b.place([order()])
+    b.step(subs(0, [(99, 101, 99, 100), (100, 103, 100, 102)]), EOD)
+    t = b.close_now("EOD")
+    assert (t["exit"], t["minutes"], t["exit_t"]) == (102.0, 2, T0 + timedelta(minutes=2))
+    assert b.pos is None
