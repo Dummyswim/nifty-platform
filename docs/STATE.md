@@ -72,3 +72,4 @@ env: provider=kite · docker=no · db=native(WSL pg18.7+timescaledb 2.32.1, redi
 - Kite: tick_size 0 for indices in the master (stored as None; set via `set-tick-size`); official close ≠ last trade (30-min average); index feed froze at 15:15 on 2026-11-30.
 - Dev DB: NIFTY 50 1m 2023-12-04..2026-12-04 (739 sessions); INDIA VIX 1m from 2025-11-27; DB session timezone is US Pacific (cast to UTC/IST in SQL).
 - Local venv `.venv` in the repo (Makefile.local `PY`); WSL Ubuntu 26.04, Python 3.14, node 22.
+- GTI-1 marks (2026-12-21, 750 sessions, 3m, descriptive, `docs/research/gti-zone-reader-marks.md`): no GTI mark beats a coin flip at 5 / 10 bars; the double trap fires ~15 times a session and the 4-flag ~4 at the defaults (noise as set). Flow on 16 sessions only.

@@ -1,0 +1,34 @@
+# GTI marks of `pine.zone_reader` version 2 on stored sessions (descriptive)
+
+**Descriptive only: no costs, no held-out split, no random twin, not a test of an edge.** Run 2026-12-21 on the dev
+database, NIFTY 50, 3m, defaults plus `stall_marks` and `proxy_colors` on. Script kept outside the repo (scratch).
+
+- Sessions: 750 (2023-12-04 .. 2026-12-21); futures flow (ticks) on 16 of them (2026-11-30 .. 2026-12-21).
+- Coloured-candle readings: 168 from futures flow, 10,535 from the price-only proxy colour (proxy is off by default).
+- Move = close N bars after the bar that completes the mark minus that bar's close, signed in the mark's direction
+  (M, short marks: down is positive), same session only. Baseline mean |move| over all bars: 19.7 pts (5 bars),
+  27.8 pts (10 bars). Stall marks have no direction: their column is the mean |move|.
+
+| Mark | n | in flow sessions | mean move 5 bars | share > 0 | mean move 10 bars | share > 0 |
+|---|---|---|---|---|---|---|
+| 3-flag (T-01) | 991 | 21 | +0.4 | 50 % | −0.6 | 50 % |
+| 4-flag (T-02) | 2,959 | 64 | +0.3 | 51 % | +0.0 | 51 % |
+| M (T-03) | 452 | 13 | −0.0 | 43 % | +1.4 | 47 % |
+| M FAKE | 866 | 26 | −2.0 | 46 % | −1.7 | 45 % |
+| W (T-05) | 46 | 0 | −7.4 | 39 % | −10.2 | 34 % |
+| W FAKE | 599 | 11 | −0.1 | 51 % | −1.7 | 46 % |
+| W (shark) | 6 | 0 | −3.8 | 17 % | −6.0 | 50 % |
+| W (whale) | 5 | 0 | +20.7 | 75 % | +19.5 | 50 % |
+| W whale + shark | 3 | 0 | −5.9 | 33 % | −13.9 | 33 % |
+| double trap (T-09) | 11,398 | 220 | +0.1 | 50 % | +0.1 | 50 % |
+| stall, any (T-08), mean \|move\| | 19,300 | 381 | 19.4 | – | 27.4 | – |
+
+What it says (and does not):
+- No mark moves price its way more than a coin flip at 5 or 10 bars. The real M is flat; the three-attempt W (46)
+  went the wrong way on average; whale / shark counts are too small to read.
+- FAKE M / W are not reliably "wrong" either: they too sit near 50 %.
+- Stall marks do not precede smaller moves (19.4 vs the 19.7 baseline).
+- The double trap fires ~15 times a session at the defaults (1-bar pivots count as levels), and the 4-flag ~4 times:
+  as set, both are noise on the chart. Candidates: levels = zones and day high / low only, or a longer pivot.
+- Futures-flow sessions are too few (16) for any flow-dependent reading; the candle readings that use volume z
+  (strong doji) mostly ran without it.
