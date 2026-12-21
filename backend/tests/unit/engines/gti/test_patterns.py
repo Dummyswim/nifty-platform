@@ -1,11 +1,12 @@
-"""nifty.engines.gti.patterns: GTI M / W (T-03, T-05, T-06)."""
+"""nifty.engines.gti.patterns: GTI M / W (T-03, T-05, T-06), flags, stall, double trap."""
 
+import math
 from collections.abc import Sequence
 from typing import Any
 
 import pytest
 
-from nifty.engines.gti.patterns import GtiMW, MWFound
+from nifty.engines.gti.patterns import DoubleTrap, Flags, GtiMW, Mark, MWFound, stall_kind
 
 OHLC = tuple[float, float, float, float]
 
@@ -106,3 +107,76 @@ def test_last_swings_exposed() -> None:
     assert det.last_low == 100.8 and det.last_high != det.last_high  # no confirmed high yet
     _run(det, [(104, 105, 101, 103)])
     assert det.last_high == pytest.approx(108)
+
+
+# ---- flags (T-01, T-02), stall (T-08), double trap (T-09) -------------------------------------
+FLAG3: list[OHLC] = [(100, 108.5, 99.5, 108), (108, 116.5, 107.5, 116), (116, 124.5, 115.5, 124)]
+BEAR = (124, 126, 118, 119)  # structure read -1
+QUIET = (124, 125, 123, 124)  # read 0
+
+
+def _flags(bars: Sequence[OHLC], det: Flags | None = None, start: int = 0) -> list[Mark]:
+    det = det or Flags()
+    return [m for i, b in enumerate(bars, start) for m in det.step(f"t{i}", *b)]
+
+
+def test_three_flag_returns_toward_origin() -> None:
+    (m,) = _flags([*FLAG3, BEAR])
+    assert (m.rule, m.kind, m.t, m.d, m.target, m.t0) == ("T-01", "3-flag", "t3", -1, 100, "t0")
+    assert _flags([*FLAG3, *[QUIET] * 5, BEAR]) == []  # 6 bars after the flag: too late
+
+
+def test_four_flag_needs_equal_ranges() -> None:
+    even = [(100, 110, 100, 108), (108, 119, 108, 117), (117, 127, 117, 125), (125, 134, 125, 132)]
+    marks = [m for m in _flags(even) if m.kind == "4-flag"]
+    assert [(m.rule, m.t, m.d, m.target) for m in marks] == [("T-02", "t3", -1, 100)]
+    uneven = [
+        (100, 104, 100, 103),
+        (103, 113, 103, 111),
+        (111, 127, 111, 125),
+        (125, 135, 125, 133),
+    ]
+    assert [m for m in _flags(uneven) if m.kind == "4-flag"] == []
+
+
+def test_stall_kinds() -> None:
+    assert stall_kind([(100, 110, 90, 105), (104, 108, 95, 103)]) == "inside"
+    assert stall_kind([(100, 110, 95, 105), (105, 108, 98, 99.7)]) == "equal bodies"
+    diamond = [(100, 102, 98, 101), (101, 104, 96, 102), (102, 106, 94, 100),
+               (100, 105, 95, 101), (101, 103, 97, 102)]  # fmt: skip
+    assert stall_kind(diamond) == "diamond"
+    assert stall_kind([(100, 105, 99, 104), (104, 110, 103, 109)]) is None
+
+
+def _trap(bars: Sequence[tuple[float, float, float]], det: DoubleTrap | None = None) -> list[Mark]:
+    det = det or DoubleTrap()
+    out = [det.step(f"t{i}", h, lo, c, [100.0], [120.0], 0.5) for i, (h, lo, c) in enumerate(bars)]
+    return [m for m in out if m is not None]
+
+
+PLAIN = (110.0, 108.0, 109.0)
+
+
+def test_double_trap_low_then_high() -> None:
+    low_trap, high_trap = (102.0, 98.5, 101.0), (121.0, 115.0, 119.0)
+    (m,) = _trap([low_trap, *[PLAIN] * 5, high_trap])
+    assert (m.rule, m.t, m.d, m.t0) == ("T-09", "t6", -1, "t0") and math.isnan(m.target)
+    assert _trap([low_trap, *[PLAIN] * 24, high_trap]) == []
+    assert _trap([low_trap, *[PLAIN] * 3, low_trap]) == []
+
+
+def test_flags_and_trap_state_roundtrip() -> None:
+    bars = [*FLAG3, BEAR]
+    full = _flags(bars)
+    for k in range(1, len(bars)):
+        a = Flags()
+        head = _flags(bars[:k], a)
+        b = Flags()
+        b.load(a.state())
+        assert head + _flags(bars[k:], b, start=k) == full
+    a2 = DoubleTrap()
+    _trap([(102.0, 98.5, 101.0), PLAIN], a2)
+    b2 = DoubleTrap()
+    b2.load(a2.state())
+    (m,) = [x for x in [b2.step("t2", 121.0, 115.0, 119.0, [100.0], [120.0], 0.5)] if x]
+    assert m.d == -1 and m.t0 == "t0"

@@ -10,13 +10,16 @@ W (T-05): a pivot low L opens a series (attempt 1); later pivot lows within w_to
 are further attempts; a close below L - eps_atr ATR, or more than w_max_bars bars, ends it. On a
 close above the neck (highest high since attempt 1): w_attempts attempts = W, two = fake W, one =
 nothing. Shark (T-06): attempt 1 swept the lowest low of the shark_lookback bars before it.
+Flags (T-01, T-02), stall (T-08) and double trap (T-09): see their docstrings.
 Every threshold is PROVISIONAL.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import nifty.engines.pinekit as pk
+from nifty.engines.gti.candles import geom, structure_read
 
 NaN = pk.NaN
 # is a high, bar index in the session, price, the bar's other end
@@ -171,3 +174,149 @@ class GtiMW:
         w = st["w"]
         self._w = None if w is None else {"L": w["L"], "att": list(w["att"]), "shark": w["shark"]}
         self.last_high, self.last_low = pk.dec(st["last"])
+
+
+# ---- flags, stall, double trap ----------------------------------------------------------------
+@dataclass(frozen=True)
+class Mark:
+    rule: str
+    kind: str
+    t: str  # the bar that completes it
+    price: float  # its close
+    d: int  # the direction it points (+1 / -1 / 0)
+    target: float  # NaN when the rule names none
+    t0: str  # the pattern's first bar
+
+
+class Flags:
+    """3-flag (T-01): three bars in a row with the same structure read and body >= flag_bf of the
+    range arm it; the first bar within `wait` bars reading the other way marks a move back toward
+    the first bar's open. 4-flag (T-02): four bars in a row of one colour with ranges of nearly
+    equal size (coefficient of variation <= cv_max) mark a reversal toward the first bar's open."""
+
+    def __init__(self, flag_bf: float = 0.5, wait: int = 5, cv_max: float = 0.25) -> None:
+        self.flag_bf, self.wait, self.cv_max = flag_bf, wait, cv_max
+        self.reset()
+
+    def reset(self) -> None:
+        self._n = 0
+        self._run: list[Any] = []  # [d, length, t0, o0] of the current same-read run
+        self._arm: list[Any] | None = None  # [d, bar armed, t0, origin]
+        self._last4: list[list[Any]] = []  # [t, o, h, l, c] of the last 4 bars
+        self._four_at = -99
+
+    def step(self, t: str, o: float, h: float, lo: float, c: float) -> list[Mark]:
+        out: list[Mark] = []
+        g = geom(o, h, lo, c)
+        d = structure_read(g, (c > o) - (c < o))
+        a = self._arm
+        if a is not None and self._n - a[1] > self.wait:
+            a = self._arm = None
+        if a is not None and d == -a[0]:
+            out.append(Mark("T-01", "3-flag", t, c, -a[0], a[3], a[2]))
+            self._arm = None
+        if d != 0 and g.bf >= self.flag_bf:
+            if self._run and self._run[0] == d:
+                self._run[1] += 1
+            else:
+                self._run = [d, 1, t, o]
+            if self._run[1] >= 3:
+                self._arm = [d, self._n, self._run[2], self._run[3]]
+        else:
+            self._run = []
+        self._last4 = [*self._last4[-3:], [t, o, h, lo, c]]
+        out += self._four(t, c)
+        self._n += 1
+        return out
+
+    def _four(self, t: str, c: float) -> list[Mark]:
+        bars = self._last4
+        if len(bars) < 4 or self._n - self._four_at < 4:
+            return []
+        dirs = {(b[4] > b[1]) - (b[4] < b[1]) for b in bars}
+        if len(dirs) != 1 or 0 in dirs:
+            return []
+        r = [b[2] - b[3] for b in bars]
+        mean = sum(r) / 4
+        sd = (sum((x - mean) ** 2 for x in r) / 4) ** 0.5
+        if mean <= 0 or sd / mean > self.cv_max:
+            return []
+        self._four_at = self._n
+        d = dirs.pop()
+        return [Mark("T-02", "4-flag", t, c, -d, bars[0][1], bars[0][0])]
+
+    def state(self) -> dict[str, Any]:
+        return {"n": self._n, "run": list(self._run), "arm": self._arm,
+                "last4": [list(b) for b in self._last4], "four_at": self._four_at}  # fmt: skip
+
+    def load(self, st: dict[str, Any]) -> None:
+        self._n, self._run, self._four_at = st["n"], list(st["run"]), st["four_at"]
+        self._arm = None if st["arm"] is None else list(st["arm"])
+        self._last4 = [list(b) for b in st["last4"]]
+
+
+def stall_kind(
+    bars: Sequence[tuple[float, float, float, float]], equal_body: float = 0.1
+) -> str | None:
+    """T-08 on the last <= 5 (o, h, l, c): diamond, else equal bodies of opposite colours, else
+    an inside bar, else None."""
+    b = list(bars)[-5:]
+    if len(b) == 5:
+        r = [x[1] - x[2] for x in b]
+        hs, ls = [x[1] for x in b], [x[2] for x in b]
+        if (r[0] < r[1] < r[2] > r[3] > r[4] and hs[0] < hs[1] < hs[2] > hs[3] > hs[4]
+                and ls[0] > ls[1] > ls[2] < ls[3] < ls[4]):  # fmt: skip
+            return "diamond"
+    if len(b) < 2:
+        return None
+    (o1, h1, l1, c1), (o, h, lo, c) = b[-2], b[-1]
+    opposite = (c - o) * (c1 - o1) < 0
+    if opposite and abs(abs(c - o) - abs(c1 - o1)) <= equal_body * max(h - lo, h1 - l1):
+        return "equal bodies"
+    return "inside" if h <= h1 and lo >= l1 else None
+
+
+def sweep_lo(lo: float, c: float, level: float, eps: float) -> bool:
+    return lo <= level - eps and c > level
+
+
+def sweep_hi(h: float, c: float, level: float, eps: float) -> bool:
+    return h >= level + eps and c < level
+
+
+class DoubleTrap:
+    """T-09: a sweep of a level on one side (wick through, close back), then within max_bars bars
+    a sweep on the other side: marks a move against the side trapped second."""
+
+    def __init__(self, max_bars: int = 20) -> None:
+        self.max_bars = max_bars
+        self.reset()
+
+    def reset(self) -> None:
+        self._n = 0
+        self._trap: list[Any] | None = None  # [side (+1 high, -1 low), bar, t]
+
+    def step(
+        self, t: str, h: float, lo: float, c: float,
+        lows: Sequence[float], highs: Sequence[float], eps: float,
+    ) -> Mark | None:  # fmt: skip
+        lo_hit = any(sweep_lo(lo, c, x, eps) for x in lows)
+        hi_hit = any(sweep_hi(h, c, x, eps) for x in highs)
+        n = self._n
+        self._n += 1
+        if lo_hit == hi_hit:
+            return None
+        side = 1 if hi_hit else -1
+        tr = self._trap
+        if tr is not None and tr[0] == -side and n - tr[1] <= self.max_bars:
+            self._trap = None
+            return Mark("T-09", "double trap", t, c, -side, NaN, tr[2])
+        self._trap = [side, n, t]
+        return None
+
+    def state(self) -> dict[str, Any]:
+        return {"n": self._n, "trap": self._trap}
+
+    def load(self, st: dict[str, Any]) -> None:
+        self._n = st["n"]
+        self._trap = None if st["trap"] is None else list(st["trap"])
