@@ -42,6 +42,8 @@ class EngineContext:
         calendar: Calendar,
         proxy_volume_1m: dict[datetime, float] | None = None,
         fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
+        fut_oi_1m: dict[datetime, float] | None = None,
+        atm_iv_1m: dict[datetime, float] | None = None,
     ) -> None:
         self.instrument = instrument
         self.timeframe = timeframe
@@ -51,6 +53,9 @@ class EngineContext:
         self._proxy = {} if proxy_volume_1m is None else proxy_volume_1m
         # NIFTY futures buy/sell volume per minute (C21), also shared by reference live
         self._flow = {} if fut_flow_1m is None else fut_flow_1m
+        # futures OI and ATM IV per minute (Ghost Map Phase 3, batch runs only)
+        self._oi = {} if fut_oi_1m is None else fut_oi_1m
+        self._iv = {} if atm_iv_1m is None else atm_iv_1m
         self._bars: list[Bar] = []
         self._starts: list[datetime] = []
         self._sess_dates: list[date] = []
@@ -141,6 +146,26 @@ class EngineContext:
                 return None
             buy, sell = buy + f[0], sell + f[1]
         return (buy, sell) if hi > lo else None
+
+    def oi(self, bar: Bar) -> float | None:
+        """Futures OI at the latest minute inside the bar that has one; None if none has."""
+        return self._latest(self._oi, bar)
+
+    def atm_iv(self, bar: Bar) -> float | None:
+        """ATM IV (vol points) at the latest minute inside the bar that has one; None if none."""
+        return self._latest(self._iv, bar)
+
+    @staticmethod
+    def _latest(src: dict[datetime, float], bar: Bar) -> float | None:
+        if not src:
+            return None
+        m = bar.bar_end_utc - timedelta(minutes=1)
+        while m >= bar.bar_start_utc:
+            v = src.get(m)
+            if v is not None:
+                return v
+            m -= timedelta(minutes=1)
+        return None
 
     # ---- helpers ----------------------------------------------------------------------------
     @staticmethod

@@ -51,6 +51,14 @@ def fut_oi_for(
     return fut_oi_1m(conn, bars[0].bar_start_utc, bars[-1].bar_end_utc, cal, roll)
 
 
+def oi_iv_for(
+    conn: Connection, ins: Instrument, bars: Sequence[Bar], cal: Calendar, roll: Roll = "nearest"
+) -> dict[str, Any]:
+    """The run_batch keywords `fut_oi_1m` and `atm_iv_1m` for an engine with `uses_fut_oi`."""
+    return {"fut_oi_1m": fut_oi_for(conn, ins, bars, cal, roll),
+            "atm_iv_1m": atm_iv_for(conn, ins, bars, cal)}  # fmt: skip
+
+
 def atm_iv_for(
     conn: Connection, ins: Instrument, bars: Sequence[Bar], cal: Calendar,
     prefs: dict[str, Any] | None = None,

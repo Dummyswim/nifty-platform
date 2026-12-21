@@ -147,6 +147,7 @@ def run_engine(
     can run it on nifty_test. Only this developer path may run `ready=False` engines."""
     from nifty.db.bars import create_snapshot, read_bars
     from nifty.db.fut_flow import fut_flow_for
+    from nifty.db.fut_oi import oi_iv_for
     from nifty.db.fut_volume import fut_volume_for, roll_of
     from nifty.engines.base import EngineNotFound, EngineNotReady, get_engine
     from nifty.engines.runner import run_batch
@@ -189,6 +190,8 @@ def run_engine(
         fut_flow_1m=fut_flow_for(conn, ins, bars, cal, roll)
         if getattr(spec.cls, "uses_fut_flow", False)
         else None,
+        **(oi_iv_for(conn, ins, bars, cal, roll) if getattr(spec.cls, "uses_fut_oi", False)
+           else {}),
     )  # fmt: skip
     cols = sorted({k for _, p in r.plots for k in p})
     lines = [
