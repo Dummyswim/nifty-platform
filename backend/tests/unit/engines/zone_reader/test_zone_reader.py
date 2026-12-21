@@ -4,6 +4,7 @@ the 1m-bar delta source, no lookahead, restart."""
 import json
 import math
 import os
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -177,10 +178,12 @@ def _story() -> list[Row]:
 
 
 PARAMS = {"z_len": 12, "z_min": 6}
+# the settings that switch every GTI rule off (version 1 behaviour)
+LEGACY: dict[str, Any] = {"mw_mode": "equal", "gti_candles": False, "gti_patterns": False}
 
 
 def _run(bars: list[Bar], ff: dict[datetime, tuple[float, float]] | None, **p: Any) -> RunResult:
-    r = run_batch("pine.zone_reader", {**PARAMS, **p}, bars, "1m", instrument=INDEX,
+    r = run_batch("pine.zone_reader", {**PARAMS, **LEGACY, **p}, bars, "1m", instrument=INDEX,
                   calendar=CAL, fut_flow_1m=ff)  # fmt: skip
     assert _rows(r)[0]["label"] == "Daily zones"  # not the engine-error row
     return r
@@ -296,15 +299,15 @@ def _view(r: RunResult) -> dict[str, Any]:
 
 
 GOLDEN = Path(__file__).parent / "legacy_v1.json"
-LEGACY: dict[str, Any] = {}  # the settings that switch every GTI rule off (version 1 behaviour)
 
 
 def _golden_view(r: RunResult) -> dict[str, Any]:
-    return json.loads(json.dumps({
+    out: dict[str, Any] = json.loads(json.dumps({
         "plots": [[t.isoformat(), p] for t, p in r.plots],
         "overlays": [o.model_dump(mode="json") for o in r.overlays],
         "panel": r.panel,
     }, default=str))  # fmt: skip
+    return out
 
 
 def test_legacy_settings_reproduce_v1() -> None:
@@ -328,8 +331,8 @@ def test_legacy_settings_reproduce_v1() -> None:
 
 def test_no_lookahead_and_restart_matches_batch() -> None:
     story, ff = _day(_story())
-    m_day, m_params = _day(_m_day())[0], {"swing_len": 2, "pat_atr_len": 2}
-    for day, flow, p in ((story, ff, PARAMS), (m_day, None, m_params)):
+    m_day, m_params = _day(_m_day())[0], {"swing_len": 2, "pat_atr_len": 2, **LEGACY}
+    for day, flow, p in ((story, ff, {**PARAMS, **LEGACY}), (m_day, None, m_params)):
         bars = _warm() + day
         kw: dict[str, Any] = dict(instrument=INDEX, calendar=CAL, fut_flow_1m=flow)
         full = run_batch("pine.zone_reader", p, bars, "1m", **kw)
@@ -343,5 +346,112 @@ def test_no_lookahead_and_restart_matches_batch() -> None:
         inc = run_incremental("pine.zone_reader", p, bars, "1m", source_id="batch", **kw)
         assert _view(inc) == _view(full)
         for cut in (30, 70, 80):  # 80 = between the M's second top and the bar that confirms it
+            rs = run_with_restart("pine.zone_reader", p, bars, "1m", cut=cut, **kw)
+            assert _view(rs) == _view(full)
+
+
+# ---- GTI rules (version 2) -----------------------------------------------------------------
+GTI = {"pat_atr_len": 2, "equal_atr": 0.5}
+
+
+def _path_day(closes: Sequence[float]) -> list[Row]:
+    return [(A + c, A + c + 1, A + c - 1, A + c, 0, 0) for c in closes]
+
+
+GTI_M: list[float] = [
+    6,
+    0,
+    5,
+    10,
+    7,
+    4,
+    15,
+    25,
+    18,
+    10,
+    2,
+]  # small swing, then a big one; neck A + 3
+FAKE_M: list[float] = [6, 0, 5, 10, 7, 4, 8, 11, 7, 4, 2]  # tops 1 pt apart
+
+
+def _tags(r: RunResult) -> list[Any]:
+    return [o for o in r.overlays if o.id.startswith("zr:pat:") and o.id.endswith(":tag")]
+
+
+def test_gti_m_and_fake_m_drawn_on_the_neck_close() -> None:
+    for closes, text, role, fake in (
+        (GTI_M, "M", "bear", False),
+        (FAKE_M, "M FAKE", "neutral", True),
+    ):
+        day, _ = _day(_path_day(closes))
+        r = run_batch("pine.zone_reader", GTI, _warm() + day, "1m", instrument=INDEX, calendar=CAL)
+        (tag,) = _tags(r)
+        assert tag.text == text and tag.style["role"] == role
+        assert tag.meta["rule"] == "T-03" and tag.meta["fake"] is fake
+        assert tag.avail_at_utc == day[-1].bar_end_utc
+
+
+def test_gti_doji_and_belan_readings() -> None:
+    rows = _story()
+    rows[14] = (D_TOP - 1, D_TOP + 3, D_TOP - 3.5, D_TOP + 1, 2500.0, 300.0)  # belan at Demand
+    day, ff = _day(rows)
+    r = run_batch("pine.zone_reader", PARAMS, _warm() + day, "1m", instrument=INDEX,
+                  calendar=CAL, fut_flow_1m=ff)  # fmt: skip
+    labels = {_minute(r, o.t0): o for o in r.overlays if o.id.startswith("zr:read:")}
+    assert labels[20].text in {
+        f"{d}: selling absorbed" for d in ("doji", "strong doji", "master doji")
+    }
+    assert (labels[14].text, labels[14].meta["shape"]) == ("break of high", "belan")
+
+
+def test_proxy_colours_only_when_switched_on() -> None:
+    day, _ = _day(_story())
+    off = run_batch("pine.zone_reader", PARAMS, _warm() + day, "1m", instrument=INDEX, calendar=CAL)
+    assert not [o for o in off.overlays if o.id.startswith("zr:read:")]
+    on = run_batch("pine.zone_reader", {**PARAMS, "proxy_colors": True}, _warm() + day, "1m",
+                   instrument=INDEX, calendar=CAL)  # fmt: skip
+    labels = {_minute(on, o.t0): o for o in on.overlays if o.id.startswith("zr:read:")}
+    assert labels[38].meta["proxy"] is True and labels[38].text == "break of high"
+    assert on.plots[60 + 38][1]["flow_color"] == BUY and on.plots[60 + 38][1]["delta"] is None
+
+
+def test_gti_patterns_reset_each_session() -> None:
+    flag: list[Row] = [(A, A + 8.5, A - 0.5, A + 8, 0, 0), (A + 8, A + 16.5, A + 7.5, A + 16, 0, 0),
+            (A + 16, A + 24.5, A + 15.5, A + 24, 0, 0)]  # fmt: skip
+    bear: Row = (A + 24, A + 26, A + 18, A + 19, 0, 0)
+    day1, _ = _day([_quiet(A, i) for i in range(5)] + flag)
+    t2 = CAL.session_bounds(date.fromisoformat(sorted(DAILY)[21]))[0]
+    day2 = [bar(t2, *bear[:4])]
+
+    def marks(r: RunResult) -> list[Any]:
+        return [o for o in r.overlays if o.id.startswith("zr:pat:gti:3-flag")]
+
+    same_day = _day([_quiet(A, i) for i in range(5)] + [*flag, bear])[0]
+    assert marks(run_batch("pine.zone_reader", {}, _warm() + same_day, "1m", instrument=INDEX,
+                           calendar=CAL))  # fmt: skip
+    assert not marks(run_batch("pine.zone_reader", {}, _warm() + day1 + day2, "1m",
+                               instrument=INDEX, calendar=CAL))  # fmt: skip
+
+
+def test_gti_no_lookahead_and_restart_matches_batch() -> None:
+    story, ff = _day(_story())
+    m_day = _day(_path_day(GTI_M))[0]
+    every = {"stall_marks": True, "proxy_colors": True}
+    for day, flow, p, cuts in (
+        (story, ff, {**PARAMS, **every}, (30, 70, 80)),
+        (m_day, None, {**GTI, **every}, (30, 66, 69, 70)),  # 69: after top2, before the break
+    ):
+        bars = _warm() + day
+        kw: dict[str, Any] = dict(instrument=INDEX, calendar=CAL, fut_flow_1m=flow)
+        full = run_batch("pine.zone_reader", p, bars, "1m", **kw)
+        assert any(o.id.startswith("zr:pat:") for o in full.overlays)
+        n = len(bars) - 3
+        part = run_batch("pine.zone_reader", p, bars[:n], "1m", **kw)
+        assert part.plots == full.plots[:n]
+        end = bars[n - 1].bar_end_utc
+        assert part.overlays == [
+            o for o in full.overlays if o.avail_at_utc and o.avail_at_utc <= end
+        ]
+        for cut in cuts:
             rs = run_with_restart("pine.zone_reader", p, bars, "1m", cut=cut, **kw)
             assert _view(rs) == _view(full)

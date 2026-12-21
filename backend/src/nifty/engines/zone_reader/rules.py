@@ -7,9 +7,24 @@ candle blue and a rising one black. All thresholds are PROVISIONAL, the vendor's
 (docs/engines/zone-reader.md).
 """
 
-BUY, SELL, OPERATOR, EXHAUST = 1, 2, 3, 4
+from nifty.engines.gti.codes import (
+    BUY,
+    DOJI,
+    DOJIS,
+    EXHAUST,
+    HAMMER,
+    MASTER_DOJI,
+    OPERATOR,
+    SELL,
+    STAR,
+    STRONG_DOJI,
+)
+
+__all__ = [
+    "BUY", "DOJI", "DOJIS", "EXHAUST", "HAMMER", "MASTER_DOJI", "NAMES", "OPERATOR", "SELL",
+    "STAR", "STRONG_DOJI", "base_color", "candle_shape", "read",
+]  # fmt: skip
 NAMES = {BUY: "blue", SELL: "magenta", OPERATOR: "yellow", EXHAUST: "green"}
-HAMMER, STAR, DOJI = "hammer", "shooting star", "doji"
 
 
 def base_color(zd: float, zv: float, k: float) -> int:
@@ -47,12 +62,12 @@ def read(
     zone today. At a zone a doji or wick candle is read by what happened inside it, and that wins
     over the base colour; the other readings are the vendor's stated rule for the colour."""
     heavy = zv == zv and zv >= k
-    if side == "demand" and shape in (HAMMER, DOJI):
+    if side == "demand" and (shape == HAMMER or shape in DOJIS):
         if code == BUY:
             return BUY, f"{shape}: Demand defended"
         if delta < 0 and (heavy or code == SELL):
             return OPERATOR, f"{shape}: selling absorbed"
-    if side == "supply" and shape in (STAR, DOJI):
+    if side == "supply" and (shape == STAR or shape in DOJIS):
         if code == SELL:
             return SELL, f"{shape}: Supply defended"
         if delta > 0 and (heavy or code == BUY):

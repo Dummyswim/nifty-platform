@@ -3,10 +3,19 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from nifty.engines.zone_reader.rules import BUY, DOJI, HAMMER, OPERATOR, SELL, STAR
+from nifty.engines.gti.codes import (
+    BELAN,
+    BUY,
+    DOJI,
+    DOJIS,
+    HAMMER,
+    MASTER_DOJI,
+    OPERATOR,
+    SELL,
+    STAR,
+    STRONG_DOJI,
+)
 
-STRONG_DOJI, MASTER_DOJI, BELAN = "strong doji", "master doji", "belan"
-DOJIS = frozenset({DOJI, STRONG_DOJI, MASTER_DOJI})
 __all__ = [
     "BELAN", "DOJI", "DOJIS", "HAMMER", "MASTER_DOJI", "STAR", "STRONG_DOJI",
     "Geom", "ShapeParams", "geom", "gti_shape", "proxy_color", "structure_read",

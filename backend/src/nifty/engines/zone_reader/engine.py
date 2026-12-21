@@ -8,6 +8,11 @@ as in pine.flow_candles. Per chart bar it
   * reads a doji, hammer or shooting star at a zone by what happened inside it;
   * writes a short reading on every coloured candle (the vendor's stated rule for that colour);
   * marks an M or W once a bar closes through its neckline.
+Version 2 adds the narrator's (GTI) rules from nifty.engines.gti, each behind a setting: his M / W
+(mw_mode, FAKE for equal tops and two-attempt W), his candle shapes (gti_candles), 3- and 4-flags
+and the double trap (gti_patterns), stall marks (stall_marks) and a colour from price alone when
+there is no futures flow (proxy_colors). mw_mode="equal", gti_candles, gti_patterns off reproduce
+version 1 exactly.
 No events and no trades. Every threshold is PROVISIONAL: the vendor's rules are unknown and nothing
 here has a tested edge (docs/engines/zone-reader.md).
 
@@ -15,8 +20,10 @@ The live collector stores each 1m bar in the same transaction that runs the engi
 here must not escape: the first error switches the engine off and shows on the panel.
 """
 
+from collections import deque
 from datetime import datetime
 from itertools import pairwise
+from statistics import median
 from typing import Any, Literal
 
 from pydantic import Field
@@ -25,6 +32,8 @@ import nifty.engines.pinekit as pk
 from nifty.contracts import Bar, EngineOutput, EngineParams, OverlayElement, PlotSpec, UiParams
 from nifty.engines.base import register_engine
 from nifty.engines.context import EngineContext
+from nifty.engines.gti.candles import ShapeParams, gti_shape, proxy_color
+from nifty.engines.gti.patterns import DoubleTrap, Flags, GtiMW, Mark, MWFound, stall_kind
 from nifty.engines.ladder.zones import LABEL, ZONES, ZoneAtr, zone_ladder
 from nifty.engines.zone_reader.patterns import Found, Patterns
 from nifty.engines.zone_reader.rules import (
@@ -39,7 +48,7 @@ from nifty.engines.zone_reader.rules import (
 )
 
 NaN = pk.NaN
-SNAPSHOT_VERSION = 1
+SNAPSHOT_VERSION = 2
 PLOTS = ("flow_color", "delta", "delta_z", "vol_z")
 # the web colours an overlay by ui.color_<role>, so a reading takes its candle's colour
 ROLE = {BUY: "strong_buy", SELL: "strong_sell", OPERATOR: "operator", EXHAUST: "exhaustion"}
@@ -83,6 +92,94 @@ class ReaderParams(EngineParams):
     pat_max_bars: int = Field(
         40, ge=5, le=300, title="M / W: most bars between the tops [PROVISIONAL]"
     )
+    # ---- GTI rules (version 2; nifty.engines.gti). [S] his number, [I] his structure with our
+    # numbers, [G] our guess. Every one PROVISIONAL.
+    mw_mode: Literal["gti", "equal"] = Field(
+        "gti", title="M / W: the narrator's (unequal swings, 3 attempts) or equal tops / bottoms"
+    )
+    gti_swing_len: int = Field(
+        1, ge=1, le=5, title="GTI M / W: swing bars on each side [G] [PROVISIONAL]"
+    )
+    m_max_bars: int = Field(
+        8, ge=3, le=60, title="GTI M: most bars from first low to second top [I] [PROVISIONAL]"
+    )
+    m_ratio: float = Field(
+        1.5, gt=0, le=10, title="GTI M: second swing / first swing at least [G] [PROVISIONAL]"
+    )
+    equal_atr: float = Field(
+        0.2, ge=0, le=5, title="GTI M: tops this close (ATR) = FAKE [G] [PROVISIONAL]"
+    )
+    w_max_bars: int = Field(
+        12, ge=3, le=120, title="GTI W: most bars from attempt 1 to the break [G] [PROVISIONAL]"
+    )
+    w_touch_atr: float = Field(
+        0.15, ge=0, le=5, title="GTI W: attempts this close to the low (ATR) [G] [PROVISIONAL]"
+    )
+    w_attempts: int = Field(3, ge=2, le=10, title="GTI W: attempts at the low [S]")
+    eps_atr: float = Field(0.05, ge=0, le=5, title="GTI: price tolerance (ATR) [G] [PROVISIONAL]")
+    shark_lookback: int = Field(
+        20, ge=2, le=200, title="GTI W shark: bars before attempt 1 [G] [PROVISIONAL]"
+    )
+    gti_candles: bool = Field(
+        True, title="GTI candle shapes (pin size, belan, strong / master doji)"
+    )
+    pin_size: float = Field(
+        1.5, ge=0, le=10, title="GTI pin: range vs median of last 5 [G] [PROVISIONAL]"
+    )
+    pin_wick_max: float = Field(
+        0.85, gt=0, le=1, title="GTI pin: longest wick (of range) [G] [PROVISIONAL]"
+    )
+    opp_wick_max: float = Field(
+        0.15, ge=0, le=1, title="GTI hammer: other wick at most (of range) [G] [PROVISIONAL]"
+    )
+    strong_atr: float = Field(
+        1.0, ge=0, le=10, title="GTI strong doji: range at least (ATR) [G] [PROVISIONAL]"
+    )
+    strong_zv: float = Field(
+        1.0, le=10, title="GTI strong doji: volume z at least [G] [PROVISIONAL]"
+    )
+    master_atr: float = Field(
+        0.5, ge=0, le=10, title="GTI master doji: range at most (ATR) [G] [PROVISIONAL]"
+    )
+    master_run: int = Field(
+        3, ge=1, le=20, title="GTI master doji: bars in one direction before [G] [PROVISIONAL]"
+    )
+    belan_diff: float = Field(
+        0.2, ge=0, le=1, title="GTI belan: wick difference at most (of range) [G] [PROVISIONAL]"
+    )
+    belan_min_wick: float = Field(
+        0.25, ge=0, le=1, title="GTI belan: both wicks at least (of range) [G] [PROVISIONAL]"
+    )
+    belan_bf_max: float = Field(
+        0.5, ge=0, le=1, title="GTI belan: body at most (of range) [G] [PROVISIONAL]"
+    )
+    gti_patterns: bool = Field(True, title="GTI 3-flag, 4-flag and double trap marks")
+    flag_bf: float = Field(
+        0.5, ge=0, le=1, title="GTI 3-flag: body at least (of range) [G] [PROVISIONAL]"
+    )
+    flag_wait: int = Field(
+        5, ge=1, le=50, title="GTI 3-flag: bars to wait for the turn [G] [PROVISIONAL]"
+    )
+    flag_cv: float = Field(
+        0.25, ge=0, le=5, title="GTI 4-flag: range variation at most [G] [PROVISIONAL]"
+    )
+    trap_bars: int = Field(
+        20, ge=1, le=200, title="GTI double trap: bars between the traps [G] [PROVISIONAL]"
+    )
+    stall_marks: bool = Field(False, title="GTI stall marks (inside bar, equal bodies, diamond)")
+    equal_body: float = Field(
+        0.1, ge=0, le=1, title="GTI stall: equal bodies within (of range) [G] [PROVISIONAL]"
+    )
+    proxy_colors: bool = Field(False, title="Colour from price alone when there is no futures flow")
+    proxy_size: float = Field(
+        1.5, ge=0, le=10, title="Proxy blue / black: range vs median of 20 [G] [PROVISIONAL]"
+    )
+    proxy_yellow: float = Field(
+        2.0, ge=0, le=10, title="Proxy yellow: range vs median of 20 [G] [PROVISIONAL]"
+    )
+    proxy_yellow_bf: float = Field(
+        0.3, ge=0, le=1, title="Proxy yellow: body at most (of range) [G] [PROVISIONAL]"
+    )
     ui: ReaderUi = Field(default_factory=ReaderUi)
 
 
@@ -93,7 +190,7 @@ def _hhmm(ts: datetime) -> str:
 
 class ZoneReader:
     id = "pine.zone_reader"
-    version = "1"
+    version = "2"
     default_timeframe = "3m"
     Params = ReaderParams
     plots = [
@@ -116,6 +213,23 @@ class ZoneReader:
         self.pat = Patterns(
             params.swing_len, params.pat_tol_atr, params.pat_depth_atr, params.pat_max_bars
         )
+        self.sp = ShapeParams(
+            params.wick_frac, params.close_frac, params.opp_wick_max, params.pin_size,
+            params.pin_wick_max, params.doji_body, params.strong_atr, params.strong_zv,
+            params.master_atr, params.master_run, params.belan_diff, params.belan_min_wick,
+            params.belan_bf_max,
+        )  # fmt: skip
+        self.gmw = GtiMW(
+            params.gti_swing_len, params.m_max_bars, params.m_ratio, params.equal_atr,
+            params.w_max_bars, params.w_touch_atr, params.w_attempts, params.eps_atr,
+            params.shark_lookback,
+        )  # fmt: skip
+        self.flags = Flags(params.flag_bf, params.flag_wait, params.flag_cv)
+        self.trap = DoubleTrap(params.trap_bars)
+        self.ranges: deque[float] = deque(maxlen=20)  # ranges of the bars before (all sessions)
+        self.dirs: deque[int] = deque(maxlen=params.master_run)
+        self.ohlc: deque[tuple[float, float, float, float]] = deque(maxlen=5)
+        self.sess_hl = [NaN, NaN]  # session high / low before the bar
         # the daily zones, built as the ladder builds them
         self.datr = ZoneAtr(params.d_atr_len, params.atr_method)
         self.day: str | None = None
@@ -137,7 +251,14 @@ class ZoneReader:
         self.counts = dict.fromkeys(NAMES.values(), 0)
         self.last.pop("read", None)
         self.last.pop("pattern", None)
+        self.last.pop("mark", None)
         self.pat.reset()
+        self.gmw.reset()
+        self.flags.reset()
+        self.trap.reset()
+        self.dirs.clear()
+        self.ohlc.clear()
+        self.sess_hl = [NaN, NaN]
 
     def _touch(self, bar: Bar) -> tuple[str | None, str | None, bool]:
         """(side, zone, first visit today) of the daily zone the bar overlaps; no side when it
@@ -192,18 +313,31 @@ class ZoneReader:
         t = bar.bar_start_utc.isoformat()
         f = self._flow(bar)
         self.last["flow"] = f is not None
-        if f is not None:
-            delta, k = f[0] - f[1], self.p.k
-            zd, zv = self.zd.update(delta), self.zv.update(f[0] + f[1])
-            shape = candle_shape(
-                bar.open, bar.high, bar.low, bar.close,
-                self.p.doji_body, self.p.wick_frac, self.p.close_frac,
-            )  # fmt: skip
-            code, text = read(base_color(zd, zv, k), delta, zv, k, shape, side, first)
+        p, o, h, lo, c = self.p, bar.open, bar.high, bar.low, bar.close
+        rs = list(self.ranges)
+        med5 = median(rs[-5:]) if len(rs) >= 5 else NaN
+        med20 = median(rs) if len(rs) == 20 else NaN
+        if f is not None or p.proxy_colors:
+            k, proxy = p.k, f is None
+            if f is not None:
+                delta = f[0] - f[1]
+                zd, zv = self.zd.update(delta), self.zv.update(f[0] + f[1])
+                base = base_color(zd, zv, k)
+            else:
+                delta = zd = zv = NaN
+                base = proxy_color(o, h, lo, c, med20, p.proxy_size, 0.6, p.proxy_yellow,
+                                   p.proxy_yellow_bf)  # fmt: skip
+            if p.gti_candles:
+                shape = gti_shape(o, h, lo, c, med5, atr, zv, list(self.dirs), self.sp)
+            else:
+                shape = candle_shape(o, h, lo, c, p.doji_body, p.wick_frac, p.close_frac)
+            code, text = read(base, delta, zv, k, shape, side, first)
             if bar.high <= bar.low:
                 code = 0  # a minute the index did not move (a frozen feed): nothing to read
-            plots.update(flow_color=float(code) if code else NaN, delta=delta, delta_z=zd, vol_z=zv)
-            self.last["z"] = pk.enc([zd, zv])
+            plots["flow_color"] = float(code) if code else NaN
+            if not proxy:
+                plots.update(delta=delta, delta_z=zd, vol_z=zv)
+                self.last["z"] = pk.enc([zd, zv])
             if code:
                 self.counts[NAMES[code]] += 1
                 self.last["read"] = [_hhmm(bar.bar_start_utc), NAMES[code], text]
@@ -215,15 +349,70 @@ class ZoneReader:
                         p0=bar.high,
                         text=text,
                         style={"role": ROLE[code]},
-                        meta={"code": code, "zone": zone, "shape": shape, "first_touch": first},
+                        meta={"code": code, "zone": zone, "shape": shape, "first_touch": first}
+                        | ({"proxy": True} if proxy else {}),
                     )
                 )
-        for found in self.pat.step(t, bar.high, bar.low, bar.close, atr):
-            self._draw(out, found, bar)
+        self._patterns(out, bar, t, atr)
+        self.ranges.append(h - lo)
+        self.dirs.append((c > o) - (c < o))
+        self.ohlc.append((o, h, lo, c))
+        hi0, lo0 = self.sess_hl
+        self.sess_hl = [h if hi0 != hi0 else max(hi0, h), lo if lo0 != lo0 else min(lo0, lo)]
         return out
 
-    def _draw(self, out: EngineOutput, f: Found, bar: Bar) -> None:
+    def _patterns(self, out: EngineOutput, bar: Bar, t: str, atr: float) -> None:
+        p, o, h, lo, c = self.p, bar.open, bar.high, bar.low, bar.close
+        if p.mw_mode == "equal":
+            for found in self.pat.step(t, h, lo, c, atr):
+                self._draw(out, found, bar)
+        if p.gti_patterns:
+            edges = [x for z in self.zones.values() for x in z] if self.zones else []
+            lows = [*edges, self.sess_hl[1], self.gmw.last_low]
+            highs = [*edges, self.sess_hl[0], self.gmw.last_high]
+            tr = self.trap.step(t, h, lo, c, lows, highs, p.eps_atr * atr)
+            for m in [*self.flags.step(t, o, h, lo, c), *([tr] if tr else [])]:
+                self._mark(out, m, bar)
+        if p.mw_mode == "gti" or p.gti_patterns:
+            for mw in self.gmw.step(t, o, h, lo, c, atr):
+                if p.mw_mode == "gti":
+                    self._draw(out, mw, bar)
+        if p.stall_marks:
+            kind = stall_kind([*self.ohlc, (o, h, lo, c)], p.equal_body)
+            if kind is not None:
+                self._mark(out, Mark("T-08", "stall", t, c, 0, NaN, t), bar, f"stall: {kind}")
+
+    def _mark(self, out: EngineOutput, m: Mark, bar: Bar, text: str | None = None) -> None:
+        role = "bull" if m.d > 0 else "bear" if m.d < 0 else "neutral"
+        base = f"zr:pat:{'stall' if m.rule == 'T-08' else 'gti:' + m.kind}:{m.t}"
+        text = text or m.kind
+        out.overlay_ops.append(
+            OverlayElement(
+                id=base, kind="marker", t0=bar.bar_start_utc, p0=m.price, text=text,
+                style={"role": role}, meta={"rule": m.rule, "d": m.d},
+            )
+        )  # fmt: skip
+        if m.target == m.target:
+            out.overlay_ops.append(
+                OverlayElement(
+                    id=f"{base}:target", kind="hline", t0=datetime.fromisoformat(m.t0),
+                    t1=bar.bar_start_utc, p0=m.target,
+                    style={"role": role, "dashed": True, "width": 1}, meta={"rule": m.rule},
+                )
+            )  # fmt: skip
+        self.last["mark"] = [_hhmm(bar.bar_start_utc), text, m.price]
+
+    def _draw(self, out: EngineOutput, f: Found | MWFound, bar: Bar) -> None:
         name, role = ("M", "bear") if f.top else ("W", "bull")
+        gti: dict[str, Any] = {}
+        if isinstance(f, MWFound):
+            whale = not f.top and not f.fake and self._below_demand(f.low)
+            gti = {"rule": "T-03" if f.top else "T-05", "fake": f.fake, "whale": whale,
+                   "shark": f.shark}  # fmt: skip
+            if f.fake:
+                name, role = f"{name} FAKE", "neutral"
+            elif whale or (f.shark and not f.top):
+                name += " (whale)" if whale else " (shark)"
         zone = None
         if self.zones is not None:
             for lo, h in reversed(f.ends):  # the second top (bottom) first
@@ -233,7 +422,7 @@ class ZoneReader:
                         zone = z
         text = f"{name} at {LABEL[zone]}" if zone else name
         (t_first, _), (t_second, p_second), (t_break, _) = f.pts[-4], f.pts[-2], f.pts[-1]
-        base = f"zr:pat:{t_second}:{name}"
+        base = f"zr:pat:{t_second}:{name.split()[0]}"
         for i, ((t0, p0), (t1, p1)) in enumerate(pairwise(f.pts)):
             out.overlay_ops.append(
                 OverlayElement(
@@ -264,10 +453,18 @@ class ZoneReader:
                 p0=p_second,
                 text=text,
                 style={"role": role},
-                meta={"pattern": name, "zone": zone},
+                meta={"pattern": name.split()[0], "zone": zone} | gti,
             )
         )
         self.last["pattern"] = [_hhmm(bar.bar_start_utc), text, f.neck]
+
+    def _below_demand(self, low: float) -> bool:
+        """T-06 whale: the W's low is under the daily demand zone nearest to it."""
+        if self.zones is None:
+            return False
+        bot, top = min((self.zones[z] for z in ("demand", "demand_target")),
+                       key=lambda b: abs((b[0] + b[1]) / 2 - low))  # fmt: skip
+        return low < bot
 
     # ---- Engine protocol --------------------------------------------------------------------
     def on_bar(self, bar: Bar) -> EngineOutput:
@@ -289,6 +486,13 @@ class ZoneReader:
             "zv": self.zv.state(),
             "atr": self.atr.state(),
             "pat": self.pat.state(),
+            "gmw": self.gmw.state(),
+            "flags": self.flags.state(),
+            "trap": self.trap.state(),
+            "ranges": list(self.ranges),
+            "dirs": list(self.dirs),
+            "ohlc": [list(x) for x in self.ohlc],
+            "sess_hl": pk.enc(self.sess_hl),
             "datr": self.datr.state(),
             "day": self.day,
             "dhlc": pk.enc([self.dh, self.dl, self.dc]),
@@ -306,6 +510,16 @@ class ZoneReader:
         self.zv.load(snap["zv"])
         self.atr.load(snap["atr"])
         self.pat.load(snap["pat"])
+        self.gmw.load(snap["gmw"])
+        self.flags.load(snap["flags"])
+        self.trap.load(snap["trap"])
+        self.ranges.clear()
+        self.ranges.extend(snap["ranges"])
+        self.dirs.clear()
+        self.dirs.extend(snap["dirs"])
+        self.ohlc.clear()
+        self.ohlc.extend((x[0], x[1], x[2], x[3]) for x in snap["ohlc"])
+        self.sess_hl = list(pk.dec(snap["sess_hl"]))
         self.datr.load(snap["datr"])
         self.day = snap["day"]
         self.dh, self.dl, self.dc = pk.dec(snap["dhlc"])
@@ -348,8 +562,18 @@ class ZoneReader:
             ("Last pattern",
              "{} {}, neckline {:.1f}".format(*lt["pattern"]) if "pattern" in lt else "none today",
              "neutral"),
-            ("Rules", "PROVISIONAL (vendor rules unknown, no tested edge)", "warn"),
         ]  # fmt: skip
+        p = self.p
+        if p.mw_mode == "gti" or p.gti_candles or p.gti_patterns or p.stall_marks or p.proxy_colors:
+            on = {True: "on", False: "off"}
+            rows += [
+                ("GTI", f"M / W {p.mw_mode} · candles {on[p.gti_candles]} · patterns "
+                 f"{on[p.gti_patterns]} · stall {on[p.stall_marks]} · proxy {on[p.proxy_colors]}",
+                 "neutral"),
+                ("Last GTI mark", "{} {} at {:.1f}".format(*lt["mark"]) if "mark" in lt
+                 else "none today", "neutral"),
+            ]  # fmt: skip
+        rows.append(("Rules", "PROVISIONAL (vendor rules unknown, no tested edge)", "warn"))
         return rows
 
 
