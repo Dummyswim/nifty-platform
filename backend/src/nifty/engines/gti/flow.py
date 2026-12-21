@@ -1,8 +1,9 @@
 """GTI institutional-candle detectors (GTI_EXECUTION_FORMULAS I-02..I-12), display marks only.
 
-Each detector sees only bars that have futures flow (`Fb`), in order, and returns `Hit`s on the bar
-whose close makes them known. `col` is the GTI colour (`zone_reader.rules.base_color`: 1 blue,
-2 black / magenta, 3 yellow, 0 none). Thresholds are the formula document's [G]/[I] values,
+Each detector sees every chart bar (`Fb`), in order, and returns `Hit`s on the bar whose close
+makes them known; a bar without futures flow comes with col 0 and NaN z, so only price rules use
+it. `col` is the GTI colour (`zone_reader.rules.base_color`: 1 blue, 2 black / magenta, 3 yellow,
+0 none). Thresholds are the formula document's [G]/[I] values,
 passed in by the caller. `reset()` starts a session; `state()` / `load()` restore mid-stream.
 """
 

@@ -292,7 +292,10 @@ class FlowCandles:
             self.g.price(bar, self.ctx.calendar.session_date(bar.bar_start_utc).isoformat())
         f = self.ctx.flow(bar)
         if f is None:
-            return EngineOutput(plots=nan)
+            out = EngineOutput(plots=nan)
+            if self.g is not None:  # price windows (trap hold, lock box, swings) still see it
+                self._marks(bar, self.g.step(bar, NaN, NaN, 0.0, 0), out)
+            return out
         buy, sell = f
         delta, vol = buy - sell, buy + sell
         if self.p.tod_baseline:
@@ -328,11 +331,11 @@ class FlowCandles:
                 )  # fmt: skip
             )
         if self.g is not None:
-            self._marks(self.g.step(bar, zd, zv, delta, tier), out)
+            self._marks(bar, self.g.step(bar, zd, zv, delta, tier), out)
         self.last = {"buy": buy, "sell": sell, "zd": zd, "zv": zv, "code": code}
         return out
 
-    def _marks(self, hits: list[gf.Hit], out: EngineOutput) -> None:
+    def _marks(self, bar: Bar, hits: list[gf.Hit], out: EngineOutput) -> None:
         assert self.g is not None
         for h in hits:
             if not getattr(self.p, KIND_SWITCH[h.kind]):
@@ -348,8 +351,9 @@ class FlowCandles:
                 text=_text(h, self.p), style={"role": role}, meta=meta,
             )  # fmt: skip
             if h.kind == "lock":
-                box = {"kind": "zone", "t1": h.extra["t1"], "p1": h.extra["bot"],
-                       "style": {"role": "neutral", "dashed": True}}  # fmt: skip
+                t1 = h.extra["t1"] + (bar.bar_end_utc - bar.bar_start_utc)  # last bar's end
+                box = {"kind": "zone", "t1": t1, "p1": h.extra["bot"], "style": {"role": "neutral"},
+                       "meta": meta | {"status": "projected"}}  # fmt: skip
                 el = el.model_copy(update=box)
             out.overlay_ops.append(el)
 

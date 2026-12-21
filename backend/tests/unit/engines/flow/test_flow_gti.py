@@ -207,3 +207,38 @@ def test_defaults_add_nothing_to_snapshot_or_panel() -> None:
     ctx = EngineContext.__new__(EngineContext)
     eng = FlowCandles(FlowParams.model_validate({}), ctx)
     assert "gti" not in eng.snapshot()
+
+
+def _quiet_day(spike: int, edit: dict[int, tuple[float, float]] | None = None,
+               no_flow: set[int] | None = None) -> tuple[list[Bar], Flow]:  # fmt: skip
+    """Two flat sessions with a balanced volume spike (yellow) at minute `spike` of day 1.
+    edit: minute -> (high, low) of day 1; no_flow: day-1 minutes without ticks."""
+    bars: list[Bar] = []
+    ff: Flow = {}
+    for d in session_days(2):
+        t0 = CAL.session_bounds(d)[0]
+        day1 = d == session_days(1)[0]
+        for i in range(375):
+            t = t0 + timedelta(minutes=i)
+            h, lo = (edit or {}).get(i, (101.0, 99.0)) if day1 else (101.0, 99.0)
+            bars.append(bar(t, 100, h, lo, 100, 0.0, volume_kind="absent"))
+            if day1 and i in (no_flow or set()):
+                continue
+            q = 500.0 + (i * 37) % 11
+            ff[t] = (5000.0, 5000.0) if day1 and i == spike else (q, q)
+    return bars, ff
+
+
+def test_bars_without_ticks_still_count_for_price_windows() -> None:
+    bars, ff = _quiet_day(200, edit={230: (150.0, 99.0)}, no_flow={230})
+    r = run(bars, ff, show_lock=True)
+    box = [o for o in r.overlays if o.id.endswith(":lock")]
+    assert box and box[0].p0 == 150.0  # the tick-less bar's high is inside the lock box
+
+
+def test_lock_box_is_drawn_as_projected_to_the_last_bar_end() -> None:
+    bars, ff = _quiet_day(200)
+    r = run(bars, ff, show_lock=True)
+    box = next(o for o in r.overlays if o.id.endswith(":lock"))
+    assert box.meta["status"] == "projected"
+    assert box.t1 == box.t0 + timedelta(minutes=90)  # end of the lock's last bar

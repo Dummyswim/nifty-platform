@@ -58,7 +58,10 @@ ids `flow:gti:<t>:<kind>` and no trades or events. At defaults the output equals
 - **The detectors' colour.** They read the GTI colour `zone_reader.rules.base_color`: blue or black when delta z is
   at least k with volume z above 0, whatever the candle's direction, and yellow when volume z is at least k. A label
   can therefore disagree with the colour drawn on the candle.
-- **Which bars they see.** Only bars that have flow. A bar without ticks is skipped and does not count as "normal".
+- **Which bars they see.** Every bar. A bar without ticks has no colour and no z, so it never starts a mark or
+  passes a flow test, but it still counts in price windows: trap hold, lock box and break, swings, the BE / SE high
+  window, two-black adjacency, and the bar after a bubble (a bubble whose next bar has no ticks, with no match
+  before, is invalid). Bubbles in the cluster sets are any bubble, valid or not (B-07 says "buy bubble").
 - **Zones.** These are the daily ladder, built as zone_reader builds it (`atr_method`, `d_atr_len`, `d_slope`). A bar
   is at a buy or sell zone when it overlaps zones of one side only. Zone marks need `d_atr_len` sessions of warm-up
   (`warmup_sessions` 60), and the panel says "warming up" until then.
