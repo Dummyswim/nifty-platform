@@ -83,7 +83,8 @@ def test_token_store_encrypts_expires_and_never_leaks(
 def test_save_master_versions_and_upserts(db_conn: Connection) -> None:
     text_ = (FX / "instruments.csv").read_text()
     v, ins = save_master(db_conn, text_)
-    assert len(ins) == 10 and v.count("_") == 1
+    assert len(ins) == 11 and v.count("_") == 1  # 10 index / NIFTY rows + RELIANCE (heavyweight)
+    assert any(i.instrument_id == "kite:NSE:RELIANCE" and i.instrument_type == "EQ" for i in ins)
     v2, _ = save_master(db_conn, text_)
     assert (
         v2 == v
@@ -91,11 +92,11 @@ def test_save_master_versions_and_upserts(db_conn: Connection) -> None:
     )
     assert (
         db_conn.execute(text("select count(*) from instruments where provider='kite'")).scalar_one()
-        == 10
+        == 11
     )
     row = db_conn.execute(text("select n_rows, n_used from instrument_masters")).first()
-    assert row is not None and tuple(row) == (12, 10)
-    assert len(dbkite.kite_instruments(db_conn)) == 10
+    assert row is not None and tuple(row) == (12, 11)
+    assert len(dbkite.kite_instruments(db_conn)) == 11
 
 
 def test_callback_exchanges_server_side_and_redirects(
@@ -144,7 +145,7 @@ def test_kite_instruments_job_via_worker(
     process_one(eng)
     with eng.connect() as conn:
         done = get_job(conn, j2["job_id"])
-    assert done and done["status"] == "done" and "10 instruments" in done["result_ref"]
+    assert done and done["status"] == "done" and "11 instruments" in done["result_ref"]
     assert c.get("/api/v1/kite/status").json()["instruments_updated_at"] is not None
 
 

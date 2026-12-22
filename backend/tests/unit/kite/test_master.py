@@ -64,3 +64,16 @@ def test_expiries_and_step_per_underlying() -> None:
     assert expiries(ins, "PE", "SENSEX") == [date(2026, 11, 19), date(2026, 12, 3)]
     assert strike_step(ins, date(2026, 11, 24), "NIFTY") == 50.0
     assert strike_step(ins, date(2026, 11, 19), "SENSEX") == 500.0
+
+
+def test_master_keeps_listed_stocks_only() -> None:
+    stocks = [
+        (9, 19, "TCS", "TATA CONSULTANCY", 0, "", 0, 0.1, 1, "EQ", "NSE", "NSE"),
+        (10, 20, "WIPRO", "WIPRO", 0, "", 0, 0.01, 1, "EQ", "NSE", "NSE"),
+        (11, 21, "TCS", "TATA CONSULTANCY", 0, "", 0, 0.05, 1, "EQ", "BSE", "BSE"),
+    ]  # fmt: skip
+    text = "\n".join([",".join(COLUMNS)] + [",".join(str(c) for c in r) for r in [*ROWS, *stocks]])
+    eq = [i for i in parse_master(text + "\n", stocks=["TCS"]) if i.instrument_type == "EQ"]
+    assert [i.instrument_id for i in eq] == ["kite:NSE:TCS"]
+    assert eq[0].underlying is None and eq[0].provider_token == 9
+    assert not [i for i in parse_master(text + "\n") if i.instrument_type == "EQ"]

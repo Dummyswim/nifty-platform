@@ -21,10 +21,16 @@ class Settings(BaseSettings):
     kite_api_key: str = ""
     kite_api_secret: str = ""
     kite_redirect_url: str = "http://127.0.0.1:8000/api/v1/kite/callback"
+    # our pick: top 5 by index weight (estimate) plus TCS, the course's X-10 example
+    heavyweights: str = "HDFCBANK,ICICIBANK,RELIANCE,INFY,BHARTIARTL,TCS"
 
     @property
     def origins(self) -> list[str]:
         return [o.strip() for o in self.app_origins.split(",") if o.strip()]
+
+    @property
+    def heavyweight_list(self) -> list[str]:
+        return [x.strip().upper() for x in self.heavyweights.split(",") if x.strip()]
 
 
 def get_settings() -> Settings:

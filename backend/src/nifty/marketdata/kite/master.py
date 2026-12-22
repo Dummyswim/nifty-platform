@@ -3,6 +3,7 @@ expiries, strikes steps, lot or tick sizes)."""
 
 import csv
 import io
+from collections.abc import Collection
 from datetime import date
 
 from nifty.contracts import Instrument
@@ -19,9 +20,12 @@ def instrument_id(exchange: str, tradingsymbol: str) -> str:
     return f"kite:{exchange}:{tradingsymbol}"
 
 
-def parse_master(text: str, version: str | None = None) -> list[Instrument]:
-    """The rows we use: index rows on each registry index exchange and FUT/CE/PE rows of each
-    registry underlying. Other rows (equities, other underlyings) stay in the stored raw dump."""
+def parse_master(
+    text: str, version: str | None = None, stocks: Collection[str] = ()
+) -> list[Instrument]:
+    """The rows we use: index rows on each registry index exchange, FUT/CE/PE rows of each
+    registry underlying and the NSE equity rows named in `stocks` (the heavyweights). Other rows
+    (other equities, other underlyings) stay in the stored raw dump."""
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames is None or any(c not in reader.fieldnames for c in COLUMNS):
         raise ProviderError(ErrorCode.BAD_DATA, "instrument dump has unexpected columns")
@@ -32,7 +36,8 @@ def parse_master(text: str, version: str | None = None) -> list[Instrument]:
         typ, seg, exch = r["instrument_type"], r["segment"], r["exchange"]
         is_index = seg == "INDICES" and exch in index_exchanges
         is_deriv = (exch, r["name"]) in deriv_names and typ in ("FUT", "CE", "PE")
-        if not (is_index or is_deriv):
+        is_stock = exch == "NSE" and typ == "EQ" and seg == "NSE" and r["tradingsymbol"] in stocks
+        if not (is_index or is_deriv or is_stock):
             continue
         try:
             expiry = date.fromisoformat(r["expiry"]) if r["expiry"] else None
@@ -45,7 +50,7 @@ def parse_master(text: str, version: str | None = None) -> list[Instrument]:
                     segment=seg,
                     instrument_type="INDEX" if is_index else typ,  # type: ignore[arg-type]
                     tradingsymbol=r["tradingsymbol"],
-                    underlying=None if is_index else r["name"],
+                    underlying=None if is_index or is_stock else r["name"],
                     expiry=expiry,
                     strike=float(r["strike"])
                     if is_deriv and typ != "FUT" and r["strike"]

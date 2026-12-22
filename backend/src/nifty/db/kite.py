@@ -9,7 +9,7 @@ from typing import Any
 
 from sqlalchemy import Connection, text
 
-from nifty.config import Settings
+from nifty.config import Settings, get_settings
 from nifty.contracts import Instrument
 from nifty.db.instruments import upsert_instrument
 from nifty.marketdata.base import ErrorCode, ProviderError
@@ -116,7 +116,7 @@ def save_master(
     day = day or utcnow().date()
     sha = hashlib.sha256(csv_text.encode()).hexdigest()
     version = f"{day.isoformat()}_{sha[:12]}"
-    ins = parse_master(csv_text, version)
+    ins = parse_master(csv_text, version, get_settings().heavyweight_list)
     n_rows = sum(1 for _ in csv.reader(io.StringIO(csv_text))) - 1
     conn.execute(
         text(

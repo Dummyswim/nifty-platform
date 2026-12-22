@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import signal
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -54,6 +55,20 @@ def vix_index(ins: list[Instrument]) -> Instrument | None:
         ),
         None,
     )
+
+
+def heavyweight_feeds(ins: list[Instrument], symbols: Sequence[str]) -> list[Instrument]:
+    """The NSE equity rows of `symbols` (in that order) that have a token; a missing one is logged
+    and skipped, never fatal."""
+    by = {
+        i.tradingsymbol: i
+        for i in ins
+        if i.instrument_type == "EQ" and i.exchange == "NSE" and i.provider_token is not None
+    }
+    for sym in symbols:
+        if sym not in by:
+            log.warning("heavyweight %s not in the instrument master (or no token); skipped", sym)
+    return [by[s] for s in symbols if s in by]
 
 
 def enabled_engines(prefs: dict[str, Any], u: Underlying) -> dict[str, dict[str, Any]]:
@@ -241,12 +256,17 @@ async def run(settings: Settings | None = None) -> int:
     if vix is not None and vix.provider_token is not None:
         pipe.add_feed(vix)  # India VIX: 1m bars only, no engines (one feed for all underlyings)
         tokens[vix.provider_token] = vix.instrument_id
+    stocks = heavyweight_feeds(ins, s.heavyweight_list)
+    for st in stocks:
+        pipe.add_feed(st)  # heavyweight stock: 1m bars only, no engines (Ghost Map X-10 input)
+        tokens[st.provider_token] = st.instrument_id  # type: ignore[index]
     # futures, indices, then VIX: the (re)connect backfill and EOD reconcile set. Futures first so
     # an index's engines rebuild with that minute range's futures volume already stored
     history_feeds = [f for p in plans for f in (p.future, p.next_future) if f is not None]
     history_feeds += [p.index for p in plans]
     if vix is not None:
         history_feeds.append(vix)
+    history_feeds += stocks
     planners = {p.index.instrument_id: p.planner for p in plans if p.planner is not None}
     client = KiteClient(s.kite_api_key, s.kite_api_secret, token)
     # official closes (previous close for quotes and context): indices and VIX, not the futures
