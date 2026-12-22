@@ -13,10 +13,11 @@ from nifty.contracts import Bar, Instrument
 from nifty.engines.context import StockSeries
 
 _SQL = """
-SELECT extract(epoch FROM bar_start_utc)::bigint, open, high, low, close FROM bars
+SELECT DISTINCT ON (bar_start_utc) extract(epoch FROM bar_start_utc)::bigint, open, high, low, close
+FROM bars
 WHERE instrument_id = :i AND timeframe = '1m' AND bar_start_utc >= :lo AND bar_start_utc < :hi
-ORDER BY bar_start_utc
-"""
+ORDER BY bar_start_utc, revision DESC
+"""  # the latest revision of each minute, as read_bars
 
 
 def stock_series(

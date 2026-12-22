@@ -41,3 +41,15 @@ def test_stocks_for_non_index_is_none(db_conn: Connection) -> None:
         mins(D1, 3, NOV),
     ) == {"stocks": None}
     assert stocks_for(db_conn, IDX, []) == {"stocks": None}
+
+
+def test_stock_series_takes_the_latest_revision(db_conn: Connection) -> None:
+    """Review fix: a corrected (revised) minute replaces the live one; never both."""
+    upsert_instrument(db_conn, eq("TCS"))
+    live = mins(D1, 3, "kite:NSE:TCS")
+    upsert_bars(db_conn, live)
+    fixed = live[1].model_copy(update={"high": live[1].high + 50, "volume": live[1].volume + 1})
+    upsert_bars(db_conn, [fixed])
+    o = CAL.session_bounds(D1)[0]
+    s = stock_series(db_conn, ["TCS"], o, o + timedelta(minutes=3))["TCS"]
+    assert len(s.t) == 3 and s.h[1] == fixed.high

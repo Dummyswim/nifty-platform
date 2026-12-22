@@ -360,3 +360,23 @@ def test_provisional_bars_are_throttled_per_instrument_not_globally(
     p.handle_tick("DEMO:OPT", t)
     assert (f"live:{DEMO_ID}", "provisional") in sent
     assert ("live:DEMO:OPT", "provisional") in sent
+
+
+def test_bars_only_feed_stores_no_tick_rows(db: Engine, src: list[Bar]) -> None:
+    """Review fix: heavyweight stock feeds (ticks=False) build 1m bars but write no tick / depth rows."""
+    eq = Instrument(instrument_id="csv:TCS", provider="csv", tradingsymbol="TCS", tick_size=0.05,
+                    instrument_type="EQ")  # fmt: skip
+    with db.begin() as c:
+        upsert_instrument(c, eq)
+    p = Pipeline(db, None, CAL, Clock(), provider="csv")
+    p.add_feed(eq, ticks=False)
+    for b in src[:5]:
+        for t in ticks_of(b):
+            p.handle_tick("csv:TCS", t)
+    p.flush_ticks()
+    with db.connect() as c:
+        n_ticks = c.execute(text("select count(*) from ticks")).scalar_one()
+        n_bars = c.execute(
+            text("select count(*) from bars where instrument_id = 'csv:TCS'")
+        ).scalar_one()
+    assert n_ticks == 0 and n_bars >= 4

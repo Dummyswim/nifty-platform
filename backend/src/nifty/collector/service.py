@@ -82,6 +82,7 @@ class Feed:
     default_tf: dict[str, bool] = field(default_factory=dict)
     # per feed: a shared throttle let the index starve option feeds of forming-bar updates
     throttle: Throttle = field(default_factory=lambda: Throttle(0.25))
+    keep_ticks: bool = True  # False: 1m bars only, no tick / depth rows (heavyweight stocks)
 
 
 class Pipeline:
@@ -144,11 +145,15 @@ class Pipeline:
         return {i for r in self._rolls if (i := self._live_id(r)) is not None}
 
     # ---- setup ---------------------------------------------------------------------------------
-    def add_feed(self, ins: Instrument, engines: dict[str, dict[str, Any]] | None = None) -> Feed:
-        """`engines` = {engine_id: params}; each gets a LiveRun rebuilt by replaying stored bars."""
+    def add_feed(
+        self, ins: Instrument, engines: dict[str, dict[str, Any]] | None = None, ticks: bool = True
+    ) -> Feed:
+        """`engines` = {engine_id: params}; each gets a LiveRun rebuilt by replaying stored bars.
+        `ticks=False` stores the feed's 1m bars only, no tick rows."""
         load_builtin_engines()
         is_index = ins.instrument_type == "INDEX"
         feed = Feed(ins, BarBuilder(ins.instrument_id, is_index, self.cal, self.provider))
+        feed.keep_ticks = ticks
         for eid, params in (engines or {}).items():
             spec = get_engine(eid)  # unknown / unready engine: fail at startup, not mid-session
             roll = roll_of(spec.cls.Params.model_validate(params or {}))
@@ -297,7 +302,8 @@ class Pipeline:
         if self._held:
             self.release_held()
         feed = self.feeds[instrument_id]
-        self._ticks.append((instrument_id, tick, recv))
+        if feed.keep_ticks:
+            self._ticks.append((instrument_id, tick, recv))
         if instrument_id in self._tracked():
             self._classify(instrument_id, tick, recv)
         for bar in feed.builder.on_tick(tick, recv):
