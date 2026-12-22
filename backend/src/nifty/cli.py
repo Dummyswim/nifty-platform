@@ -320,6 +320,29 @@ def _kite_backfill(a: argparse.Namespace) -> int:
     return 0
 
 
+def _kite_backfill_heavyweights(a: argparse.Namespace) -> int:
+    """kite-backfill for every HEAVYWEIGHTS stock, one transaction each, so a failure keeps the
+    stocks already stored and the rest still run."""
+    from nifty.config import get_settings
+    from nifty.db.backtests import BacktestError
+    from nifty.db.session import get_engine
+    from nifty.marketdata.base import ProviderError
+    from nifty.worker import handlers
+
+    rc = 0
+    for sym in get_settings().heavyweight_list:
+        try:
+            with get_engine().begin() as conn:
+                res = handlers.kite_backfill(
+                    conn, {"symbol": sym, "from_date": a.from_date, "to_date": a.to_date}
+                )
+            print(f"{sym}: {res}")
+        except (ProviderError, ValueError, BacktestError) as e:
+            print(f"{sym}: FAIL {e}")
+            rc = 2
+    return rc
+
+
 def _set_tick_size(a: argparse.Namespace) -> int:
     """Indexes have no tick size in the Kite master; the user supplies it (survives refreshes)."""
     from sqlalchemy import text
@@ -658,6 +681,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--symbol", default="NIFTY 50")
     p.add_argument("--from", dest="from_date", required=True)
     p.add_argument("--to", dest="to_date", required=True)
+    p = sub.add_parser(
+        "kite-backfill-heavyweights", help="kite-backfill every HEAVYWEIGHTS stock (1m candles)"
+    )
+    p.add_argument("--from", dest="from_date", required=True)
+    p.add_argument("--to", dest="to_date", required=True)
     p = sub.add_parser("set-tick-size", help="set an instrument's tick size (user-provided fact)")
     p.add_argument("--instrument", default="kite:NSE:NIFTY 50")
     p.add_argument("--tick", type=float, required=True)
@@ -747,6 +775,8 @@ def main(argv: list[str] | None = None) -> int:
         return _kite_instruments(args)
     elif args.cmd == "kite-backfill":
         return _kite_backfill(args)
+    elif args.cmd == "kite-backfill-heavyweights":
+        return _kite_backfill_heavyweights(args)
     elif args.cmd == "set-tick-size":
         return _set_tick_size(args)
     elif args.cmd == "kite-smoke":
