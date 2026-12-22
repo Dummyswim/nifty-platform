@@ -132,6 +132,24 @@ Defaults still give exactly the step 1b output. Design: `docs/superpowers/specs/
 - **Outputs:** panel rows "Futures OI (5 bars)", "ATM IV (open, percentile)", "Moon (computed)" when switched on;
   setups "T-10", "T-11"; score item "oi".
 
+## Phase 3 step 2 (version 5, X-10 off by default)
+H-01 (heavyweight breadth, our hypothesis) is not built (user decision 2026-12-21); no index weights anywhere.
+- **Stock data:** `HEAVYWEIGHTS` (default `HDFCBANK,ICICIBANK,RELIANCE,INFY,BHARTIARTL,TCS`; our pick: top 5 by
+  index weight, an estimate, plus TCS, the course's X-10 example). The instrument master keeps those NSE EQ rows;
+  the collector records them like India VIX (FULL mode for volume, 1m bars only, gap backfill, no engines) from its
+  next restart; `nifty kite-backfill-heavyweights --from --to` downloads history (one line per stock).
+- **X-10** (`use_x10`): each stock keeps its own weekly ladder zones (`gti.zones.ZoneTrack`, Nifty's settings), fed
+  its own bars (the stock's minutes inside each chart bar). The lean arms when, on one bar, any stock overlaps its
+  weekly `supply` / `supply_target` zone, the Nifty bar overlaps a daily sell zone, and the candle is blue and makes
+  the session high so far. It lasts the rest of the session and adds score item "x10" to shorts only; it never
+  opens or blocks a trade. A stock needs `w_atr_len` whole weeks before it has zones.
+- **Inputs:** batch runs only (CLI backtest, worker, strategy test), loaded only when `use_x10` is on
+  (`needs_stocks`); the live chart shows n/a.
+- **Outputs:** panel row "Heavyweights at weekly resistance" (symbols, "none" or "n/a (no stock data)", plus
+  "X-10 lean on"); score item "x10".
+- **Limits:** the stock list is ours, not NSE's, and membership changes are not tracked; splits / bonuses in a
+  stock's history are not checked (a split would shift that stock's weekly zones for a few weeks).
+
 ## Live safety
 The first exception switches the engine off (plots NaN) and shows the error on the panel. `warmup_sessions` is 60.
 

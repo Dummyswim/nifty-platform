@@ -121,3 +121,17 @@ Why:
 **Recommendation unchanged:** keep these switches off. The OI and volatility rules become testable as ticks pile
 up; rerun around March 2027 (about 60 tick sessions). The calendar is a tie-breaker by design; even then it can
 only matter on rare days.
+
+## Phase 3 step 2: heavyweight stocks and X-10
+
+**What was built:** the platform can now record six big Nifty stocks (HDFC Bank, ICICI Bank, Reliance, Infosys,
+Bharti Airtel, TCS) and Ghost Map has the course's X-10 rule, switched off. X-10 says: when a heavyweight reaches
+its own weekly resistance while Nifty is at its daily resistance and buyers push to the day's high, Nifty tends to
+fall. When that happens, short ideas get one extra confirmation point for the rest of the day. It never opens a
+trade on its own and never blocks a long. H-01 (our own "do the big stocks agree" idea) was not built.
+
+**Results: not yet.** The stock history could not be downloaded today because the Kite login had expired. Once the
+history is stored, the strategy test gets an "X-10" row over the same ~750 sessions as the index. The course's
+70-80 % success figure is his claim; we will report what our data says, whatever it is.
+
+**Recommendation:** keep X-10 off until that test exists and has enough trades to judge.
