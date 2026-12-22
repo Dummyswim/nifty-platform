@@ -97,3 +97,27 @@ What this means:
 
 **Recommendation stays the same:** keep Phase 2 switched off, keep collecting ticks, and rerun this test in about
 March 2027 when there are around 60 tick sessions. Until then nothing here is a reason to trade any of these rules.
+
+## Phase 3 step 1 results (open interest, option volatility, moon calendar)
+
+*Added 2026-12-21 (engine version 4). Same test: 750 sessions, 3-minute chart, 3 points cost. Rows: OI as a
+confirmation (`oi_score`), the real / fake flag rules (`use_t10`, `use_t11`), the low-volatility breakout day
+(`use_s07`, ranked after 10 sessions instead of 60 so it could say anything at all), the moon calendar (`cal_on`).*
+
+**Short version: nothing changed. Every row gives the same 15 trades as the defaults (80 % wins, +9.77 points
+average, too few to judge), and every row on the 16 tick sessions has 0 trades.**
+
+Why:
+
+- **OI and option volatility exist only for the 16 tick sessions** (2026-11-29 to 2026-12-21). On the other 734
+  days these rules have nothing to read, so they stay silent, as designed.
+- **On those 16 days** the new rules found 6 trade ideas (T-11 fake flag 5, T-10 real flag 1). All 6 were
+  blocked because too few signals agreed (the confirmation score). The "no chase" block never came up.
+- **The volatility breakout day** needs a history of opening volatility. Even with the bar lowered to 10
+  sessions, it had only 6 days to rank, and no breakout day changed a trade.
+- **The moon calendar** works on every day (it needs no market data), but it only decides between two equally
+  good trade ideas pointing opposite ways. That never happened on a day a trade was taken, so it changed nothing.
+
+**Recommendation unchanged:** keep these switches off. The OI and volatility rules become testable as ticks pile
+up; rerun around March 2027 (about 60 tick sessions). The calendar is a tie-breaker by design; even then it can
+only matter on rare days.

@@ -113,6 +113,24 @@ Defaults give exactly the step 1b output (pinned by `tests/unit/engines/ghost_ma
   "Value area (yesterday)", "Bubbles (session net)" when their switches are on; no-trade reasons "I-10 buying
   end", "I-10 selling end", "I-11 mixed cluster"; score items "bb", "bubbles".
 
+## Phase 3 step 1 (version 4, every switch off by default)
+Defaults still give exactly the step 1b output. Design: `docs/superpowers/specs/2026-12-21-ghost-map-phase-3-step-1-design.md`.
+
+- **Data:** futures OI per minute (the last tick OI of the session's front-month future) and ATM IV per minute
+  (market-context series, mean of call and put), loaded only for engines with `uses_fut_oi` (batch runs: CLI
+  backtest, worker, strategy test). The live chart has neither: those rows show n/a. Only the recorded tick
+  sessions have them.
+- **Rules:** `oi_score` adds "oi" when the OI over `oi_bars` built up the trade's way; T-10 (`use_t10`) a pole-and-
+  flag break with rising OI and structure the same way vetoes BREAK entries that way on the break bar ("T-10 real
+  flag, no chase") and later fades the move at break + `t10_r` x flag risk on a reversal; T-11 (`use_t11`) an
+  up-break with falling OI shorts a close back inside the flag; S-07 (`use_s07`) a low opening ATM IV (09:15-09:30,
+  lowest `iv_pct` % of `iv_hist` sessions, n/a before `iv_min`) with compression counts as compression.
+- **Moon calendar** (`cal_on`, computed: Meeus lunar and solar series, Lahiri ayanamsa; our definitions): K-01
+  Panchak, K-02 failed Panchak then Amavasya, K-04 higher high after Purnima give a bearish bias; K-03 adds a note.
+  The bias only reorders candidates with equal scores (P-07).
+- **Outputs:** panel rows "Futures OI (5 bars)", "ATM IV (open, percentile)", "Moon (computed)" when switched on;
+  setups "T-10", "T-11"; score item "oi".
+
 ## Live safety
 The first exception switches the engine off (plots NaN) and shows the error on the panel. `warmup_sessions` is 60.
 
