@@ -72,4 +72,30 @@ def test_calendar_breaks_ties_only() -> None:
     assert cal_order([(1, 3), (-1, 3)], -1) == [1, 0]  # equal scores: the bias side first
     assert cal_order([(1, 4), (-1, 3)], -1) == [0, 1]  # unequal: unchanged
     assert cal_order([(1, 3), (-1, 3)], 0) == [0, 1]  # no bias: unchanged
-    assert cal_order([(1, 2), (1, 3), (-1, 2)], -1) == [2, 0, 1]
+    assert cal_order([(1, 2), (1, 3), (-1, 2)], -1) == [0, 1, 2]  # never past a different score
+    assert cal_order([(1, 5), (-1, 3), (1, 5)], -1) == [0, 1, 2]
+    assert cal_order([(1, 4), (1, 3), (-1, 3)], -1) == [0, 2, 1]  # adjacent equal scores only
+
+
+def test_s07_samples_iv_even_on_compressed_bars(mkt: tuple[list[Bar], Flow, OI_IV]) -> None:
+    """Review fix: a day-long compression (here a tight value area) must not skip the IV sampling
+    and ranking, so the IV row reads the same with and without it."""
+    bars, ff, oiv = mkt
+    kw: dict[str, Any] = {"use_s07": True, "iv_min": 500, "vp_min": 3}
+
+    def row(r: RunResult) -> str:
+        assert r.panel is not None
+        return str(next(x["value"] for x in r.panel["rows"]
+                        if x["label"] == "ATM IV (open, percentile)"))  # fmt: skip
+
+    assert row(run(bars, ff, oiv, **(kw | {"vp_comp": True}))) == row(run(bars, ff, oiv, **kw))
+
+
+def test_oi_iv_needed_only_when_a_switch_uses_them() -> None:
+    """Review fix: default Ghost Map runs do not load OI / IV."""
+    from nifty.engines.ghost_map.engine import GhostMap
+
+    assert not GhostMap.needs_fut_oi({})
+    for k in ("oi_score", "use_t10", "use_t11", "use_s07"):
+        assert GhostMap.needs_fut_oi({k: True})
+    assert not GhostMap.needs_fut_oi({"cal_on": True})  # the calendar needs no market data

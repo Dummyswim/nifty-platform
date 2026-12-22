@@ -56,7 +56,12 @@ class GhostMap:
     warmup_bars = 50
     warmup_sessions = 60  # the daily and weekly zone ATRs, as pine.ladder_zones
     uses_fut_flow = True
-    uses_fut_oi = True  # Phase 3: futures OI and ATM IV per minute (batch runs)
+
+    @staticmethod
+    def needs_fut_oi(params: Any) -> bool:
+        """Phase 3: load futures OI / ATM IV (batch runs) only when a switch uses them."""
+        p = params if isinstance(params, GhostParams) else GhostParams.model_validate(params)
+        return p.oi_score or p.use_t10 or p.use_t11 or p.use_s07
 
     def __init__(self, params: GhostParams, ctx: EngineContext) -> None:
         self.p, self.ctx = params, ctx

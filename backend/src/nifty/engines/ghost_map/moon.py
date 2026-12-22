@@ -96,13 +96,18 @@ class CalBias:
         self.k02_until: date | None = None
         self.k02_armed = False
         self.k03 = False
+        self.last_d: date | None = None  # the previous session
 
     def begin(self, d: date, c: float, low20: float) -> tuple[int, str | None]:
-        ev = lunar_event(d)
-        if ev == "amavasya":
-            self.amavasya = d
-        if ev == "purnima":
-            self.purnima, self.since_p = d, 0
+        # lunations since the previous session: one on a weekend or holiday counts for this one
+        gap = 1 if self.last_d is None else max(1, (d - self.last_d).days)
+        evs = {lunar_event(d - timedelta(days=k)): d - timedelta(days=k) for k in range(gap)}
+        self.last_d = d
+        if "amavasya" in evs:
+            self.amavasya = evs["amavasya"]
+        if "purnima" in evs:
+            self.purnima = evs["purnima"]
+            self.since_p = 0 if evs["purnima"] == d else 1
         elif self.purnima is not None:
             self.since_p += 1
         pk = panchak(d)
@@ -148,7 +153,7 @@ class CalBias:
         return {"ph": self.prev_high, "p": iso(self.purnima), "sp": self.since_p,
                 "k04": self.k04_next, "a": iso(self.amavasya), "in": self.in_win,
                 "win": [None if x != x else x for x in self.win], "k02u": iso(self.k02_until),
-                "k02a": self.k02_armed, "k03": self.k03}  # fmt: skip
+                "k02a": self.k02_armed, "k03": self.k03, "last": iso(self.last_d)}  # fmt: skip
 
     def load(self, st: dict[str, Any]) -> None:
         def dt(x: str | None) -> date | None:
@@ -158,3 +163,4 @@ class CalBias:
         self.k04_next, self.amavasya, self.in_win = st["k04"], dt(st["a"]), st["in"]
         self.win = [NaN if x is None else x for x in st["win"]]
         self.k02_until, self.k02_armed, self.k03 = dt(st["k02u"]), st["k02a"], st["k03"]
+        self.last_d = dt(st["last"])

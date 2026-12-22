@@ -117,7 +117,7 @@ Defaults give exactly the step 1b output (pinned by `tests/unit/engines/ghost_ma
 Defaults still give exactly the step 1b output. Design: `docs/superpowers/specs/2026-12-21-ghost-map-phase-3-step-1-design.md`.
 
 - **Data:** futures OI per minute (the last tick OI of the session's front-month future) and ATM IV per minute
-  (market-context series, mean of call and put), loaded only for engines with `uses_fut_oi` (batch runs: CLI
+  (market-context series, mean of call and put), loaded only when a switch uses them (`needs_fut_oi`; batch runs: CLI
   backtest, worker, strategy test). The live chart has neither: those rows show n/a. Only the recorded tick
   sessions have them.
 - **Rules:** `oi_score` adds "oi" when the OI over `oi_bars` built up the trade's way; T-10 (`use_t10`) a pole-and-

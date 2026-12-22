@@ -54,7 +54,7 @@ def fut_oi_for(
 def oi_iv_for(
     conn: Connection, ins: Instrument, bars: Sequence[Bar], cal: Calendar, roll: Roll = "nearest"
 ) -> dict[str, Any]:
-    """The run_batch keywords `fut_oi_1m` and `atm_iv_1m` for an engine with `uses_fut_oi`."""
+    """The run_batch keywords `fut_oi_1m` and `atm_iv_1m`, for an engine whose `needs_fut_oi`."""
     return {"fut_oi_1m": fut_oi_for(conn, ins, bars, cal, roll),
             "atm_iv_1m": atm_iv_for(conn, ins, bars, cal)}  # fmt: skip
 

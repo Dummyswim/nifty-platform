@@ -32,6 +32,8 @@ def engine_run(conn: Connection, payload: dict[str, Any]) -> str:
     except KeyError as e:
         raise BacktestError(f"unknown engine {payload['engine_id']!r}") from e
     roll = roll_of(spec.cls.Params.model_validate(payload.get("params") or {}))
+    needs = getattr(spec.cls, "needs_fut_oi", None)  # Phase 3 OI / IV, only when used
+    wants_oi = needs is not None and needs(payload.get("params") or {})
     r = run_batch(
         payload["engine_id"], payload.get("params") or {}, bars,
         payload.get("timeframe") or spec.cls.default_timeframe,
@@ -40,8 +42,7 @@ def engine_run(conn: Connection, payload: dict[str, Any]) -> str:
         fut_flow_1m=fut_flow_for(conn, ins, bars, cal, roll)
         if getattr(spec.cls, "uses_fut_flow", False)
         else None,
-        **(oi_iv_for(conn, ins, bars, cal, roll) if getattr(spec.cls, "uses_fut_oi", False)
-           else {}),
+        **(oi_iv_for(conn, ins, bars, cal, roll) if wants_oi else {}),
     )  # fmt: skip
     run_id = persist_run(conn, r)[0]
     if ins.instrument_type in ("CE", "PE"):

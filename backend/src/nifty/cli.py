@@ -184,14 +184,15 @@ def run_engine(
     else:
         source_id = "adhoc"
     roll = roll_of(spec.cls.Params.model_validate(res_params))
+    needs = getattr(spec.cls, "needs_fut_oi", None)  # Phase 3 OI / IV, only when used
+    wants_oi = needs is not None and needs(res_params)
     r = run_batch(
         engine_id, res_params, bars, tf, instrument=ins, calendar=cal, source_id=source_id,
         allow_unready=allow_unready, proxy_volume_1m=fut_volume_for(conn, ins, bars, cal, roll),
         fut_flow_1m=fut_flow_for(conn, ins, bars, cal, roll)
         if getattr(spec.cls, "uses_fut_flow", False)
         else None,
-        **(oi_iv_for(conn, ins, bars, cal, roll) if getattr(spec.cls, "uses_fut_oi", False)
-           else {}),
+        **(oi_iv_for(conn, ins, bars, cal, roll) if wants_oi else {}),
     )  # fmt: skip
     cols = sorted({k for _, p in r.plots for k in p})
     lines = [

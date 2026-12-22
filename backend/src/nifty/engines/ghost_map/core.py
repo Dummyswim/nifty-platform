@@ -154,15 +154,16 @@ def half_of(t: datetime, t_end: datetime, midnight: datetime) -> int:
 
 
 def cal_order(ds_scores: list[tuple[int, int]], bias: int) -> list[int]:
-    """P-07: candidates (direction, score) in their order, except that among equal scores the
-    calendar bias's side goes first. No bias: unchanged."""
+    """P-07: candidates (direction, score) in their order, except that within a run of adjacent
+    equal scores the calendar bias's side goes first; nothing moves past a different score."""
     if bias == 0:
         return list(range(len(ds_scores)))
-    firsts: dict[int, int] = {}
+    runs, r = [], 0
     for i, (_, sc) in enumerate(ds_scores):
-        firsts.setdefault(sc, i)
+        r += i > 0 and sc != ds_scores[i - 1][1]
+        runs.append(r)
     return sorted(range(len(ds_scores)),
-                  key=lambda i: (firsts[ds_scores[i][1]], ds_scores[i][0] != bias, i))  # fmt: skip
+                  key=lambda i: (runs[i], ds_scores[i][0] != bias, i))  # fmt: skip
 
 
 def _num(x: float) -> float | None:
@@ -380,7 +381,8 @@ class GhostCore:
         acc = gap == gap and gap >= p.acc_atr
         # Phase 2: S-06 tight profile and S-08 squeeze count as compression, S-08 flat as acc.
         comp2 = comp or (p.vp_comp and self.vp_tight) or (p.bb_phase and bb15 == "squeeze")
-        comp2 = comp2 or self._s07(b, midnight, comp or (p.vp_comp and self.vp_tight))
+        s07 = self._s07(b, midnight, comp or (p.vp_comp and self.vp_tight))  # always: it samples
+        comp2 = comp2 or s07
         if p.cal_on and new_day:
             low20 = min(self.low20) if self.low20 else NaN
             self.p3["cal"] = list(self.cal.begin(date.fromisoformat(b.day), c, low20))

@@ -73,3 +73,18 @@ def test_state_round_trips() -> None:
     cb2.load(json.loads(json.dumps(cb.state(), allow_nan=False)))
     d = p + timedelta(days=1)
     assert cb2.begin(d, c=100.0, low20=100.0) == cb.begin(d, c=100.0, low20=100.0)
+
+
+def test_purnima_on_a_weekend_still_counts() -> None:
+    """Review fix: a lunation on a non-session day belongs to the next session."""
+    p = date(2025, 1, 1)
+    while not (lunar_event(p) == "purnima" and p.weekday() == 6):  # a Sunday Purnima
+        p += timedelta(days=1)
+    fri, mon, tue = p - timedelta(days=2), p + timedelta(days=1), p + timedelta(days=2)
+    cb = CalBias()
+    cb.begin(fri, c=100.0, low20=100.0)
+    cb.end(fri, high=100.0)
+    cb.begin(mon, c=100.0, low20=100.0)
+    cb.end(mon, high=105.0)  # higher high on the first session after the Purnima
+    bias, note = cb.begin(tue, c=100.0, low20=100.0)
+    assert bias == -1 and note is not None and "K-04" in note
