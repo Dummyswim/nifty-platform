@@ -43,7 +43,7 @@ def _fmt(x: float, nd: int = 1) -> str:
 
 class GhostMap:
     id = "research.ghost_map"
-    version = "3"
+    version = "4"
     default_timeframe = "3m"
     Params = GhostParams
     plots = [
@@ -56,6 +56,7 @@ class GhostMap:
     warmup_bars = 50
     warmup_sessions = 60  # the daily and weekly zone ATRs, as pine.ladder_zones
     uses_fut_flow = True
+    uses_fut_oi = True  # Phase 3: futures OI and ATM IV per minute (batch runs)
 
     def __init__(self, params: GhostParams, ctx: EngineContext) -> None:
         self.p, self.ctx = params, ctx
@@ -94,6 +95,7 @@ class GhostMap:
             o=bar.open, h=bar.high, lo=bar.low, c=bar.close, flow=self._flow(bar),
             vol=self.ctx.proxy_volume(bar), subs=self._subs(bar), midnight=midnight,
             tf_min=1440 if self.ctx.timeframe == "1d" else TF_MINUTES[self.ctx.timeframe],
+            oi=self.ctx.oi(bar), atm_iv=self.ctx.atm_iv(bar),
         )  # fmt: skip
 
     @staticmethod
@@ -192,6 +194,22 @@ class GhostMap:
                          else f"VAL {vp['val']:,.0f} / POC {vp['poc']:,.0f} / VAH "
                               f"{vp['vah']:,.0f}" + (", tight" if vp["tight"] else ""),
                          "neutral"))  # fmt: skip
+        if p.oi_score or p.use_t10 or p.use_t11:
+            oi, od = lt.get("oi", [None, 0])
+            rows.append((f"Futures OI ({p.oi_bars} bars)",
+                         "n/a (no futures ticks)" if oi is None else f"{oi:,.0f}, "
+                         + {1: "long build-up", -1: "short build-up", 0: "no build-up"}[od],
+                         "neutral"))  # fmt: skip
+        if p.use_s07:
+            iv, tight, n = lt.get("iv", [None, None, 0])
+            rows.append(("ATM IV (open, percentile)", "n/a (no option ticks)" if iv is None
+                         else f"{iv:.1f}, " + (f"rank n/a ({n}/{p.iv_min} sessions)"
+                                               if tight is None else "low: breakout day if quiet"
+                                               if tight else "not low"), "neutral"))  # fmt: skip
+        if p.cal_on:
+            bias, note = lt.get("moon", [0, None])
+            rows.append(("Moon (computed)", f"bias {bias:+d}" + (f" ({note})" if note else "")
+                         + ", tie-break only", "neutral"))  # fmt: skip
         if c.p2_flow:
             net, bias = lt.get("bub", [0, 0])
             rows.append(("Bubbles (session net)", f"{net:+d}, bias "
