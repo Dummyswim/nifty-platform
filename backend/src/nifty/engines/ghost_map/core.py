@@ -799,11 +799,12 @@ class GhostCore:
 
     def _s07(self, b: BarIn, midnight: datetime, comp: bool) -> bool:
         """S-07: the opening ATM IV (mean 09:15-09:30) ranked once, at the first bar from 09:30;
-        a breakout day = that IV low and compression. No IV: n/a, nothing ranked."""
+        a breakout day = that IV low and compression. No IV, or a chart above 15m (a bar straddles
+        09:30): n/a, nothing ranked."""
         p3 = self.p3
-        if not self.p.use_s07:
+        if not self.p.use_s07 or b.tf_min > 15:
             return False
-        if b.t < midnight + timedelta(minutes=570):
+        if b.t_end <= midnight + timedelta(minutes=570):
             if b.atm_iv is not None:
                 p3["iv"] = [p3["iv"][0] + b.atm_iv, p3["iv"][1] + 1]
             return False
@@ -843,7 +844,7 @@ class GhostCore:
                 p3["t10"] = None
         t11 = p3["t11"]
         if t11 is not None:
-            t11[3] += 1
+            t11[2], t11[3] = max(t11[2], b.h), t11[3] + 1  # stop above the highest high since
             if t11[1] <= b.c <= t11[0]:
                 t1 = next_down(b.lo, x.zones, x.eps)
                 t2 = next_down(t1, x.zones, x.eps) if t1 == t1 else NaN

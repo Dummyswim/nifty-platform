@@ -7,6 +7,7 @@
 - `PoleFlag`: a pole (>= pole_min bars closing the same way, range >= pole_atr * ATR) then a flag
   (<= flag_max bars, retracing <= retrace of the pole); a close beyond the flag in the pole's
   direction is a break, with the OI change from the pole's first bar to the break (NaN if missing).
+  The bar that rejects a flag (too deep or too long) starts the next run.
 - `IvRank`: today's opening ATM IV against the last `hist` sessions (tight = at or under the pct-th
   percentile); n/a before `min_n` sessions or without IV.
 """
@@ -96,6 +97,7 @@ class PoleFlag:
             self.day = day
             self.reset()
         prev, self.prev_c = self.prev_c, c
+        dirn = 0 if prev != prev else (c > prev) - (c < prev)
         f = self.flag
         if f is not None:
             d = int(f[0])
@@ -106,9 +108,8 @@ class PoleFlag:
                 return FlagBreak(d, t, c, f[4], f[5], risk, doi)
             f[4], f[5], f[6] = max(f[4], h), min(f[5], lo), f[6] + 1
             if self._deep(f):
-                self.flag = None
+                self.flag, self.run = None, self._start(dirn, lo, h, oi)  # it may start a run
             return None
-        dirn = 0 if prev != prev else (c > prev) - (c < prev)
         r = self.run
         if r is not None and dirn == r[0]:
             r[1], r[2], r[3] = r[1] + 1, min(r[2], lo), max(r[3], h)
@@ -120,10 +121,15 @@ class PoleFlag:
             and r[3] - r[2] >= self.pole_atr * atr
         ):
             nf = [r[0], r[2], r[3], r[4], h, lo, 1.0]
-            self.flag, self.run = (None if self._deep(nf) else nf), None
+            deep = self._deep(nf)
+            self.flag, self.run = (None, self._start(dirn, lo, h, oi)) if deep else (nf, None)
             return None
-        self.run = [float(dirn), 1.0, lo, h, oi if _ok(oi) else NaN] if dirn else None  # type: ignore[list-item]
+        self.run = self._start(dirn, lo, h, oi)
         return None
+
+    @staticmethod
+    def _start(dirn: int, lo: float, h: float, oi: float | None) -> list[float] | None:
+        return [float(dirn), 1.0, lo, h, oi if _ok(oi) else NaN] if dirn else None  # type: ignore[list-item]
 
     def state(self) -> dict[str, Any]:
         return {"day": self.day, "prev": pk.enc([self.prev_c]),

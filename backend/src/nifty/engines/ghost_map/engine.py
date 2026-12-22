@@ -207,7 +207,9 @@ class GhostMap:
                          "neutral"))  # fmt: skip
         if p.use_s07:
             iv, tight, n = lt.get("iv", [None, None, 0])
-            rows.append(("ATM IV (open, percentile)", "n/a (no option ticks)" if iv is None
+            rows.append(("ATM IV (open, percentile)", "n/a (chart above 15m)"
+                         if self.ctx.timeframe == "1d" or TF_MINUTES[self.ctx.timeframe] > 15
+                         else "n/a (no option ticks)" if iv is None
                          else f"{iv:.1f}, " + (f"rank n/a ({n}/{p.iv_min} sessions)"
                                                if tight is None else "low: breakout day if quiet"
                                                if tight else "not low"), "neutral"))  # fmt: skip

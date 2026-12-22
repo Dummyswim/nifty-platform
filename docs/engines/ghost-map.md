@@ -123,8 +123,9 @@ Defaults still give exactly the step 1b output. Design: `docs/superpowers/specs/
 - **Rules:** `oi_score` adds "oi" when the OI over `oi_bars` built up the trade's way; T-10 (`use_t10`) a pole-and-
   flag break with rising OI and structure the same way vetoes BREAK entries that way on the break bar ("T-10 real
   flag, no chase") and later fades the move at break + `t10_r` x flag risk on a reversal; T-11 (`use_t11`) an
-  up-break with falling OI shorts a close back inside the flag; S-07 (`use_s07`) a low opening ATM IV (09:15-09:30,
-  lowest `iv_pct` % of `iv_hist` sessions, n/a before `iv_min`) with compression counts as compression.
+  up-break with falling OI shorts a close back inside the flag (stop above the highest high since the break); S-07 (`use_s07`) a low opening ATM IV (09:15-09:30,
+  lowest `iv_pct` % of `iv_hist` sessions, n/a before `iv_min` and on charts above 15m) with compression counts
+  as compression. A bar that rejects a flag (too deep or too long) starts the next pole.
 - **Moon calendar** (`cal_on`, computed: Meeus lunar and solar series, Lahiri ayanamsa; our definitions): K-01
   Panchak, K-02 failed Panchak then Amavasya, K-04 higher high after Purnima give a bearish bias; K-03 adds a note.
   The bias only reorders candidates with equal scores (P-07).

@@ -91,3 +91,16 @@ def test_state_round_trips() -> None:
     assert pf2.step("d1", "t8", *BREAK, 1.0, 1080.0) == pf.step("d1", "t8", *BREAK, 1.0, 1080.0)
     assert w2.update("d1", 3.0, 4.0) == w.update("d1", 3.0, 4.0)
     assert r2.hist == r.hist
+
+
+def test_pole_flag_rejected_flag_keeps_the_counter_bar() -> None:
+    """Review minor: the bar that rejects a flag (too deep) starts the next run, so a down pole of
+    exactly pole_min bars that begins on it still counts."""
+    deep = (102.0, 102.0, 100.4, 100.5)  # 75 % of the up pole: no flag, first bar of a down run
+    down = [(100.5, 100.6, 99.9, 100.0), (100.0, 100.1, 99.4, 99.5)]
+    flag = [(99.5, 99.8, 99.45, 99.7), (99.7, 99.75, 99.5, 99.6)]
+    brk = (99.6, 99.6, 98.9, 99.0)
+    got = feed(PoleFlag(), [LEAD, *POLE, deep, *down, *flag, brk])
+    b = got[-1]
+    assert b is not None and b.d == -1
+    assert b.doi == 50.0  # OI from the deep bar (bar 5) to the break (bar 10)
