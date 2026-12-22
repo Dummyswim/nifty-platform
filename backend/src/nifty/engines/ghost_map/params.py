@@ -306,6 +306,7 @@ class GhostParams(EngineParams):
     iv_hist: int = Field(60, ge=2, le=500, title="S-07 IV history (sessions) [G]")
     iv_min: int = Field(60, ge=2, le=500, title="S-07 sessions before a rank [G]")
     iv_pct: float = Field(20.0, ge=0, le=100, title="S-07 low IV at most (percentile) [G]")
+    use_x10: bool = Field(False, title="X-10: heavyweight at weekly resistance (computed)")
     cal_on: bool = Field(False, title="K-01..K-04 moon calendar: breaks score ties only (P-07)")
     ui: GhostUi = Field(default_factory=GhostUi)
 

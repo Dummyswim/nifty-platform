@@ -19,6 +19,7 @@ strict colour, extra score items and vetoes, and the yesterday value-area overla
 
 import math
 from collections import deque
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -55,6 +56,7 @@ from nifty.engines.ghost_map.state import (
     structure,
     sweep_levels,
 )
+from nifty.engines.ghost_map.x10 import HeavyRes
 from nifty.engines.gti.candles import ShapeParams, geom, gti_shape, proxy_color, structure_read
 from nifty.engines.gti.codes import BELAN, DOJIS, HAMMER, MASTER_DOJI, OPERATOR, STAR, STRONG_DOJI
 from nifty.engines.gti.flow import (
@@ -91,10 +93,16 @@ IST_CLOSE = 930  # session end, IST minutes (the clock's fallback when BarIn has
 HALF = 742.5  # S-09 half-session split, IST minutes (09:15-12:22:30 | 12:22:30-15:30)
 P30: dict[str, Any] = {"oi_dir": 0, "iv": [0.0, 0], "iv_day": None, "iv_tight": None,
                        "iv_done": False, "cal": [0, None], "t10": None, "t11": None,
-                       "veto": 0}  # fmt: skip
+                       "veto": 0, "x10": False, "hw": None}  # fmt: skip
 G0: dict[str, Any] = {"mix": [], "mixed": None, "stall": None, "c06": 0, "sweep": 0, "pat": [],
                       "trap": [0, 0, 0], "be": None, "se": None, "clmix": 0, "fuel": [0, 0],
                       "mx": [False, False]}  # fmt: skip
+
+
+def x10_lean(hw: list[str] | None, at_day_sell: bool, col: int, h: float, day_high: float) -> bool:
+    """X-10: a heavyweight at its weekly resistance, Nifty at its daily resistance and a blue candle
+    (institutional buying) making the session high: buyers trapped at the top."""
+    return bool(hw) and at_day_sell and col == BLUE and h >= day_high
 
 
 @dataclass(frozen=True)
@@ -115,6 +123,8 @@ class BarIn:
     tf_min: int = 3  # chart timeframe, minutes
     oi: float | None = None  # futures OI at the bar's last minute with one (Phase 3)
     atm_iv: float | None = None  # ATM IV, vol points (Phase 3)
+    # heavyweight stocks' OHLC inside the bar (Phase 3 step 2, X-10); empty = no stock data
+    stocks: Mapping[str, tuple[float, float, float, float]] = field(default_factory=dict)
 
 
 @dataclass
@@ -251,6 +261,9 @@ class GhostCore:
         self.ivr, self.cal = IvRank(p.iv_hist, p.iv_min, p.iv_pct), CalBias()
         self.low20: deque[float] = deque(maxlen=20)  # the last 20 session lows (K-01)
         self.p3: dict[str, Any] = deepcopy(P30)
+        # Phase 3 step 2: X-10, each heavyweight's own weekly zones (Nifty's zone settings)
+        self.hw = HeavyRes(p.d_atr_len, p.d_slope, p.w_atr_len, p.w_slope, p.atr_method,
+                           p.vp_bin_pts)  # fmt: skip
 
     # ---- helpers ----------------------------------------------------------------------------
     def sets(self) -> dict[str, gz.Zones]:
@@ -356,6 +369,8 @@ class GhostCore:
             col = col_strict(col, in_zone=at_buy if col == BLUE else at_sell, bf=g.bf, lw=g.lw,
                              uw=g.uw, r=g.r, zv=zv, h_min=p.h_min, h_bf=p.h_bf, h_wick=p.h_wick,
                              h_zv=p.h_zv)  # fmt: skip
+        if p.use_x10:
+            self._x10(b, col)
         bb = self.bands.update(c)
         rsi = self.rsi.update(c)
         key15 = bucket15(b.day, b.t, b.tf_min, midnight)
@@ -463,6 +478,7 @@ class GhostCore:
             "bub": [self.bub.net, self.bub.bias],
             "oi": [b.oi, self.p3["oi_dir"]], "moon": list(self.p3["cal"]),
             "iv": [self.p3["iv_day"], self.p3["iv_tight"], len(self.ivr.hist)],
+            "x10": [self.p3["hw"], self.p3["x10"]],
         })  # fmt: skip
         self.rsi_prev = rsi
         # remember for the next bar
@@ -795,7 +811,17 @@ class GhostCore:
             out.append("inst")
         if p.oi_score and self.p3["oi_dir"] == d:
             out.append("oi")
+        if p.use_x10 and d < 0 and self.p3["x10"]:
+            out.append("x10")
         return out
+
+    def _x10(self, b: BarIn, col: int) -> None:
+        """X-10 lean, on for the rest of the session once armed (`_roll` clears it)."""
+        p3, dz = self.p3, self.zt.day_zones
+        p3["hw"] = self.hw.step(b.day, b.stocks)
+        at_day_sell = dz is not None and any(b.lo <= dz[k][1] and b.h >= dz[k][0] for k in gz.SELLZ)
+        if x10_lean(p3["hw"], at_day_sell, col, b.h, self.zt.d[1]):
+            p3["x10"] = True
 
     def _s07(self, b: BarIn, midnight: datetime, comp: bool) -> bool:
         """S-07: the opening ATM IV (mean 09:15-09:30) ranked once, at the first bar from 09:30;
@@ -1037,7 +1063,8 @@ class GhostCore:
                    "rsi": self.rsi.state(), "rsi_prev": pk.enc([self.rsi_prev]),
                    "vp_prev": self.vp_prev, "vp_tight": self.vp_tight},
             "p3": {"oiw": self.oiw.state(), "pf": self.pf.state(), "ivr": self.ivr.state(),
-                   "cal": self.cal.state(), "low20": list(self.low20), "s": deepcopy(self.p3)},
+                   "cal": self.cal.state(), "low20": list(self.low20), "s": deepcopy(self.p3),
+                   "hw": self.hw.state()},
             "last": {k: pk.enc([v])[0] if isinstance(v, float) else v
                      for k, v in self.last.items()},
         }  # fmt: skip
@@ -1091,4 +1118,5 @@ class GhostCore:
             getattr(self, k).load(p3[k])
         self.low20 = deque(p3["low20"], maxlen=20)
         self.p3 = deepcopy(p3["s"])
+        self.hw.load(p3["hw"])
         self.last = {k: pk.dec([v])[0] if k in FLOAT_FACTS else v for k, v in st["last"].items()}

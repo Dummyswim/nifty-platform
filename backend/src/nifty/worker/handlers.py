@@ -11,6 +11,7 @@ from nifty.db.fut_flow import fut_flow_for
 from nifty.db.fut_oi import oi_iv_for
 from nifty.db.fut_volume import fut_volume_for, roll_of
 from nifty.db.runs import persist_run
+from nifty.db.stocks import stocks_for
 from nifty.engines.base import get_engine, load_builtin_engines
 from nifty.engines.runner import run_batch
 from nifty.timeutil import Calendar
@@ -34,6 +35,8 @@ def engine_run(conn: Connection, payload: dict[str, Any]) -> str:
     roll = roll_of(spec.cls.Params.model_validate(payload.get("params") or {}))
     needs = getattr(spec.cls, "needs_fut_oi", None)  # Phase 3 OI / IV, only when used
     wants_oi = needs is not None and needs(payload.get("params") or {})
+    needs_st = getattr(spec.cls, "needs_stocks", None)  # X-10 stock minutes, only when used
+    wants_st = needs_st is not None and needs_st(payload.get("params") or {})
     r = run_batch(
         payload["engine_id"], payload.get("params") or {}, bars,
         payload.get("timeframe") or spec.cls.default_timeframe,
@@ -43,6 +46,7 @@ def engine_run(conn: Connection, payload: dict[str, Any]) -> str:
         if getattr(spec.cls, "uses_fut_flow", False)
         else None,
         **(oi_iv_for(conn, ins, bars, cal, roll) if wants_oi else {}),
+        **(stocks_for(conn, ins, bars) if wants_st else {}),
     )  # fmt: skip
     run_id = persist_run(conn, r)[0]
     if ins.instrument_type in ("CE", "PE"):

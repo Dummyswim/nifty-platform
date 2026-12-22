@@ -149,6 +149,7 @@ def run_engine(
     from nifty.db.fut_flow import fut_flow_for
     from nifty.db.fut_oi import oi_iv_for
     from nifty.db.fut_volume import fut_volume_for, roll_of
+    from nifty.db.stocks import stocks_for
     from nifty.engines.base import EngineNotFound, EngineNotReady, get_engine
     from nifty.engines.runner import run_batch
 
@@ -186,6 +187,8 @@ def run_engine(
     roll = roll_of(spec.cls.Params.model_validate(res_params))
     needs = getattr(spec.cls, "needs_fut_oi", None)  # Phase 3 OI / IV, only when used
     wants_oi = needs is not None and needs(res_params)
+    needs_st = getattr(spec.cls, "needs_stocks", None)  # X-10 stock minutes, only when used
+    wants_st = needs_st is not None and needs_st(res_params)
     r = run_batch(
         engine_id, res_params, bars, tf, instrument=ins, calendar=cal, source_id=source_id,
         allow_unready=allow_unready, proxy_volume_1m=fut_volume_for(conn, ins, bars, cal, roll),
@@ -193,6 +196,7 @@ def run_engine(
         if getattr(spec.cls, "uses_fut_flow", False)
         else None,
         **(oi_iv_for(conn, ins, bars, cal, roll) if wants_oi else {}),
+        **(stocks_for(conn, ins, bars) if wants_st else {}),
     )  # fmt: skip
     cols = sorted({k for _, p in r.plots for k in p})
     lines = [

@@ -46,6 +46,7 @@ from nifty.db.fut_flow import fut_flow_for
 from nifty.db.fut_oi import oi_iv_for
 from nifty.db.fut_volume import fut_volume_for
 from nifty.db.instruments import find_instrument
+from nifty.db.stocks import stocks_for
 from nifty.engines.base import load_builtin_engines
 from nifty.engines.ladder.parity import zone_accuracy
 from nifty.engines.runner import run_batch
@@ -703,6 +704,7 @@ def run_ghost_map(
     it). The "each setup" run is also judged setup by setup."""
     from collections import Counter
 
+    from nifty.engines.ghost_map.engine import GhostMap
     from nifty.engines.ghost_map.params import GhostParams
 
     load_builtin_engines()
@@ -720,6 +722,8 @@ def run_ghost_map(
     # OI / IV exist only where ticks were recorded: load them for those sessions only
     tick_bars = [b for b in ok if cal.session_date(b.bar_start_utc) in flow_days]
     oi_iv = oi_iv_for(conn, ins, tick_bars, cal, "volume")
+    # heavyweight stock minutes (X-10): loaded once, only if a run switches X-10 on
+    st = stocks_for(conn, ins, ok) if any(GhostMap.needs_stocks(q) for _, q in runs) else {}
 
     def judged(name: str, mode: str, params: dict[str, Any], trades: list[TradeRecord],
                bars: list[Any], sess: list[Any], setup: str | None = None) -> dict[str, Any]:  # fmt: skip
@@ -743,7 +747,8 @@ def run_ghost_map(
             if ff is not None and not flow_days:
                 continue
             res = run_batch(eid, params, ok, tf, instrument=ins, calendar=cal, fut_flow_1m=ff,
-                            **(oi_iv if ff is not None else {}))  # fmt: skip
+                            **(oi_iv if ff is not None else {}),
+                            **(st if GhostMap.needs_stocks(params) else {}))  # fmt: skip
             bars, sess = res.bars, sessions_index(res.bars, cal.session_date)
             trades = ghost_map_trades(res.trades, cost)
             if ff is not None:
