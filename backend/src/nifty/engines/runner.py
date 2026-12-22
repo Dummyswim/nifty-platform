@@ -31,7 +31,7 @@ from nifty.contracts import (
     make_event_id,
 )
 from nifty.engines.base import Engine, get_engine
-from nifty.engines.context import EngineContext
+from nifty.engines.context import EngineContext, StockSeries
 from nifty.marketdata.resample import resample
 from nifty.timeutil import Calendar
 
@@ -135,6 +135,7 @@ class _Run:
         fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
         fut_oi_1m: dict[datetime, float] | None = None,
         atm_iv_1m: dict[datetime, float] | None = None,
+        stocks: dict[str, StockSeries] | None = None,
     ) -> None:
         spec = get_engine(engine_id, allow_unready)
         self.cls: type[Engine] = spec.cls
@@ -151,9 +152,9 @@ class _Run:
             tradingsymbol=first.instrument_id if first else "unknown",
         )
         self.proxy, self.flow = proxy_volume_1m, fut_flow_1m
-        self.oi, self.iv = fut_oi_1m, atm_iv_1m
+        self.oi, self.iv, self.stocks = fut_oi_1m, atm_iv_1m, stocks
         self.ctx = EngineContext(self.instrument, self.tf, self.cal, proxy_volume_1m, fut_flow_1m,
-                                 fut_oi_1m, atm_iv_1m)  # fmt: skip
+                                 fut_oi_1m, atm_iv_1m, stocks)  # fmt: skip
         self.engine = self.cls(self.params, self.ctx)
         self.cfg = config_hash(self.cls.id, self.cls.version, self.params)
         self.result = RunResult(
@@ -249,7 +250,7 @@ class _Run:
         """snapshot -> JSON round-trip (no NaN allowed) -> brand-new engine and context."""
         snap = json.loads(json.dumps(self.engine.snapshot(), allow_nan=False))
         ctx = EngineContext(self.instrument, self.tf, self.cal, self.proxy, self.flow, self.oi,
-                            self.iv)  # fmt: skip
+                            self.iv, self.stocks)  # fmt: skip
         for b in seen:
             ctx.append_1m(b)
         engine = self.cls(self.params, ctx)
@@ -271,11 +272,12 @@ def run_batch(
     fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
     fut_oi_1m: dict[datetime, float] | None = None,
     atm_iv_1m: dict[datetime, float] | None = None,
+    stocks: dict[str, StockSeries] | None = None,
 ) -> RunResult:
     """Resample to `timeframe`, then loop `on_bar` over the finalized bars."""
     run = _Run(
         engine_id, params, timeframe, instrument, bars_1m, calendar, source_id,
-        allow_unready, proxy_volume_1m, fut_flow_1m, fut_oi_1m, atm_iv_1m,
+        allow_unready, proxy_volume_1m, fut_flow_1m, fut_oi_1m, atm_iv_1m, stocks,
     )  # fmt: skip
     chart = [_strip(b) for b in resample(bars_1m, run.tf, run.cal) if b.finalized]
     i = 0
@@ -302,6 +304,7 @@ def run_incremental(
     fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
     fut_oi_1m: dict[datetime, float] | None = None,
     atm_iv_1m: dict[datetime, float] | None = None,
+    stocks: dict[str, StockSeries] | None = None,
     provisional: bool = False,
     restart_after: int | None = None,
 ) -> RunResult:
@@ -313,7 +316,7 @@ def run_incremental(
     seq = list(bars_1m)
     run = _Run(
         engine_id, params, timeframe, instrument, seq, calendar, source_id,
-        allow_unready, proxy_volume_1m, fut_flow_1m, fut_oi_1m, atm_iv_1m,
+        allow_unready, proxy_volume_1m, fut_flow_1m, fut_oi_1m, atm_iv_1m, stocks,
     )  # fmt: skip
     builder = ChartBuilder(run.tf, run.cal)
     seen: list[Bar] = []

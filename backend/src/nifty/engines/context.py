@@ -8,6 +8,8 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+import numpy as np
+
 from nifty.contracts import TF_MINUTES, Bar, Instrument
 from nifty.engines.pinekit.session import bucket_start
 from nifty.marketdata.resample import resample
@@ -29,6 +31,26 @@ class PriorDay:
 
 
 @dataclass(frozen=True)
+class StockSeries:
+    """One stock's 1m bars as arrays (minute starts in epoch seconds, ascending): compact enough for
+    years of minutes (Ghost Map X-10, batch runs)."""
+
+    t: np.ndarray
+    o: np.ndarray
+    h: np.ndarray
+    l: np.ndarray  # noqa: E741
+    c: np.ndarray
+
+    def ohlc(self, start: datetime, end: datetime) -> tuple[float, float, float, float] | None:
+        """The minutes in [start, end): first open, max high, min low, last close; None if none."""
+        i, j = np.searchsorted(self.t, [int(start.timestamp()), int(end.timestamp())])
+        if i >= j:
+            return None
+        return (float(self.o[i]), float(self.h[i:j].max()), float(self.l[i:j].min()),
+                float(self.c[j - 1]))  # fmt: skip
+
+
+@dataclass(frozen=True)
 class HtfStep:
     new_bar: bool
     completed: Bar | None
@@ -44,6 +66,7 @@ class EngineContext:
         fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
         fut_oi_1m: dict[datetime, float] | None = None,
         atm_iv_1m: dict[datetime, float] | None = None,
+        stocks: dict[str, StockSeries] | None = None,
     ) -> None:
         self.instrument = instrument
         self.timeframe = timeframe
@@ -56,6 +79,7 @@ class EngineContext:
         # futures OI and ATM IV per minute (Ghost Map Phase 3, batch runs only)
         self._oi = {} if fut_oi_1m is None else fut_oi_1m
         self._iv = {} if atm_iv_1m is None else atm_iv_1m
+        self._stocks = {} if stocks is None else stocks  # heavyweights (Ghost Map X-10, batch)
         self._bars: list[Bar] = []
         self._starts: list[datetime] = []
         self._sess_dates: list[date] = []
@@ -88,6 +112,15 @@ class EngineContext:
             self._add_htf(res, buckets, bar)
 
     # ---- aux API ----------------------------------------------------------------------------
+    def stocks_ohlc(self, bar: Bar) -> dict[str, tuple[float, float, float, float]]:
+        """Each heavyweight's OHLC from its minutes inside the bar; a stock with none is absent."""
+        out = {}
+        for sym, s in self._stocks.items():
+            x = s.ohlc(bar.bar_start_utc, bar.bar_end_utc)
+            if x is not None:
+                out[sym] = x
+        return out
+
     def prior_day(self, bar: Bar) -> PriorDay | None:
         d = self.calendar.session_date(bar.bar_start_utc)
         i = bisect_left(self._sess_dates, d)  # sessions strictly before d only
