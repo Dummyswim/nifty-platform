@@ -46,7 +46,7 @@ from nifty.db.fut_flow import fut_flow_for
 from nifty.db.fut_oi import oi_iv_for
 from nifty.db.fut_volume import fut_volume_for
 from nifty.db.instruments import find_instrument
-from nifty.db.stocks import stocks_for
+from nifty.db.stocks import stock_days, stocks_for
 from nifty.engines.base import load_builtin_engines
 from nifty.engines.ladder.parity import zone_accuracy
 from nifty.engines.runner import run_batch
@@ -724,6 +724,7 @@ def run_ghost_map(
     oi_iv = oi_iv_for(conn, ins, tick_bars, cal, "volume")
     # heavyweight stock minutes (X-10): loaded once, only if a run switches X-10 on
     st = stocks_for(conn, ins, ok) if any(GhostMap.needs_stocks(q) for _, q in runs) else {}
+    st_days = stock_days(st.get("stocks"), cal.session_date)
 
     def judged(name: str, mode: str, params: dict[str, Any], trades: list[TradeRecord],
                bars: list[Any], sess: list[Any], setup: str | None = None) -> dict[str, Any]:  # fmt: skip
@@ -753,6 +754,8 @@ def run_ghost_map(
             trades = ghost_map_trades(res.trades, cost)
             if ff is not None:
                 bars, sess, trades = keep_days(bars, sess, trades, flow_days, cal.session_date)
+            if GhostMap.needs_stocks(params):  # X-10 can only arm where stock data exists
+                bars, sess, trades = keep_days(bars, sess, trades, st_days, cal.session_date)
             j = judged(name, mode, params, trades, bars, sess)
             rows.append(j)
             if name == "each setup":

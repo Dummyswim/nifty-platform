@@ -78,3 +78,22 @@ def test_state_round_trips() -> None:
     a = [hr.step(d, {"TCS": quiet(4050.0), "INFY": quiet(1490.0)}) for d in more]
     b = [hr2.step(d, {"TCS": quiet(4050.0), "INFY": quiet(1490.0)}) for d in more]
     assert a == b
+
+
+def test_stock_missing_the_sessions_first_bar_sits_out_that_session() -> None:
+    """Minor fix: a stock without a bar on the session's first chart bar is not fed that session, so
+    its day / week open never comes from a later bar."""
+    hr = make()
+    ds = days(60)
+    for d in ds:
+        hr.step(d, {"TCS": quiet(4000.0), "INFY": quiet(1500.0)}, new_day=True)
+    z = hr.trk["TCS"].week_zones
+    assert z is not None
+    nxt = (date.fromisoformat(ds[-1]) + timedelta(days=3)).isoformat()  # next Monday
+    hr.step(nxt, {"INFY": quiet(1500.0)}, new_day=True)  # TCS has no bar at the open
+    lo, hi = z["supply"]
+    assert "TCS" not in (hr.step(nxt, {"TCS": (lo, hi, lo, lo), "INFY": quiet(1500.0)}) or [])
+    assert hr.trk["TCS"].day == ds[-1]  # TCS was not fed on the session it missed the open of
+    later = (date.fromisoformat(nxt) + timedelta(days=1)).isoformat()
+    hr.step(later, {"TCS": quiet(4000.0)}, new_day=True)
+    assert hr.trk["TCS"].day == later  # back the next session it opens with

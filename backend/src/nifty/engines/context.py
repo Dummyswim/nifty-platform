@@ -41,6 +41,11 @@ class StockSeries:
     l: np.ndarray  # noqa: E741
     c: np.ndarray
 
+    def count(self, start: datetime, end: datetime) -> int:
+        """Minutes in [start, end)."""
+        i, j = np.searchsorted(self.t, [int(start.timestamp()), int(end.timestamp())])
+        return int(j - i)
+
     def ohlc(self, start: datetime, end: datetime) -> tuple[float, float, float, float] | None:
         """The minutes in [start, end): first open, max high, min low, last close; None if none."""
         i, j = np.searchsorted(self.t, [int(start.timestamp()), int(end.timestamp())])
@@ -113,11 +118,14 @@ class EngineContext:
 
     # ---- aux API ----------------------------------------------------------------------------
     def stocks_ohlc(self, bar: Bar) -> dict[str, tuple[float, float, float, float]]:
-        """Each heavyweight's OHLC from its minutes inside the bar; a stock with none is absent."""
+        """Each heavyweight's OHLC from its minutes inside the bar. A stock with none, or with fewer
+        minutes than the index has in the bar (a halt or a gap), is absent: never a partial bar."""
+        a, b = bar.bar_start_utc, bar.bar_end_utc
+        n_idx = bisect_left(self._starts, b) - bisect_left(self._starts, a)
         out = {}
         for sym, s in self._stocks.items():
-            x = s.ohlc(bar.bar_start_utc, bar.bar_end_utc)
-            if x is not None:
+            x = s.ohlc(a, b)
+            if x is not None and s.count(a, b) >= n_idx:
                 out[sym] = x
         return out
 

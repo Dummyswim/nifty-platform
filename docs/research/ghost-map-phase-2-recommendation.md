@@ -146,6 +146,7 @@ gaps each (2026-12-22 download).
 - **It added 4 short trades and they lost about 5 points together** (147 net without X-10, 142 with). Win rate and
   average both fell, and the later "held-out" half got worse (+41 → +24).
 - The futures-flow rows have no trades either way (16 tick sessions).
+- Rerun after the missing-data fixes (partial stock bars, missed opens, buy-and-sell zone bars): identical numbers.
 
 **Recommendation:** keep X-10 off. On our data it does not pick out falling days; it fires too often and the extra
 shorts it lets through did slightly worse than the trades we already take. Too few trades to call it harmful,

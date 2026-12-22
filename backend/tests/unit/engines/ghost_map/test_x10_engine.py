@@ -106,3 +106,15 @@ def test_x10_lean_needs_all_three() -> None:
     assert not x10_lean(["TCS"], False, BLUE, 101.0, 101.0)  # Nifty not at daily resistance
     assert not x10_lean(["TCS"], True, BLUE + 1, 101.0, 101.0)  # not a blue candle
     assert not x10_lean(["TCS"], True, BLUE, 100.0, 101.0)  # not the session high
+
+
+def test_daily_sell_needs_sell_only() -> None:
+    """Minor fix: a bar overlapping both a daily buy and a daily sell zone is at neither (as at_sell)."""
+    from nifty.engines.ghost_map.core import day_sell_only
+
+    dz = {"supply_target": (110.0, 111.0), "supply": (104.0, 105.0), "demand": (95.0, 96.0),
+          "demand_target": (89.0, 90.0)}  # fmt: skip
+    assert day_sell_only(dz, 103.0, 104.5)
+    assert not day_sell_only(dz, 99.0, 101.0)
+    assert not day_sell_only(dz, 95.5, 104.5)  # both a buy and a sell zone: neither
+    assert not day_sell_only(None, 103.0, 104.5)

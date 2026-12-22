@@ -55,3 +55,25 @@ def test_runner_passes_stocks_through_restart() -> None:
     full = run_batch("research.ghost_map", {}, bars, "3m", **kw)
     rs = run_with_restart("research.ghost_map", {}, bars, "3m", cut=len(bars) // 2, **kw)
     assert rs.trades == full.trades and rs.plots == full.plots
+
+
+def test_stock_with_some_minutes_missing_is_absent() -> None:
+    """Minor fix: a stock missing any minute the index has inside the bar is n/a for that bar."""
+    c = EngineContext(INDEX, "3m", CAL, stocks={
+        "TCS": series([(m(0), 10, 11, 9, 10.5), (m(2), 11, 11.5, 8, 9)]),  # minute 1 missing
+        "INFY": series([(m(k), 1, 2, 0.5, 1.5) for k in range(3)]),
+    })  # fmt: skip
+    for k in range(3):
+        c.append_1m(bar(m(k)))
+    assert set(c.stocks_ohlc(chart(T0))) == {"INFY"}
+
+
+def test_stock_days_are_the_sessions_with_any_stock_minute() -> None:
+    from nifty.db.stocks import stock_days
+
+    d1 = datetime.fromisoformat("2026-12-01T04:00:00+00:00")
+    d2 = datetime.fromisoformat("2026-12-03T04:00:00+00:00")
+    got = stock_days({"TCS": series([(d1, 1, 1, 1, 1)]), "INFY": series([(d2, 1, 1, 1, 1)])},
+                     CAL.session_date)  # fmt: skip
+    assert got == {CAL.session_date(d1), CAL.session_date(d2)}
+    assert stock_days(None, CAL.session_date) == set()

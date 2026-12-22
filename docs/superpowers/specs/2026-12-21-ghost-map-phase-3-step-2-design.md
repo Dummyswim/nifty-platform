@@ -81,7 +81,7 @@ X-10 to Ghost Map, switched off, so the strategy test can check the claim on our
 - **Inputs:** `EngineContext(stocks=...)`: per heavyweight symbol, OHLC for each chart bar built from
   that stock's minutes inside the bar's `[start, end)` (missing minutes: no bar, the stock is n/a for that
   bar). `run_batch` / `run_incremental` take it like `fut_oi_1m`; restart carries it.
-- **Loader:** `db.stocks.stocks_for(conn, ins, bars, cal)` for INDEX runs only; loaded only when the
+- **Loader:** `db.stocks.stocks_for(conn, ins, bars)` for INDEX runs only; loaded only when the
   engine's static `needs_stocks(params)` is true (`use_x10`). Batch runs only (CLI backtest, worker,
   strategy test).
 - **Weekly zones per stock:** one `gti.zones.ZoneTrack` per stock (imported unchanged), fed the stock's

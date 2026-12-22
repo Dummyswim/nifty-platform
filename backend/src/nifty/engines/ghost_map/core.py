@@ -105,6 +105,14 @@ def x10_lean(hw: list[str] | None, at_day_sell: bool, col: int, h: float, day_hi
     return bool(hw) and at_day_sell and col == BLUE and h >= day_high
 
 
+def day_sell_only(dz: gz.Zones | None, lo: float, h: float) -> bool:
+    """The bar overlaps a daily sell zone and no daily buy zone (both: neither, as at_sell)."""
+    if dz is None:
+        return False
+    sell = any(lo <= dz[k][1] and h >= dz[k][0] for k in gz.SELLZ)
+    return sell and not any(lo <= dz[k][1] and h >= dz[k][0] for k in gz.BUYZ)
+
+
 @dataclass(frozen=True)
 class BarIn:
     t: datetime  # bar start (UTC)
@@ -370,7 +378,7 @@ class GhostCore:
                              uw=g.uw, r=g.r, zv=zv, h_min=p.h_min, h_bf=p.h_bf, h_wick=p.h_wick,
                              h_zv=p.h_zv)  # fmt: skip
         if p.use_x10:
-            self._x10(b, col)
+            self._x10(b, col, new_day)
         bb = self.bands.update(c)
         rsi = self.rsi.update(c)
         key15 = bucket15(b.day, b.t, b.tf_min, midnight)
@@ -815,11 +823,11 @@ class GhostCore:
             out.append("x10")
         return out
 
-    def _x10(self, b: BarIn, col: int) -> None:
+    def _x10(self, b: BarIn, col: int, new_day: bool) -> None:
         """X-10 lean, on for the rest of the session once armed (`_roll` clears it)."""
-        p3, dz = self.p3, self.zt.day_zones
-        p3["hw"] = self.hw.step(b.day, b.stocks)
-        at_day_sell = dz is not None and any(b.lo <= dz[k][1] and b.h >= dz[k][0] for k in gz.SELLZ)
+        p3 = self.p3
+        p3["hw"] = self.hw.step(b.day, b.stocks, new_day)
+        at_day_sell = day_sell_only(self.zt.day_zones, b.lo, b.h)
         if x10_lean(p3["hw"], at_day_sell, col, b.h, self.zt.d[1]):
             p3["x10"] = True
 

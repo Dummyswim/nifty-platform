@@ -4,7 +4,7 @@ import json
 import sys
 from datetime import date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection
 
@@ -324,13 +324,29 @@ def _kite_backfill(a: argparse.Namespace) -> int:
     return 0
 
 
+def _stored_span(conn: Any, sym: str, a: str, b: str) -> tuple[date, date] | None:
+    """First and last IST date of the stock's stored 1m bars in [a, b] (dates, inclusive)."""
+    from sqlalchemy import text
+
+    q = text(
+        "SELECT min(bar_start_utc AT TIME ZONE 'Asia/Kolkata')::date,"
+        " max(bar_start_utc AT TIME ZONE 'Asia/Kolkata')::date FROM bars"
+        " WHERE instrument_id = :i AND timeframe = '1m'"
+        " AND (bar_start_utc AT TIME ZONE 'Asia/Kolkata')::date BETWEEN :a AND :b"
+    )
+    args = {"i": f"kite:NSE:{sym}", "a": date.fromisoformat(a), "b": date.fromisoformat(b)}
+    row = conn.execute(q, args).first()
+    return None if row is None or row[0] is None else (row[0], row[1])
+
+
 def _kite_backfill_heavyweights(a: argparse.Namespace) -> int:
     """kite-backfill for every HEAVYWEIGHTS stock, one transaction each, so a failure keeps the
-    stocks already stored and the rest still run."""
+    stocks already stored and the rest still run; an expired login stops the loop (every later
+    stock would fail the same way)."""
     from nifty.config import get_settings
     from nifty.db.backtests import BacktestError
     from nifty.db.session import get_engine
-    from nifty.marketdata.base import ProviderError
+    from nifty.marketdata.base import ErrorCode, ProviderError
     from nifty.worker import handlers
 
     rc = 0
@@ -340,10 +356,15 @@ def _kite_backfill_heavyweights(a: argparse.Namespace) -> int:
                 res = handlers.kite_backfill(
                     conn, {"symbol": sym, "from_date": a.from_date, "to_date": a.to_date}
                 )
-            print(f"{sym}: {res}")
+                span = _stored_span(conn, sym, a.from_date, a.to_date)
+            cov = "nothing stored" if span is None else f"stored {span[0]} to {span[1]}"
+            print(f"{sym}: {res}; {cov}")
         except (ProviderError, ValueError, BacktestError) as e:
             print(f"{sym}: FAIL {e}")
             rc = 2
+            if isinstance(e, ProviderError) and e.code == ErrorCode.AUTH_EXPIRED:
+                print("stopped: the Kite login expired; reconnect and run again")
+                break
     return rc
 
 

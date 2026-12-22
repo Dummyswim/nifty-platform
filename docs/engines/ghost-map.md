@@ -147,8 +147,13 @@ H-01 (heavyweight breadth, our hypothesis) is not built (user decision 2026-12-2
   (`needs_stocks`); the live chart shows n/a.
 - **Outputs:** panel row "Heavyweights at weekly resistance" (symbols, "none" or "n/a (no stock data)", plus
   "X-10 lean on"); score item "x10".
+- **Missing data:** a stock with fewer minutes than the index inside a chart bar (a halt, a gap) is n/a for that
+  bar; a stock without a bar at the session's open sits that session out, so its day / week open is always a
+  real open. A bar touching both a daily buy and a daily sell zone is not "at daily resistance" (as `at_sell`).
+- **Strategy test:** the X-10 row is judged on the sessions that have stock data only.
 - **Limits:** the stock list is ours, not NSE's, and membership changes are not tracked; splits / bonuses in a
-  stock's history are not checked (a split would shift that stock's weekly zones for a few weeks).
+  stock's history are not checked (a split would shift that stock's weekly zones for a few weeks). If a stock
+  misses a week's first session, its week opens on its next session's open.
 
 ## Live safety
 The first exception switches the engine off (plots NaN) and shows the error on the panel. `warmup_sessions` is 60.
