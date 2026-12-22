@@ -130,8 +130,23 @@ its own weekly resistance while Nifty is at its daily resistance and buyers push
 fall. When that happens, short ideas get one extra confirmation point for the rest of the day. It never opens a
 trade on its own and never blocks a long. H-01 (our own "do the big stocks agree" idea) was not built.
 
-**Results: not yet.** The stock history could not be downloaded today because the Kite login had expired. Once the
-history is stored, the strategy test gets an "X-10" row over the same ~750 sessions as the index. The course's
-70-80 % success figure is his claim; we will report what our data says, whatever it is.
+**Data:** about 280,000 minute bars per stock, 2023-12-03 to 2026-12-21 (the same span as the index), 1-3 small
+gaps each (2026-12-22 download).
 
-**Recommendation:** keep X-10 off until that test exists and has enough trades to judge.
+**Results (750 sessions, price only, 3-point cost):**
+
+| Run | Trades | Win % | Avg net (pts) | Profit factor | Tuning / held-out net | Verdict |
+|---|---|---|---|---|---|---|
+| Defaults | 15 | 80 | +9.77 | 6.80 | +106 / +41 | edge not established |
+| X-10 on | 19 | 74 | +7.51 | 4.22 | +118 / +24 | edge not established |
+
+- **X-10 is not rare.** Some heavyweight sits at its weekly resistance on about 300-360 days each, and the full
+  condition (plus Nifty at daily resistance and a blue candle at the day's high) arms on **276 of 750 days (37 %)**.
+  The course presents it as a special situation; on our zones it is an everyday one.
+- **It added 4 short trades and they lost about 5 points together** (147 net without X-10, 142 with). Win rate and
+  average both fell, and the later "held-out" half got worse (+41 → +24).
+- The futures-flow rows have no trades either way (16 tick sessions).
+
+**Recommendation:** keep X-10 off. On our data it does not pick out falling days; it fires too often and the extra
+shorts it lets through did slightly worse than the trades we already take. Too few trades to call it harmful,
+but nothing here supports the course's 70-80 % claim. The stock data stays useful for later ideas.
