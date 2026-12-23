@@ -241,10 +241,12 @@ def engines() -> list[dict[str, Any]]:
 def engine_run(engine_id: str, body: RunIn) -> dict[str, Any]:
     _need_input(body)
     try:
-        get_engine_spec(engine_id)
+        spec = get_engine_spec(engine_id)
     except (EngineNotFound, EngineNotReady) as e:
         raise HTTPException(404, f"engine {engine_id} not available") from e
-    payload = {"engine_id": engine_id, **body.model_dump(exclude_none=True)}
+    # the version is part of the job key: a changed engine runs again instead of the cached result
+    payload = {"engine_id": engine_id, "engine_version": spec.cls.version,
+               **body.model_dump(exclude_none=True)}  # fmt: skip
     with _begin() as c:
         if body.symbol and not body.snapshot_id:
             # part of the job key: newer bars => a new run instead of the cached one

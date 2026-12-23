@@ -15,6 +15,7 @@ from nifty.contracts import Instrument
 from nifty.db.backtests import BacktestError, get_backtest, load_trades, run_backtest
 from nifty.db.bars import upsert_bars
 from nifty.db.instruments import upsert_instrument
+from nifty.engines.base import get_engine as get_engine_spec
 from nifty.marketdata.importer import parse_csv
 from nifty.marketdata.validation import validate_bars
 from nifty.worker import process_one
@@ -174,3 +175,25 @@ def test_engine_run_reruns_after_new_bars(api: tuple[TestClient, Engine]) -> Non
         upsert_bars(conn, [nxt])
     fresh = c.post("/api/v1/engines/pine.nvs_scalper/run", json=body, headers=H).json()
     assert fresh["job_id"] != first["job_id"]  # a newer bar exists: a new run
+
+
+def test_engine_run_reruns_after_an_engine_change(
+    api: tuple[TestClient, Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new engine version on the same bars must not return the old version's saved result."""
+    c, eng = api
+    H = {"Origin": ORIGIN}
+    c.post(f"/api/v1/datasets/import?symbol={SYMBOL}&tick_size=0.05", content=ORACLE.read_bytes(),
+           headers={**H, "Content-Type": "text/csv"})  # fmt: skip
+    url, body = "/api/v1/engines/pine.nvs_scalper/run", {"symbol": SYMBOL, "timeframe": "5m"}
+
+    def run() -> str:
+        job = c.post(url, json=body, headers=H).json()["job_id"]
+        process_one(eng)
+        return str(c.get(f"/api/v1/jobs/{job}").json()["result_ref"])
+
+    old = run()
+    assert run() == old
+    monkeypatch.setattr(get_engine_spec("pine.nvs_scalper").cls, "version", "changed")
+    new = run()
+    assert new != old and new.startswith("run_")
