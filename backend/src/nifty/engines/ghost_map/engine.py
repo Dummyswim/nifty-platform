@@ -43,7 +43,7 @@ def _fmt(x: float, nd: int = 1) -> str:
 
 class GhostMap:
     id = "research.ghost_map"
-    version = "5"
+    version = "6"
     default_timeframe = "3m"
     Params = GhostParams
     plots = [
@@ -68,6 +68,12 @@ class GhostMap:
         """Phase 3 step 2: load heavyweight stock minutes (batch runs) only for X-10."""
         p = params if isinstance(params, GhostParams) else GhostParams.model_validate(params)
         return p.use_x10
+
+    @staticmethod
+    def needs_stock_flow(params: Any) -> bool:
+        """True: every minute's heavyweight flow; False: only the last session's, for the panel."""
+        p = params if isinstance(params, GhostParams) else GhostParams.model_validate(params)
+        return p.stock_score
 
     def __init__(self, params: GhostParams, ctx: EngineContext) -> None:
         self.p, self.ctx = params, ctx
@@ -107,6 +113,7 @@ class GhostMap:
             vol=self.ctx.proxy_volume(bar), subs=self._subs(bar), midnight=midnight,
             tf_min=1440 if self.ctx.timeframe == "1d" else TF_MINUTES[self.ctx.timeframe],
             oi=self.ctx.oi(bar), atm_iv=self.ctx.atm_iv(bar), stocks=self.ctx.stocks_ohlc(bar),
+            stock_flow=self.ctx.stock_flow(bar, self.p.stock_win),
         )  # fmt: skip
 
     @staticmethod
@@ -224,6 +231,8 @@ class GhostMap:
             rows.append(("Heavyweights at weekly resistance", "n/a (no stock data)" if hw is None
                          else (", ".join(hw) or "none") + ("; X-10 lean on" if lean else ""),
                          "neutral"))  # fmt: skip
+        rows.append((f"Heavyweight orders ({p.stock_win} min)",
+                     lt.get("stocks") or "n/a (no stock ticks)", "neutral"))  # fmt: skip
         if p.cal_on:
             bias, note = lt.get("moon", [0, None])
             rows.append(("Moon (computed)", f"bias {bias:+d}" + (f" ({note})" if note else "")

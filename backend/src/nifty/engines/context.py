@@ -13,6 +13,7 @@ import numpy as np
 from nifty.contracts import TF_MINUTES, Bar, Instrument
 from nifty.engines.pinekit.session import bucket_start
 from nifty.marketdata.resample import resample
+from nifty.marketdata.stock_flow import WIN_MIN, BasketRead, StockMinutes, basket_read
 from nifty.timeutil import Calendar
 
 _MIN = timedelta(minutes=1)
@@ -72,6 +73,7 @@ class EngineContext:
         fut_oi_1m: dict[datetime, float] | None = None,
         atm_iv_1m: dict[datetime, float] | None = None,
         stocks: dict[str, StockSeries] | None = None,
+        stock_flow_1m: StockMinutes | None = None,
     ) -> None:
         self.instrument = instrument
         self.timeframe = timeframe
@@ -85,6 +87,8 @@ class EngineContext:
         self._oi = {} if fut_oi_1m is None else fut_oi_1m
         self._iv = {} if atm_iv_1m is None else atm_iv_1m
         self._stocks = {} if stocks is None else stocks  # heavyweights (Ghost Map X-10, batch)
+        # heavyweights' signed volume and book per minute, shared by reference live
+        self._stock_flow = {} if stock_flow_1m is None else stock_flow_1m
         self._bars: list[Bar] = []
         self._starts: list[datetime] = []
         self._sess_dates: list[date] = []
@@ -187,6 +191,10 @@ class EngineContext:
                 return None
             buy, sell = buy + f[0], sell + f[1]
         return (buy, sell) if hi > lo else None
+
+    def stock_flow(self, bar: Bar, win: int = WIN_MIN) -> BasketRead | None:
+        """The heavyweights' buying / selling over the `win` minutes ending with the bar."""
+        return basket_read(self._stock_flow, bar.bar_end_utc, win)
 
     def oi(self, bar: Bar) -> float | None:
         """Futures OI at the latest minute inside the bar that has one; None if none has."""

@@ -257,7 +257,7 @@ class _Gti:
 
 class FlowCandles:
     id = "pine.flow_candles"
-    version = "2"
+    version = "3"
     default_timeframe = "5m"
     Params = FlowParams
     plots = [
@@ -325,7 +325,7 @@ class FlowCandles:
                     id=f"flow:{bar.bar_start_utc.isoformat()}:bubble",
                     kind="marker",
                     t0=bar.bar_start_utc,
-                    p0=bar.high if buying else bar.low,
+                    p0=bar.low if buying else bar.high,
                     style={"role": "buy" if buying else "sell", "bubble": tier},
                     text=f"{math.floor(zv)}σ",
                 )  # fmt: skip

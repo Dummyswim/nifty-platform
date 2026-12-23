@@ -258,7 +258,7 @@ async def run(settings: Settings | None = None) -> int:
         tokens[vix.provider_token] = vix.instrument_id
     stocks = heavyweight_feeds(ins, s.heavyweight_list)
     for st in stocks:
-        pipe.add_feed(st, ticks=False)  # heavyweight stock: 1m bars only (Ghost Map X-10 input)
+        pipe.add_feed(st, stock=True)  # heavyweight: bars, ticks and 5-level book
         tokens[st.provider_token] = st.instrument_id  # type: ignore[index]
     # futures, indices, then VIX: the (re)connect backfill and EOD reconcile set. Futures first so
     # an index's engines rebuild with that minute range's futures volume already stored

@@ -84,6 +84,7 @@ from nifty.engines.gti.patterns import (
 from nifty.engines.ladder.zones import LABEL, zone_ladder
 from nifty.engines.zone_reader.engine import trap_levels
 from nifty.engines.zone_reader.rules import base_color
+from nifty.marketdata.stock_flow import BasketRead
 
 NaN = pk.NaN
 PLOTS = ("gm_color", "phase", "score", "bias", "golden")
@@ -93,7 +94,7 @@ IST_CLOSE = 930  # session end, IST minutes (the clock's fallback when BarIn has
 HALF = 742.5  # S-09 half-session split, IST minutes (09:15-12:22:30 | 12:22:30-15:30)
 P30: dict[str, Any] = {"oi_dir": 0, "iv": [0.0, 0], "iv_day": None, "iv_tight": None,
                        "iv_done": False, "cal": [0, None], "t10": None, "t11": None,
-                       "veto": 0, "x10": False, "hw": None}  # fmt: skip
+                       "veto": 0, "x10": False, "hw": None, "stock_dir": 0}  # fmt: skip
 G0: dict[str, Any] = {"mix": [], "mixed": None, "stall": None, "c06": 0, "sweep": 0, "pat": [],
                       "trap": [0, 0, 0], "be": None, "se": None, "clmix": 0, "fuel": [0, 0],
                       "mx": [False, False]}  # fmt: skip
@@ -133,6 +134,7 @@ class BarIn:
     atm_iv: float | None = None  # ATM IV, vol points (Phase 3)
     # heavyweight stocks' OHLC inside the bar (Phase 3 step 2, X-10); empty = no stock data
     stocks: Mapping[str, tuple[float, float, float, float]] = field(default_factory=dict)
+    stock_flow: BasketRead | None = None  # heavyweight trades and books; None = no stock ticks
 
 
 @dataclass
@@ -411,6 +413,7 @@ class GhostCore:
             self.p3["cal"] = list(self.cal.begin(date.fromisoformat(b.day), c, low20))
         if self.p3_oi:
             self.p3["oi_dir"] = self.oiw.update(b.day, b.oi, c)
+        self.p3["stock_dir"] = 0 if b.stock_flow is None else b.stock_flow.side
         acc2 = acc or (p.bb_phase and bb15 == "flat")
         dz = self.zt.day_zones
         inside_bf = dz is not None and dz["demand"][1] <= c <= dz["supply"][0]
@@ -487,6 +490,7 @@ class GhostCore:
             "oi": [b.oi, self.p3["oi_dir"]], "moon": list(self.p3["cal"]),
             "iv": [self.p3["iv_day"], self.p3["iv_tight"], len(self.ivr.hist)],
             "x10": [self.p3["hw"], self.p3["x10"]],
+            "stocks": None if b.stock_flow is None else b.stock_flow.text,
         })  # fmt: skip
         self.rsi_prev = rsi
         # remember for the next bar
@@ -821,6 +825,8 @@ class GhostCore:
             out.append("oi")
         if p.use_x10 and d < 0 and self.p3["x10"]:
             out.append("x10")
+        if p.stock_score and self.p3["stock_dir"] == d:
+            out.append("stocks")
         return out
 
     def _x10(self, b: BarIn, col: int, new_day: bool) -> None:

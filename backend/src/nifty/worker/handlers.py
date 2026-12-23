@@ -11,6 +11,7 @@ from nifty.db.fut_flow import fut_flow_for
 from nifty.db.fut_oi import oi_iv_for
 from nifty.db.fut_volume import fut_volume_for, roll_of
 from nifty.db.runs import persist_run
+from nifty.db.stock_flow import stock_flow_for
 from nifty.db.stocks import stocks_for
 from nifty.engines.base import get_engine, load_builtin_engines
 from nifty.engines.runner import run_batch
@@ -47,6 +48,7 @@ def engine_run(conn: Connection, payload: dict[str, Any]) -> str:
         else None,
         **(oi_iv_for(conn, ins, bars, cal, roll) if wants_oi else {}),
         **(stocks_for(conn, ins, bars) if wants_st else {}),
+        **stock_flow_for(conn, ins, bars, cal, spec.cls, payload.get("params") or {}),
     )  # fmt: skip
     run_id = persist_run(conn, r)[0]
     if ins.instrument_type in ("CE", "PE"):

@@ -54,7 +54,7 @@ def test_x10_default_off_and_not_loaded() -> None:
     assert GhostParams.model_validate({}).use_x10 is False
     assert not GhostMap.needs_stocks({})
     assert GhostMap.needs_stocks({"use_x10": True})
-    assert GhostMap.version == "5"
+    assert GhostMap.version == "6"
 
 
 def test_x10_adds_one_point_to_shorts_only(mkt: tuple[list[Bar], Stocks]) -> None:

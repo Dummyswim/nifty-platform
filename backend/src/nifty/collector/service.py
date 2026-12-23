@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, text
 
 from nifty.collector.bars import BarBuilder, Throttle, Watchdog
 from nifty.collector.packets import PacketTick
@@ -29,9 +29,11 @@ from nifty.db.live import (
     insert_ticks,
     write_status,
 )
+from nifty.db.stock_flow import stock_flow_1m
 from nifty.engines.base import get_engine, load_builtin_engines
 from nifty.engines.live import LiveDelta, LiveRun, live_timeframes, run_label
 from nifty.marketdata.flow import FlowClassifier, FlowTick
+from nifty.marketdata.stock_flow import StockFlowBook, StockMinutes, book_imbalance
 from nifty.timeutil import Calendar, utcnow
 
 log = logging.getLogger("nifty.collector")
@@ -82,7 +84,8 @@ class Feed:
     default_tf: dict[str, bool] = field(default_factory=dict)
     # per feed: a shared throttle let the index starve option feeds of forming-bar updates
     throttle: Throttle = field(default_factory=lambda: Throttle(0.25))
-    keep_ticks: bool = True  # False: 1m bars only, no tick / depth rows (heavyweight stocks)
+    keep_ticks: bool = True  # False: 1m bars only, no tick / depth rows
+    stock: bool = False  # heavyweight stock: its ticks also feed the shared stock flow
 
 
 class Pipeline:
@@ -111,6 +114,7 @@ class Pipeline:
         # buy/sell volume per minute from the live ticks (C21 flow candles), shared the same way
         self.fut_flows: dict[Roll, dict[datetime, tuple[float, float]]] = {r: {} for r in ROLLS}
         self._flows: dict[str, FlowClassifier] = {}  # per contract
+        self.stock_flow = StockFlowBook()  # heavyweights, shared with every index run
         self._fut_last: dict[str, datetime] = {}  # per contract: its last 1m bar
         self._rolls: set[Roll] = {"nearest"}  # rules some index run uses
         self._held: list[tuple[Feed, Bar, float]] = []
@@ -146,14 +150,18 @@ class Pipeline:
 
     # ---- setup ---------------------------------------------------------------------------------
     def add_feed(
-        self, ins: Instrument, engines: dict[str, dict[str, Any]] | None = None, ticks: bool = True
+        self,
+        ins: Instrument,
+        engines: dict[str, dict[str, Any]] | None = None,
+        ticks: bool = True,
+        stock: bool = False,
     ) -> Feed:
         """`engines` = {engine_id: params}; each gets a LiveRun rebuilt by replaying stored bars.
         `ticks=False` stores the feed's 1m bars only, no tick rows."""
         load_builtin_engines()
         is_index = ins.instrument_type == "INDEX"
         feed = Feed(ins, BarBuilder(ins.instrument_id, is_index, self.cal, self.provider))
-        feed.keep_ticks = ticks
+        feed.keep_ticks, feed.stock = ticks, stock
         for eid, params in (engines or {}).items():
             spec = get_engine(eid)  # unknown / unready engine: fail at startup, not mid-session
             roll = roll_of(spec.cls.Params.model_validate(params or {}))
@@ -162,7 +170,7 @@ class Pipeline:
             for tf in live_timeframes(eid, spec.cls.default_timeframe):
                 feed.runs.append(
                     LiveRun(eid, params, ins, tf, self.cal, None, self._fut(ins, roll),
-                            self._ff(ins, roll))
+                            self._ff(ins, roll), self._sf(ins))
                 )  # fmt: skip
                 feed.default_tf[run_label(eid, tf)] = tf == spec.cls.default_timeframe
         self.feeds[ins.instrument_id] = feed
@@ -174,6 +182,9 @@ class Pipeline:
 
     def _ff(self, ins: Instrument, roll: Roll) -> dict[datetime, tuple[float, float]] | None:
         return self.fut_flows[roll] if ins.instrument_type == "INDEX" else None
+
+    def _sf(self, ins: Instrument) -> StockMinutes | None:
+        return self.stock_flow.minutes if ins.instrument_type == "INDEX" else None
 
     @staticmethod
     def _roll(run: LiveRun) -> Roll:
@@ -242,6 +253,7 @@ class Pipeline:
                         # minutes classified live win: the DB lags the tick buffer by up to 1 s
                         for m, f in fut_flow_1m(c, lo, None, self.cal, roll).items():
                             self.fut_flows[roll].setdefault(m, f)
+                    self._load_stock_flow(c, last)
             fresh = [
                 LiveRun(
                     r.engine_id,
@@ -252,6 +264,7 @@ class Pipeline:
                     None,
                     self._fut(feed.instrument, self._roll(r)),
                     self._ff(feed.instrument, self._roll(r)),
+                    self._sf(feed.instrument),
                 )  # fmt: skip
                 for r in feed.runs
             ]
@@ -277,6 +290,18 @@ class Pipeline:
             feed.instrument.instrument_id,
             len(bars),
         )
+
+    def _load_stock_flow(self, c: Connection, last: datetime) -> None:
+        """The last session's stored stock minutes (engines that trade on them see older ones only
+        in batch runs); minutes read live win, as for the futures flow."""
+        syms = [f.instrument.tradingsymbol for f in list(self.feeds.values()) if f.stock]
+        if not syms:
+            return
+        start = self.cal.session_bounds(self.cal.session_date(last))[0]
+        for m, by in stock_flow_1m(c, syms, start, last + timedelta(minutes=1)).items():
+            now = self.stock_flow.minutes.setdefault(m, {})
+            for sym, x in by.items():
+                now.setdefault(sym, x)
 
     # ---- hot path ------------------------------------------------------------------------------
     def _classify(self, iid: str, tick: PacketTick, recv: datetime) -> None:
@@ -306,6 +331,14 @@ class Pipeline:
             self._ticks.append((instrument_id, tick, recv))
         if instrument_id in self._tracked():
             self._classify(instrument_id, tick, recv)
+        if feed.stock:
+            ts = tick.exchange_ts or tick.last_ts or recv
+            book = None
+            if tick.depth is not None:
+                book = book_imbalance([x[1] if x else None for x in tick.depth.bids],
+                                      [x[1] if x else None for x in tick.depth.asks])  # fmt: skip
+            ft = FlowTick(ts, tick.ltp, tick.volume, tick.bid, tick.ask)
+            self.stock_flow.add(feed.instrument.tradingsymbol, ft, book)
         for bar in feed.builder.on_tick(tick, recv):
             self.process_bar(feed, bar)
         if feed.throttle.ok(now):

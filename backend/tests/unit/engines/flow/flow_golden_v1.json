@@ -2,16 +2,16 @@
  "1m": {
   "overlays": 261,
   "plots": 9375,
-  "sha256": "4d7ba13169adf1eb35ac7ef465cb43e994e3a30638df49449b1f9787503ec771"
+  "sha256": "b00ef202401ad1c24441dfb399c2008076bd2e6e5ece82d92479a9194572bf7c"
  },
  "1m tod": {
   "overlays": 271,
   "plots": 9375,
-  "sha256": "14da84148f4086c75b41ec5475ecb97830cb68e4718cd1023b51c9606113e026"
+  "sha256": "a3057e9d1586c1d07b52ebe6f8d7920cb39f0ba251ce901a30c8b77d55ce6f15"
  },
  "5m": {
   "overlays": 41,
   "plots": 1875,
-  "sha256": "61389ac5e97c85e6dd3f0c8a72143ef67c31deb119c70050216568e4fee9091b"
+  "sha256": "a2dcc85c40b80e488a437ee333bbceddf3f995d52dfdc560735b694ee596bd5a"
  }
 }

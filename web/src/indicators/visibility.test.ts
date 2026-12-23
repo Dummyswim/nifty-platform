@@ -26,6 +26,10 @@ describe("indicator display switches", () => {
     expect(plotVisible("research.scalp_map", "tl_sup", { show_colors: false }, {})).toBe(true);
     const fvg = { ...el("fvg:2026-12-01T04:00:00+00:00:d"), kind: "band" as const };
     const ob = el("ob:2026-12-01T04:00:00+00:00:d");
+    const nt = { ...el("nt:2026-12-01T04:00:00+00:00"), kind: "marker" as const };
+    expect(overlayFor("research.scalp_map", nt, {}, {})).toBe(nt);
+    expect(overlayFor("research.scalp_map", nt, { show_rejected: false }, {})).toBeNull();
+    expect(overlayFor("research.scalp_map", ob, { show_rejected: false }, {})).toBe(ob);
     expect(overlayFor("research.scalp_map", fvg, {}, {})).toBe(fvg);
     const line = overlayFor("research.scalp_map", { ...fvg, meta: { top: 110, bot: 100 }, style: { role: "demand", dashed: true } }, { show_fvg: false }, {});
     expect(line).toMatchObject({ kind: "hline", p0: 105, p1: null, style: { role: "demand", dotted: true, dashed: false } });

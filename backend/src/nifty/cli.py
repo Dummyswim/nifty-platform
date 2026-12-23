@@ -149,6 +149,7 @@ def run_engine(
     from nifty.db.fut_flow import fut_flow_for
     from nifty.db.fut_oi import oi_iv_for
     from nifty.db.fut_volume import fut_volume_for, roll_of
+    from nifty.db.stock_flow import stock_flow_for
     from nifty.db.stocks import stocks_for
     from nifty.engines.base import EngineNotFound, EngineNotReady, get_engine
     from nifty.engines.runner import run_batch
@@ -197,6 +198,7 @@ def run_engine(
         else None,
         **(oi_iv_for(conn, ins, bars, cal, roll) if wants_oi else {}),
         **(stocks_for(conn, ins, bars) if wants_st else {}),
+        **stock_flow_for(conn, ins, bars, cal, spec.cls, res_params),
     )  # fmt: skip
     cols = sorted({k for _, p in r.plots for k in p})
     lines = [

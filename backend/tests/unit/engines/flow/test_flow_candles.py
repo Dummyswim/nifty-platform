@@ -102,6 +102,10 @@ def test_spike_of_buying_on_an_up_bar_is_strong_buy_with_a_bubble() -> None:
     bub = [o for o in r.overlays if o.kind == "marker"]
     assert [o.t0 for o in bub] == [bars[40].bar_start_utc]
     assert bub[0].style["role"] == "buy" and bub[0].style["bubble"] >= 1
+    assert bub[0].p0 == bars[40].low  # buying below the candle
+    sold = {m: (s, b) for m, (b, s) in flow(bars, spike=40).items()}
+    sell = [o for o in run(bars, sold).overlays if o.kind == "marker"]
+    assert sell[0].style["role"] == "sell" and sell[0].p0 == bars[40].high  # selling above it
 
 
 def test_bars_without_flow_stay_normal() -> None:

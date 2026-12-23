@@ -10,6 +10,7 @@ from typing import Any
 from nifty.contracts import Bar, EngineEvent, Instrument, OverlayElement, TradeRecord
 from nifty.engines.runner import ChartBuilder, _Run
 from nifty.marketdata.resample import resample
+from nifty.marketdata.stock_flow import StockMinutes
 from nifty.timeutil import Calendar
 
 # Pine ports run live on every intraday chart timeframe, so the chart can show the run of its own
@@ -54,11 +55,12 @@ class LiveRun:
         source_id: str | None = None,
         proxy_volume_1m: dict[datetime, float] | None = None,
         fut_flow_1m: dict[datetime, tuple[float, float]] | None = None,
+        stock_flow_1m: StockMinutes | None = None,
     ) -> None:
         self.source_id = source_id or f"live:{instrument.instrument_id}"
         self._run = _Run(
             engine_id, params, timeframe, instrument, [], calendar, self.source_id, False,
-            proxy_volume_1m, fut_flow_1m,
+            proxy_volume_1m, fut_flow_1m, stock_flow_1m=stock_flow_1m,
         )  # fmt: skip
         self._builder = ChartBuilder(self._run.tf, self._run.cal)
         self.engine_id, self.timeframe = engine_id, self._run.tf

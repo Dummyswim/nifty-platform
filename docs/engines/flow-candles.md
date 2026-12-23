@@ -47,8 +47,8 @@ Check on 2026-11-30..12-04: per-minute tick volume equals the 1m bar volume (med
 | Exhaustion (parrot green) | 4 | the yellow rule on an up bar, when `exhaustion_green` |
 
 z: rolling over the last 50 bars that have flow (20 needed), or vs the same time of day over 20 earlier sessions
-(`tod_baseline`, 5 needed). k = 2.0. Bubbles: volume z bands 3/6/9/12 (marker at the high for net buying, low for
-net selling, radius by band). On 2026-11-30..12-04 (5m): 6 strong buying, 12 strong selling, 9 operator of 375 bars, 10 bubbles.
+(`tod_baseline`, 5 needed). k = 2.0. Bubbles: volume z bands 3/6/9/12 (marker at the low for net buying, high for
+net selling since version 3, the other way round before; radius by band). On 2026-11-30..12-04 (5m): 6 strong buying, 12 strong selling, 9 operator of 375 bars, 10 bubbles.
 The rules are inferred (ladder-notes §1, §11.2, §12.3–12.4); test them as signals only with ~60 sessions of ticks (~Mar 2027).
 
 ## GTI marks (version 2, every switch off by default)

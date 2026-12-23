@@ -307,6 +307,11 @@ class GhostParams(EngineParams):
     iv_min: int = Field(60, ge=2, le=500, title="S-07 sessions before a rank [G]")
     iv_pct: float = Field(20.0, ge=0, le=100, title="S-07 low IV at most (percentile) [G]")
     use_x10: bool = Field(False, title="X-10: heavyweight at weekly resistance (computed)")
+    # the heavyweights' recorded trades and order books (nifty.marketdata.stock_flow)
+    stock_score: bool = Field(
+        False, title="Heavyweight buying / selling counts as a confirmation [G] [UNTESTED]"
+    )
+    stock_win: int = Field(5, ge=1, le=60, title="Heavyweight flow window, minutes [G]")
     cal_on: bool = Field(False, title="K-01..K-04 moon calendar: breaks score ties only (P-07)")
     ui: GhostUi = Field(default_factory=GhostUi)
 

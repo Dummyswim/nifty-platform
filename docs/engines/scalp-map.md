@@ -39,3 +39,8 @@ Strategy test: `nifty strategy-test --scalp-map --set "name:k=v,k=v" …` runs t
 (every session) and with futures flow (the engine still runs every session; only trades on days with stored ticks
 count). Latest report:
 `docs/research/gti-scalp-map-strategy-test.md`.
+
+## Display: rejected setups
+`ui.show_rejected` (on by default) shows or hides the grey "✕ reason" text at setups the rules refused (overlay ids
+`nt:`). Display only: the signals, the NO TRADE events and the action card do not change. `show_no_trade` is the engine
+setting that stops the events themselves.

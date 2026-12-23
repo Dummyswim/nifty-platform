@@ -43,7 +43,7 @@ sellers hitting the bid. "Delta" = buy volume − sell volume. "z" = how unusual
 | Normal red/green | – | nothing unusual, or **no futures data** for that bar |
 
 **Bubbles** are circles for unusually high volume (volume z ≥ 3). They get bigger at z ≥ 6, 9 and 12. A teal
-bubble sits at the candle's **high** when buyers dominated; a red one sits at its **low** when sellers dominated.
+bubble sits at the candle's **low** when buyers dominated; a red one sits at its **high** when sellers dominated.
 
 Settings:
 
@@ -136,8 +136,8 @@ cover that.
 
 **E. Climax / exhaustion fade**
 - *Idea*: after a burst of one-sided aggression plus a big bubble, the move often pauses or snaps back.
-- *Entry*: 2–3 blue candles plus a big teal bubble at the high, then a candle that fails to make a new high and
-  closes down: short. (Mirror: magenta plus a red bubble at the low.)
+- *Entry*: 2–3 blue candles near the day's high plus a big teal bubble, then a candle that fails to make a new high and
+  closes down: short. (Mirror: magenta near the low plus a red bubble.)
 - *Stop*: beyond the climax extreme.
 - *Target*: VWAP.
 - *Avoid*: on breakout days from a long range, and in news spikes.

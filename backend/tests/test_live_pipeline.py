@@ -3,6 +3,7 @@ WebSocket (cookie auth, snapshot-first, Redis-down polling), reconcile and statu
 
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -13,12 +14,14 @@ from starlette.websockets import WebSocketDisconnect
 import nifty.engines.nvs  # noqa: F401
 from nifty.api.stream import Outbox
 from nifty.collector.demo import DEMO_ID, ORACLE, ticks_of
+from nifty.collector.packets import Depth
 from nifty.collector.reconcile import plan_reconcile
 from nifty.collector.service import Pipeline, Publisher
 from nifty.contracts import Bar, Instrument
 from nifty.db.bars import read_bars
 from nifty.db.instruments import upsert_instrument
 from nifty.db.live import read_status, status_summary
+from nifty.db.stock_flow import stock_flow_1m
 from nifty.engines.runner import run_batch
 from nifty.marketdata.importer import parse_csv
 from nifty.marketdata.validation import validate_bars
@@ -380,3 +383,35 @@ def test_bars_only_feed_stores_no_tick_rows(db: Engine, src: list[Bar]) -> None:
             text("select count(*) from bars where instrument_id = 'csv:TCS'")
         ).scalar_one()
     assert n_ticks == 0 and n_bars >= 4
+
+
+def test_stock_feed_stores_ticks_and_books_and_loader_matches_live(
+    db: Engine, src: list[Bar]
+) -> None:
+    """A heavyweight's ticks and 5-level books are stored, and the minutes rebuilt from the DB equal
+    the ones the collector built live (one calculation for live, batch and the advisor script)."""
+    eq = Instrument(instrument_id="kite:NSE:TCS", provider="kite", tradingsymbol="TCS",
+                    tick_size=0.05, instrument_type="EQ")  # fmt: skip
+    with db.begin() as c:
+        upsert_instrument(c, eq)
+    p = Pipeline(db, None, CAL, Clock(), provider="kite")
+    p.add_feed(eq, stock=True)
+    vol, n = 0.0, 0
+    for b in src[:5]:
+        for t in ticks_of(b):
+            vol, n = vol + 10, n + 1
+            d = Depth(((t.ltp - 1, 10.0 * n, 1), None), ((t.ltp + 1, 20.0, 1), None))
+            p.handle_tick(
+                "kite:NSE:TCS", replace(t, volume=vol, bid=t.ltp - 1, ask=t.ltp + 1, depth=d)
+            )
+    p.flush_ticks()
+    live = p.stock_flow.minutes
+    lo = src[0].bar_start_utc
+    with db.connect() as c:
+        assert c.execute(text("select count(*) from ticks")).scalar_one() == n
+        assert c.execute(text("select count(*) from tick_depth")).scalar_one() == n
+        got = stock_flow_1m(c, ["TCS", "INFY"], lo, src[5].bar_start_utc)
+    assert set(got) == set(live) and len(got) == 5
+    for m in got:
+        a, b2 = got[m]["TCS"], live[m]["TCS"]
+        assert (a.buy, a.sell) == (b2.buy, b2.sell) and a.book == pytest.approx(b2.book)

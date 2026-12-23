@@ -136,8 +136,8 @@ Defaults still give exactly the step 1b output. Design: `docs/superpowers/specs/
 H-01 (heavyweight breadth, our hypothesis) is not built (user decision 2026-12-21); no index weights anywhere.
 - **Stock data:** `HEAVYWEIGHTS` (default `HDFCBANK,ICICIBANK,RELIANCE,INFY,BHARTIARTL,TCS`; our pick: top 5 by
   index weight, an estimate, plus TCS, the course's X-10 example). The instrument master keeps those NSE EQ rows;
-  the collector records them like India VIX (FULL mode for volume, 1m bars only, gap backfill, no engines) from its
-  next restart; `nifty kite-backfill-heavyweights --from --to` downloads history (one line per stock).
+  the collector records them like India VIX (FULL mode, 1m bars, gap backfill, no engines), plus every tick and the
+  5-level book since version 6 (below); `nifty kite-backfill-heavyweights --from --to` downloads history (one line per stock).
 - **X-10** (`use_x10`): each stock keeps its own weekly ladder zones (`gti.zones.ZoneTrack`, Nifty's settings), fed
   its own bars (the stock's minutes inside each chart bar). The lean arms when, on one bar, any stock overlaps its
   weekly `supply` / `supply_target` zone, the Nifty bar overlaps a daily sell zone, and the candle is blue and makes
@@ -154,6 +154,18 @@ H-01 (heavyweight breadth, our hypothesis) is not built (user decision 2026-12-2
 - **Limits:** the stock list is ours, not NSE's, and membership changes are not tracked; splits / bonuses in a
   stock's history are not checked (a split would shift that stock's weekly zones for a few weeks). If a stock
   misses a week's first session, its week opens on its next session's open.
+
+## Heavyweight buying / selling (version 6)
+UNTESTED: no stock ticks were recorded before this version, so there is no history to judge it on.
+- **Shared calculation:** `nifty.marketdata.stock_flow` (pure) is the only copy. Any engine reads it with
+  `ctx.stock_flow(bar, win)`; `option_advisor.py` reads it as "Stock orders". Per stock and minute: volume signed
+  by the futures flow's classifier, and the average (bids - asks) / (bids + asks) of the 5-level book. The reading
+  is an equal-weight -1..+1 over the last `win` minutes (60 % trades, 40 % book), buying from +0.25, selling from
+  -0.25. A stock needs 60 % of the minutes, and four stocks are needed, else n/a. All thresholds PROVISIONAL.
+- **Inputs:** live from the collector's ticks; batch from `ticks` / `tick_depth` (`db.stock_flow`), the whole run when
+  `stock_score` is on (`needs_stock_flow`), else the last session for the panel row.
+- **Outputs:** panel row "Heavyweight orders (5 min)", always shown. `stock_score` (off): a basket leaning the
+  trade's way adds score item "stocks"; it never opens or blocks a trade by itself.
 
 ## Live safety
 The first exception switches the engine off (plots NaN) and shows the error on the panel. `warmup_sessions` is 60.

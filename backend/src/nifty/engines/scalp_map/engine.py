@@ -47,6 +47,9 @@ class ScalpMapUi(UiParams):
     show_panel: bool = Field(default=True, title="Show the action card")
     show_colors: bool = Field(default=True, title="Colour candles by futures flow")
     show_fvg: bool = Field(default=True, title="Show FVG boxes (off: dotted mid line)")
+    show_rejected: bool = Field(
+        default=True, title="Show rejected setups (grey ✕ text: NO TRADE reasons)"
+    )
     color_strong_buy: str = Field(default="#2962ff", title="Strong buying candle (blue)")
     color_strong_sell: str = Field(default="#e040fb", title="Strong selling candle (magenta)")
     color_operator: str = Field(default="#ffd600", title="Trap / absorption candle (yellow)")
